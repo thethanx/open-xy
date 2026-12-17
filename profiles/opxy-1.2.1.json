@@ -2959,28 +2959,6 @@
     },
     {
       "kind": "hook",
-      "name": "The COM screen frame selects its row: the inline Launch XY menu draws on the same screen",
-      "address": "0x8d52ac86",
-      "file_offset": "0x161ee2",
-      "length": 8,
-      "before": "0e300730ffe325fe",
-      "symbol": "sdk_pattern_notes_com_frame_hook",
-      "call": true,
-      "service": "pattern_notes"
-    },
-    {
-      "kind": "hook",
-      "name": "A GUI encoder turns: the dark grey encoder scrolls the inline Launch XY menu",
-      "address": "0x8c0b5c0c",
-      "file_offset": "0xece48",
-      "length": 8,
-      "before": "00e800006805a66f",
-      "symbol": "sdk_pattern_notes_encoder_turn_hook",
-      "call": true,
-      "service": "pattern_notes"
-    },
-    {
-      "kind": "hook",
       "name": "A control change arrives: the Launchpad arrows select patterns 9 to 16 or 1 to 8",
       "address": "0x8d58ec90",
       "file_offset": "0x1c5eec",

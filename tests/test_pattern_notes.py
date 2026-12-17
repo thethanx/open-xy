@@ -24,14 +24,10 @@ SITE = ('0x8d58e4b6', 'sdk_pattern_notes_note_on_hook', '81e411000ac63902',
          'HOOK_RESTORE;', 'R1 = B [P0 + 0x11] (Z);', 'R1 = EXTRACT (R1, R7.L) (Z);', 'RTS;'])
 OFF_SITE = ('0x8d58e452', 'sdk_pattern_notes_note_off_hook', 'ffe354ff',
             ['HOOK_SAVE;', 'R0 = P0;', 'CALL sdk_pattern_notes_note_off;', 'HOOK_RESULT R0;',
-             'HOOK_RESTORE;', 'RTS;'])
+             'HOOK_RESTORE;', 'P1 = P0;', 'R1 = B [P0 + 0x11] (Z);', 'R1 = R1 << 0x1f;',
+             'CC = R1 == 0x0;', 'IF CC JUMP .Lnote_off_p1;', 'P1 = 0x840a0534;',
+             '.Lnote_off_p1:', 'RTS;'])
 CC_SITE = ('0x8d58ec90', 'sdk_pattern_notes_control_change_hook', 'ffe33cfd')
-COM_SITE = ('0x8d52ac86', 'sdk_pattern_notes_com_frame_hook', '0e300730ffe325fe',
-            ['HOOK_SAVE;', 'R0 = R7;', 'R1 = R6;', 'CALL sdk_pattern_notes_com_frame;',
-             'HOOK_RESTORE;', 'RTS;'])
-TURN_SITE = ('0x8c0b5c0c', 'sdk_pattern_notes_encoder_turn_hook', '00e800006805a66f',
-             ['HOOK_SAVE;', 'CALL sdk_pattern_notes_encoder_turn;', 'HOOK_RESTORE;',
-              'LINK 0;', '[--SP] = (R7:5);', 'SP += -0xc;', 'RTS;'])
 UNITS = ('pattern_cc', 'pattern_cc_hooks', 'pattern_notes', 'pattern_notes_hooks')
 CC_SITES = ('0x8d58e712', '0x8d5986c0')
 
@@ -77,10 +73,9 @@ class Profile(unittest.TestCase):
     def test_the_sites_are_stock_instructions_the_hooks_redo(self):
         profile = config()
         found = {p['address']: p for p in edits(profile, 'pattern_notes')}
-        self.assertEqual(len(found), 5)
+        self.assertEqual(len(found), 3)
         hooks = (PLATFORM / 'pattern_notes_hooks.s').read_text(encoding='utf-8')
-        for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4),
-                                                                 (COM_SITE, 8), (TURN_SITE, 8)):
+        for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4)):
             patch = found[address]
             self.assertEqual((patch['address'], patch['kind'], patch['length'], patch['call'],
                               patch['symbol']), (address, 'hook', size, True, symbol))
@@ -96,17 +91,11 @@ class Profile(unittest.TestCase):
                          (cc_address, 'hook', 4, True, cc_symbol, cc_before))
         self.assertNotIn('symbols', cc_patch)
         self.assertIn(cc_symbol + '(', (PLATFORM / 'pattern_notes.cpp').read_text(encoding='utf-8'))
-        # App-segment sites share the pattern_cc address-to-file delta; the COM
-        # screen and GUI encoder hooks have their own segment deltas.
+        # All sites are in the app segment, the same address-to-file delta as the pattern_cc sites.
         cc = edits(profile, 'pattern_cc')
         self.assertEqual(sorted(p['address'] for p in cc), sorted(CC_SITES))
-        app = [found[address] for address in (SITE[0], OFF_SITE[0], CC_SITE[0])]
-        deltas = {int(p['address'], 16) - int(p['file_offset'], 16) for p in cc + app}
+        deltas = {int(p['address'], 16) - int(p['file_offset'], 16) for p in cc + list(found.values())}
         self.assertEqual(len(deltas), 1)
-        self.assertEqual(int(found[COM_SITE[0]]['address'], 16) - int(found[COM_SITE[0]]['file_offset'], 16),
-                         0x8d3c8da4)
-        self.assertEqual(int(found[TURN_SITE[0]]['address'], 16) - int(found[TURN_SITE[0]]['file_offset'], 16),
-                         0x8bfc8dc4)
 
 
 class OffUnlessAsked(unittest.TestCase):
@@ -127,8 +116,7 @@ class OffUnlessAsked(unittest.TestCase):
         for profiling in (False, True):
             active = sorted(p['address'] for p in profile['patches']
                             if p.get('service') in ('pattern_cc', 'pattern_notes') and patch_active(p, services, profiling))
-            self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0],
-                                                          COM_SITE[0], TURN_SITE[0])))
+            self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0])))
         steps = [step for _n, _m, step in native.plan(selection)]
         self.assertEqual([s for s in steps if s in UNITS], list(UNITS))
         bare = [step for _n, _m, step in native.plan(Machines())]

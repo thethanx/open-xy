@@ -1232,16 +1232,13 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds five sites, eight, four, four, eight and
-eight bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds three sites, eight, four and four bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
 | `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track |
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91 (up) and CC 92 (down) select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
-| `8d52ac86` | COM screen frame `8d52ac44`, replacing `R1 = R6; R0 = R7; CALL 8d52a8d4` | `sdk_pattern_notes_com_frame`: draws the inline Launch XY menu with stock's four-row renderer `8d52a808` and positions its white outline with `8d52a8d4`; when closed runs `8d52a8d4` as stock |
-| `8c0b5c0c` | GUI encoder turn handler entry, replacing its `LINK 0; [--SP] = (R7:5); SP += -0xc` prologue | `sdk_pattern_notes_encoder_turn`: dark grey encoder turns (encoder 0) scroll the inline menu rows and choices, then redoes the prologue |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
@@ -1297,14 +1294,11 @@ track's position `8d592a94` for `pattern end`), and pastes at the boundary. A la
 mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)` returns
 the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
-click (key 13) opens the inline menu drawn on stock's COM four-row renderer (`8d52a808`) and positioned
-with its white-outline helper (`8d52a8d4`); the COM frame hook at `8d52ac86` draws it and the GUI
-encoder hook at `8c0b5c0c` scrolls rows/choices with the dark grey encoder. Key 1 or M1 goes back or
-closes the menu. The four rows are always `launch`, `quantize`, `root note` and `scale` with current
-values to the right; Brain values show the live Brain root/scale names. When a row's choices are open,
-the left rows stay in place and the selected row's right column shows a window of up to four choices with
-the current choice in brackets. The public `sdk_pattern_notes_settings_key` and
-`sdk_pattern_notes_settings_poll` drive it from a `queued_control` and update callback.
+click (key 13) opens the stock selector from `pattern_notes.cpp` with short titles and labels (<=10
+characters) and the four rows `launch on/off`, `quantize`, `root note` and `scale`. The first encoder
+selects options, and M1 goes back to the COM screen (the only M key the options use). The public
+`sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` drive it from a `queued_control`
+and update callback.
 
 
 ## Sample engines

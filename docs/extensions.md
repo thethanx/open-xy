@@ -525,9 +525,8 @@ for LED feedback.
 
 ### Launch XY options
 
-On the COM screen (`kScreen` 13), an encoder 4 click opens Launch XY options
-inline on the COM screen, using stock's four-row settings renderer (`8d52a808`)
-and white-outline selector (`8d52a8d4`). There is no separate modal screen:
+On the COM screen (`kScreen` 13), an encoder 4 click opens the stock selector
+titled "launch xy" with four rows:
 
 - **launch on/off** toggles Launch XY. On (the default), pad notes, the top
   controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
@@ -539,12 +538,8 @@ and white-outline selector (`8d52a8d4`). There is no separate modal screen:
 - **scale** opens `chromatic`, `major`, `minor` and `brain` (default
   `chromatic`).
 
-Dark grey encoder turns scroll rows and choices; a black encoder click (key 13)
-selects the row in the white outline box or confirms a choice; key 1 or M1 goes
-back one level or closes the menu to the regular COM screen. The four row labels
-stay in place; when a row's choices are open, its right column shows up to four
-choices with the current choice in brackets. Brain choices show the Brain's live
-root/scale names.
+The first encoder selects the options. M1 goes back to the COM screen and is the
+only M key the options use. Brain choices show the Brain's live root/scale names.
 The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 2; version
 1 files are read and migrated to 1/32). A launch follows the selected
 quantization. For a note division (`1/32` to `1 bar`) the switch waits for the
