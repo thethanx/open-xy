@@ -7,7 +7,9 @@
 // column c (0 to 7) is track c + 1, row r (0 to 7, top row first) is pattern
 // r + 1 on the current page. The top arrows (CC 91 up, CC 92 down) select page
 // 0 (patterns 1 to 8) or page 1 (patterns 9 to 16). The note itself is
-// silenced, so the track does not play it.
+// silenced, so the track does not play it. A pad for the pattern already
+// current on its track toggles that track's mute in the current scene instead
+// of launching; pressing it again unmutes.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -37,10 +39,17 @@ inline u32 page_after(u32 number, u32 value, u32 current) {
     return current;
 }
 
-// A MIDI note-on record arrived (MIDI task). A grid note queues its launch on
-// the current page and is changed to a release so stock plays nothing; any
-// other message is left as it came. This uses the pattern_cc queue and paste,
-// so a build enables both pattern_cc and pattern_notes.
+// Stock's scene flag byte marks a muted track with this bit; stock's own mute
+// setter writes exactly 2 when muted and 0 when unmuted.
+const u32 kMuteFlag = 0x02;
+inline bool is_muted(u32 flags) { return (flags & kMuteFlag) != 0; }
+inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
+
+// A MIDI note-on record arrived (MIDI task). A grid note is changed to a
+// release so stock plays nothing: if it names its track's current pattern it
+// toggles the track's mute, otherwise it queues a launch on the current page.
+// Any other message is left as it came. Launches use the pattern_cc queue and
+// paste, so a build enables both pattern_cc and pattern_notes.
 void note_on(u8* record);
 
 // The current pad page (0 or 1).

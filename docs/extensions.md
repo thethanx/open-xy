@@ -371,7 +371,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names and is not played by the track ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or toggles the current pattern's mute, and is not played by the track ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -480,10 +480,18 @@ the page and reset it; the Launchpad extension resets it to 0 at connect.
 The note is silenced: stock's note-on handler sees velocity 0, takes its release
 path and finds no held note, so the track plays no regular MIDI note. Messages
 that are not channel 1 note-ons in that range pass unchanged. A launch follows
-the `pattern_cc` rules: a pattern the track does not hold is ignored, a pattern
-already playing is not pasted again, the screen does not move and the transport
-does not stop. Stock's own handlers for CC 91 and 92 do nothing, so a page
-change has no other effect.
+the `pattern_cc` rules: a pattern the track does not hold is ignored, the screen
+does not move and the transport does not stop. Stock's own handlers for CC 91
+and 92 do nothing, so a page change has no other effect.
+
+A pad for the pattern already current on its track does not launch: it toggles
+that track's mute in the current scene, as stock's own mute control does. The
+scene flag byte is at `+16+track` (bit `0x02`; stock writes `2` muted and `0`
+unmuted). The capability calls stock's mute setter `8d5934fc`, the same call
+stock's CC 9 handler makes, which writes the flag (`8d585394`) and publishes the
+mute state to the audio side (`8d4dc8d2`). Press the same pad again to unmute.
+The screen and transport do not move. `Context::grid.muted[track]` is 1 while
+the track is muted in the current scene.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

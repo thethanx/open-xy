@@ -30,7 +30,7 @@ const u32 kRecorder = 0x860c072c;
 const u32 kProject = 0x840a0524, kGeneration = 0x840a0538, kChange = 0x840a0530;
 const u32 kRecordHeld = kPlaying + 3;  // byte: Record held
 const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
-const u32 kSceneOffset = 0x98, kSceneBytes = 33;
+const u32 kSceneOffset = 0x98, kSceneBytes = 33, kFlagsOffset = 16;
 const u32 kScenes = (kPatternsOffset - kSceneOffset) / kSceneBytes;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
 const u32 kNoteCount = 0x457c + 0x786;  // stock's note container count, from a pattern record
@@ -111,6 +111,7 @@ GridCache grid_cache;
 void clear_grid(extensions::Grid& grid) {
     for (u32 t = 0; t < 16; ++t) {
         grid.current[t] = 0;
+        grid.muted[t] = 0;
         grid.counts[t] = 0;
         for (u32 p = 0; p < 16; ++p) grid.notes[t][p] = 0;
     }
@@ -127,7 +128,10 @@ void extension_grid(extensions::Grid& grid) {
         return;
     }
     const u32 live = project + kSceneOffset + scene * kSceneBytes;
-    for (u32 t = 0; t < 16; ++t) grid.current[t] = static_cast<u8>(byte(live + t));
+    for (u32 t = 0; t < 16; ++t) {
+        grid.current[t] = static_cast<u8>(byte(live + t));
+        grid.muted[t] = (byte(live + kFlagsOffset + t) & 0x02) ? 1 : 0;
+    }
     const u32 generation = word(kGeneration);
     const u32 change = word(kChange);
     if (!grid_cache.valid || grid_cache.project != project ||

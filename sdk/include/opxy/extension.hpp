@@ -22,12 +22,15 @@ struct RecordingContext {
             recordable == other.recordable;
     }
 };
-// The live grid: the current scene's pattern on each track, and the shape of
-// every track's patterns. The current bytes are read from the project on each
-// update; counts and note flags refresh when the project's edit counter moves.
+// The live grid: the current scene's pattern and mute flag on each track, and
+// the shape of every track's patterns. The current and muted bytes are read
+// from the project on each update; counts and note flags refresh when the
+// project's edit counter moves.
 struct Grid {
     // The current scene's pattern index per track (0 to 15).
     u8 current[16];
+    // 1 while the track is muted in the current scene (scene flag bit 0x02).
+    u8 muted[16];
     // How many patterns each track holds (0 to 16).
     u8 counts[16];
     // 1 when the pattern holds notes, 0 when it is empty or the track does not hold it.

@@ -336,11 +336,13 @@ int main() {
     *reinterpret_cast<i16*>(project_image + track0 + 0x53f4 + 0x457c + 0x786) = 5;
     project_image[6] = 0;
     project_image[0x98] = 1;
+    project_image[0x98 + 16] = 2;
     ++project_change;
     ticks96 = 384; playing = 1;
     sdk_extensions_controller_update(0x860c6adc, 17);
     CHECK(seen.context.grid.current[0] == 1 && seen.context.grid.counts[0] == 2);
     CHECK(seen.context.grid.notes[0][1] == 1 && seen.context.grid.notes[0][0] == 0);
+    CHECK(seen.context.grid.muted[0] == 1 && seen.context.grid.muted[1] == 0);
     CHECK(seen.context.transport.bpm_x10 == 1200 && seen.context.transport.ticks96 == 384 &&
           seen.context.transport.playing);
     playing = 0; ticks96 = 0;
@@ -348,8 +350,10 @@ int main() {
     *reinterpret_cast<u32*>(project_image + track0 + 0x53f40) = 3;
     ++project_change;
     project_image[0x98] = 2;
+    project_image[0x98 + 16] = 0;
     sdk_extensions_controller_update(0x860c6adc, 17);
     CHECK(seen.context.grid.counts[0] == 3 && seen.context.grid.current[0] == 2);
+    CHECK(seen.context.grid.muted[0] == 0);
     // A launch pastes the live scene record, refreshes and publishes one track.
     last_track = 0;
     CHECK(extension_launch_pattern(0, 0) && pasted_record[0] == 0 && launch_track == 0 && launch_publishes == 1);
@@ -364,6 +368,7 @@ int main() {
     CHECK(!extension_launch_pattern(0, 0));
     sdk_extensions_controller_update(0x860c6adc, 17);
     CHECK(seen.context.grid.counts[0] == 0 && seen.context.grid.current[0] == 0);
+    CHECK(seen.context.grid.muted[0] == 0);
     project_loading = 0;
 
     CHECK(!failed);

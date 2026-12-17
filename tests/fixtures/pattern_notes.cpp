@@ -1,6 +1,6 @@
 // The pattern_notes capability's pure part (pattern_notes.hpp): which pad note
-// names which track and pattern on each page, and which notes are not grid
-// cells; and which arrow control changes select which page.
+// names which track and pattern on each page, which notes are not grid cells,
+// which arrow control changes select which page, and the mute flag toggle.
 #include <cstdio>
 #include <cstdlib>
 #include "pattern_notes.hpp"
@@ -60,6 +60,11 @@ int main() {
     require(pn::page_after(93, 127, 0) == 0, "left arrow changed the page");
     require(pn::page_after(94, 127, 1) == 1, "right arrow changed the page");
     require(pn::page_after(95, 127, 0) == 0, "Session button changed the page");
+    // Mute: bit 0x02 marks a muted track; toggling writes 2 or 0 as stock does.
+    require(pn::is_muted(2) && pn::is_muted(3), "the mute bit was not read");
+    require(!pn::is_muted(0) && !pn::is_muted(1), "a clear mute bit was read as muted");
+    require(pn::mute_after(0) == 2 && pn::mute_after(1) == 2, "unmuted did not mute with 2");
+    require(pn::mute_after(2) == 0 && pn::mute_after(3) == 0, "muted did not clear to 0");
     std::printf("ok\n");
     return 0;
 }

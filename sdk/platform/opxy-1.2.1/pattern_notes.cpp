@@ -1,10 +1,14 @@
 // The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes): a
 // Launchpad pad note launches the pattern its grid cell names, through the
-// pattern_cc queue and paste, and the note does not reach the instrument. The
-// top arrows select one of two pages of eight patterns (1 to 8 or 9 to 16).
+// pattern_cc queue and paste, and the note does not reach the instrument. A pad
+// for the pattern already current on its track toggles that track's mute in the
+// current scene instead. The top arrows select one of two pages of eight
+// patterns (1 to 8 or 9 to 16).
 //
-// The note hook runs on the MIDI task, so it only queues. Stock's paste and
-// publish run from the pattern_cc controller update, as they do for a CC.
+// The note hook runs on the MIDI task. A launch only queues: stock's paste and
+// publish run from the pattern_cc controller update, as they do for a CC. A
+// mute toggle calls stock's mute setter directly, as stock's CC 9 handler does
+// on the same task.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -24,6 +28,13 @@ namespace {
 // Written by the MIDI task on an arrow press and by the extension at connect;
 // one byte, so a read never sees a half-written value.
 volatile u8 current_page;
+const u32 kProject = 0x840a0524;
+const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6, kFlagsOffset = 16;
+const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
+// Stock's mute setter (8d5934fc), called from stock's CC 9 handler at 8d58e7d2:
+// writes the scene flag (8d585394) and publishes it to the audio side (8d4dc8d2).
+// It ignores R0; pass stock's controller object as the handler does.
+const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
 }
 
 void note_on(u8* record) {
@@ -39,7 +50,20 @@ void note_on(u8* record) {
     // stock reads the velocity byte instead of 0x7f.
     record[2] = 0;
     record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-    if (velocity) pattern_cc::control_change(pattern_cc::kFirstCc + track, pattern + 1);
+    if (!velocity) return;
+    const u32 project = word(kProject);
+    if (project && !word(kProject + 4)) {
+        const u32 scene = byte(project + kSceneByte);
+        if (scene < kScenes) {
+            const u32 live = project + kSceneOffset + scene * kSceneBytes;
+            if (byte(live + track) == pattern) {
+                const u32 flags = byte(live + kFlagsOffset + track);
+                stock<void(u32, u32, u32)>(kMute)(kController, track, mute_after(flags));
+                return;
+            }
+        }
+    }
+    pattern_cc::control_change(pattern_cc::kFirstCc + track, pattern + 1);
 }
 
 u32 page() { return current_page; }
