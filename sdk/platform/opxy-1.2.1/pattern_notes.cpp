@@ -50,9 +50,9 @@ void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected)
     __asm__("sdk_pattern_notes_com_frame");
-void* sdk_pattern_notes_press_controller(opxy::u32 key)
+void* sdk_pattern_notes_press_controller(const opxy::u32* event)
     __asm__("sdk_pattern_notes_press_controller");
-void* sdk_pattern_notes_shift_controller(opxy::u32 key)
+void* sdk_pattern_notes_shift_controller(const opxy::u32* event)
     __asm__("sdk_pattern_notes_shift_controller");
 void* sdk_pattern_notes_release_controller(opxy::u32 key)
     __asm__("sdk_pattern_notes_release_controller");
@@ -587,10 +587,15 @@ bool menu_intercepts_encoder() {
     return word(kScreen) == kComScreen && menu_mode != kMenuClosed;
 }
 
+u32 event_key(const u32* event) { return event ? event[0] : 0xffffffffu; }
+
 // Fake top controller while the menu is open. Stock key and encoder dispatch
 // still runs its own bookkeeping and held-key lists, but its callbacks land
-// here instead of on the stock COM controller.
-u32 fake_key(void*, u32 key) {
+// here instead of on the stock COM controller. The key press and shift
+// callbacks receive the key event record (key at word 0); release receives
+// the key number.
+u32 fake_key(void*, const u32* event) {
+    const u32 key = event_key(event);
     if (word(kScreen) != kComScreen) {
         menu_mode = kMenuClosed;
         menu_swallow_release = false;
@@ -613,7 +618,7 @@ u32 fake_key(void*, u32 key) {
     }
     return 1;
 }
-u32 fake_shift_key(void*, u32 key) { return fake_key(nullptr, key); }
+u32 fake_shift_key(void* self, const u32* event) { return fake_key(self, event); }
 u32 fake_release(void*, u32 key) {
     if (word(kScreen) != kComScreen) {
         menu_mode = kMenuClosed;
@@ -659,8 +664,8 @@ u32 fake_turn(void*, u32 encoder, const u32* event) {
 }
 const struct FakeVtable {
     void* slots[3];
-    u32 (*key)(void*, u32);
-    u32 (*shift_key)(void*, u32);
+    u32 (*key)(void*, const u32*);
+    u32 (*shift_key)(void*, const u32*);
     u32 (*release)(void*, u32);
     u32 (*turn)(void*, u32, const u32*);
 } fake_methods = {{nullptr, nullptr, nullptr}, fake_key, fake_shift_key, fake_release, fake_turn};
@@ -684,13 +689,13 @@ void com_frame(void* screen, u32 selected) {
     draw_menu(screen);
 }
 
-void* press_controller(u32 key) {
+void* press_controller(const u32* event) {
     void* real = stock<void*()>(kTopController)();
-    return menu_intercepts_key(key) ? &fake_controller : real;
+    return menu_intercepts_key(event_key(event)) ? &fake_controller : real;
 }
-void* shift_controller(u32 key) {
+void* shift_controller(const u32* event) {
     void* real = stock<void*()>(kTopController)();
-    return menu_intercepts_key(key) ? &fake_controller : real;
+    return menu_intercepts_key(event_key(event)) ? &fake_controller : real;
 }
 void* release_controller(u32 key) {
     void* real = stock<void*()>(kTopController)();
@@ -781,11 +786,11 @@ void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected) {
     opxy::platform::pattern_notes::com_frame(screen, selected);
 }
 
-void* sdk_pattern_notes_press_controller(opxy::u32 key) {
-    return opxy::platform::pattern_notes::press_controller(key);
+void* sdk_pattern_notes_press_controller(const opxy::u32* event) {
+    return opxy::platform::pattern_notes::press_controller(event);
 }
-void* sdk_pattern_notes_shift_controller(opxy::u32 key) {
-    return opxy::platform::pattern_notes::shift_controller(key);
+void* sdk_pattern_notes_shift_controller(const opxy::u32* event) {
+    return opxy::platform::pattern_notes::shift_controller(event);
 }
 void* sdk_pattern_notes_release_controller(opxy::u32 key) {
     return opxy::platform::pattern_notes::release_controller(key);

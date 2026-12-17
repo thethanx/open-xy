@@ -75,8 +75,9 @@ sdk_pattern_notes_com_frame_hook:
  * controller, or the fake menu controller while the COM menu is open (or for a
  * click of key 13 on the COM screen), so stock dispatch runs all its own
  * bookkeeping and its callbacks never reach the stock COM controller while the
- * menu is open. R7 is the key for the key calls; for the encoder turn R7 is the
- * encoder index and R6 the event pointer. The eight-byte site covers the call
+ * menu is open. For the key press and shift calls R7 is the key event record
+ * (the key number is its first word); for release R7 is the key number; for
+ * the encoder turn R7 is the encoder index and R6 the event pointer. The eight-byte site covers the call
  * and the following P1 = R0 and R1 = R7 instructions; after the hook returns
  * the stub redoes those two loads and stock continues at the vtable load. */
 .global sdk_pattern_notes_press_controller_hook
