@@ -4,17 +4,21 @@
 // The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes):
 // a Launchpad Mini MK3 in Programmer mode sends each pad as a MIDI note. One
 // pad note names one track and one pattern, like a pattern_cc control change:
-// column c (0 to 7) is track c + 1, row r (0 to 7, top row first) is pattern
-// r + 1 on the current page. The top arrows (CC 91 up, CC 92 down) select page
-// 0 (patterns 1 to 8) or page 1 (patterns 9 to 16) in Pattern view, and shift
-// Keys mode notes up or down an octave. The right column (CC 19 to 89 by tens)
+// column c (0 to 7) is track c + 1 in the current bank, row r (0 to 7, top row
+// first) is pattern r + 1 on the current page. The top arrows select pages and
+// banks in Pattern view: Up (CC 91) and Down (CC 92) select page 0 (patterns 1
+// to 8) or page 1 (patterns 9 to 16), and Left (CC 93) and Right (CC 94)
+// select track bank 0 (tracks 1 to 8) or bank 1 (tracks 9 to 16); in Keys mode
+// Up and Down shift notes by an octave. The right column (CC 19 to 89 by tens)
 // selects track 1 to 8; the top button (89) is track 1. The note itself is
 // silenced, so the track does not play it. A pad for the pattern already
 // current on its track toggles that track's mute in the current scene instead
 // of launching; pressing it again unmutes. A pad just below the track's last
 // pattern creates and launches the next pattern. Session (CC 95) selects
-// Pattern view and Keys (CC 97) selects Keys mode. When Launch XY is off in
-// the options, notes and controls pass through to stock unchanged.
+// Pattern view and Keys (CC 97) selects Keys mode. On a drum track in Keys
+// mode the rightmost column is a volume slider for the held drum pad and
+// muted drum pads are red. When Launch XY is off in the options, notes and
+// controls pass through to stock unchanged.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -22,9 +26,13 @@ const u32 kPages = 2, kRowsPerPage = 8;
 const u32 kPads = 64;
 
 // The Launchpad Mini MK3 top buttons in Programmer mode.
-const u32 kArrowUp = 91, kArrowDown = 92, kSession = 95, kKeys = 97;
+const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
+          kSession = 95, kKeys = 97;
 // The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
+// Pattern view has two banks of eight tracks: bank 0 is tracks 1 to 8 and
+// bank 1 is tracks 9 to 16.
+const u32 kTrackBanks = 2, kTracksPerBank = 8;
 
 // Grid view vs Keys mode.
 const u32 kModePatterns = 0, kModeKeys = 1, kModes = 2;
@@ -42,14 +50,18 @@ inline bool grid_cell(u32 note, u32& column, u32& row_up) {
     return true;
 }
 
-// One pad note -> track and pattern index on a page. False for any other note,
-// an invalid page, or a note outside the grid, leaving the outputs alone.
-inline bool request_for(u32 note, u32 page, u32& track, u32& pattern) {
+// One pad note -> track and pattern index on a page in a track bank. False
+// for any other note, an invalid page or bank, or a note outside the grid,
+// leaving the outputs alone.
+inline bool request_for_bank(u32 note, u32 page, u32 bank, u32& track, u32& pattern) {
     u32 column, row_up;
-    if (!grid_cell(note, column, row_up) || page >= kPages) return false;
-    track = column;
+    if (!grid_cell(note, column, row_up) || page >= kPages || bank >= kTrackBanks) return false;
+    track = bank * kTracksPerBank + column;
     pattern = page * kRowsPerPage + (7 - row_up);
     return true;
+}
+inline bool request_for(u32 note, u32 page, u32& track, u32& pattern) {
+    return request_for_bank(note, page, 0, track, pattern);
 }
 
 // The page an arrow control change selects. Value 0 is the button release and
@@ -59,6 +71,16 @@ inline u32 page_after(u32 number, u32 value, u32 current) {
     if (!value) return current;
     if (number == kArrowUp) return 0;
     if (number == kArrowDown) return 1;
+    return current;
+}
+
+// The track bank an arrow control change selects in Pattern view. Value 0 is
+// the release and keeps the bank; Left selects bank 0 (tracks 1 to 8) and Right
+// selects bank 1 (tracks 9 to 16).
+inline u32 bank_after(u32 number, u32 value, u32 current) {
+    if (!value) return current;
+    if (number == kArrowLeft) return 0;
+    if (number == kArrowRight) return 1;
     return current;
 }
 
@@ -179,6 +201,42 @@ inline bool punch_cell(u32 column, u32 row_up, u32& note) {
     return true;
 }
 
+// The drum volume slider is the rightmost column (column 7) of Keys mode on a
+// drum track. Its eight pads are an 8-step slider counted from the top: row 0
+// is +6 dB, row 3 is the 0 dB default, and row 7 is off/muted. The bottom pad
+// toggles a muted pad back to 0 dB. Muted stores stock's -30 dB floor and the
+// capability also silences the live hit.
+const u32 kVolumeColumn = 7, kVolumeRows = 8, kVolumeDefaultRow = 3;
+const i32 kVolumeTopDb = 6, kVolumeMutedDb = -30;
+inline bool volume_cell(u32 column, u32 row_up, u32& index) {
+    if (column != kVolumeColumn || row_up >= 8) return false;
+    index = 7 - row_up;
+    return true;
+}
+inline i32 volume_db(u32 index) {
+    static const i8 levels[kVolumeRows] = {6, 4, 2, 0, -4, -8, -16, -30};
+    return index < kVolumeRows ? levels[index] : 0;
+}
+inline bool volume_muted(i32 db) { return db <= kVolumeMutedDb; }
+inline u32 volume_row(i32 db) {
+    if (volume_muted(db)) return kVolumeRows - 1;
+    u32 best = kVolumeDefaultRow;
+    i32 best_delta = 1000;
+    for (u32 i = 0; i + 1 < kVolumeRows; ++i) {
+        const i32 level = volume_db(i);
+        const i32 delta = level >= db ? level - db : db - level;
+        if (delta < best_delta) {
+            best = i;
+            best_delta = delta;
+        }
+    }
+    return best;
+}
+inline i32 volume_after(u32 index, i32 current_db) {
+    if (index == kVolumeRows - 1) return volume_muted(current_db) ? 0 : kVolumeMutedDb;
+    return volume_db(index < kVolumeRows ? index : kVolumeDefaultRow);
+}
+
 // Stock's scene flag byte marks a muted track with this bit; stock's own mute
 // setter writes exactly 2 when muted and 0 when unmuted.
 const u32 kMuteFlag = 0x02;
@@ -197,14 +255,18 @@ inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
 u32 note_on(u8* record);
 u32 note_off(u8* record);
 
-// The current pad page (0 or 1), view mode (0 Pattern view, 1 Keys mode), the
-// selected track (0..7), and the Keys pad LED state: bit 0 in range, bit 1
-// root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad.
+// The current pad page (0 or 1), track bank (0 tracks 1..8, 1 tracks 9..16),
+// view mode (0 Pattern view, 1 Keys mode), and the selected track (0..7).
 u32 page();
 void set_page(u32 value);
+u32 track_bank();
+void set_track_bank(u32 value);
 u32 mode();
 void set_mode(u32 value);
 u32 selected_track();
+// Keys pad LED state: bit 0 in range, bit 1 root pitch class, bit 2 held,
+// bit 3 drum pad, bit 4 punch-in FX pad, bit 5 muted drum pad (red),
+// bit 6 volume slider pad, bit 7 current volume slider position.
 u32 key_state(u32 column, u32 row_up);
 u32 key_octave();
 bool drum_track();

@@ -1,6 +1,7 @@
 // The pattern_notes capability's pure part (pattern_notes.hpp): which pad note
-// names which track and pattern on each page, which notes are not grid cells,
-// which arrow control changes select which page, and the mute flag toggle.
+// names which track and pattern on each page and track bank, which notes are
+// not grid cells, which arrow control changes select which page or bank, the
+// drum volume slider mapping, and the mute flag toggle.
 #include <cstdio>
 #include <cstdlib>
 #include "pattern_notes.hpp"
@@ -17,6 +18,11 @@ bool taken(u32 note, u32 page, u32 expected_track, u32 expected_pattern) {
     if (!pn::request_for(note, page, track, pattern)) return false;
     return track == expected_track && pattern == expected_pattern;
 }
+bool taken_bank(u32 note, u32 page, u32 bank, u32 expected_track, u32 expected_pattern) {
+    u32 track = 0xffffffff, pattern = 0xffffffff;
+    if (!pn::request_for_bank(note, page, bank, track, pattern)) return false;
+    return track == expected_track && pattern == expected_pattern;
+}
 }
 
 int main() {
@@ -30,12 +36,25 @@ int main() {
     require(taken(88, 1, 7, 8), "note 88 on page 1 is not track 8 pattern 9");
     require(taken(11, 1, 0, 15), "note 11 on page 1 is not track 1 pattern 16");
     require(taken(18, 1, 7, 15), "note 18 on page 1 is not track 8 pattern 16");
-    // Every grid cell names its own column and row on both pages.
-    for (u32 page = 0; page < pn::kPages; ++page)
-        for (u32 row = 0; row < 8; ++row)
-            for (u32 column = 0; column < 8; ++column)
-                require(taken((7 - row) * 10 + column + 11, page, column, page * 8 + row),
-                        "a grid cell named the wrong pattern");
+    // Every grid cell names its own column and row on both pages and banks.
+    for (u32 bank = 0; bank < pn::kTrackBanks; ++bank)
+        for (u32 page = 0; page < pn::kPages; ++page)
+            for (u32 row = 0; row < 8; ++row)
+                for (u32 column = 0; column < 8; ++column)
+                    require(taken_bank((7 - row) * 10 + column + 11, page, bank,
+                                       bank * 8 + column, page * 8 + row),
+                            "a grid cell named the wrong pattern or track");
+    // Bank 1 is tracks 9 to 16, in the same columns.
+    require(taken_bank(81, 0, 1, 8, 0), "bank 1 top-left is not track 9 pattern 1");
+    require(taken_bank(88, 0, 1, 15, 0), "bank 1 top-right is not track 16 pattern 1");
+    require(taken_bank(11, 1, 1, 8, 15), "bank 1 bottom-left is not track 9 pattern 16");
+    require(taken_bank(18, 1, 1, 15, 15), "bank 1 bottom-right is not track 16 pattern 16");
+    {
+        u32 track = 0x1234, pattern = 0x5678;
+        require(!pn::request_for_bank(81, 0, pn::kTrackBanks, track, pattern),
+                "an invalid bank was taken");
+        require(track == 0x1234 && pattern == 0x5678, "an invalid bank wrote an output");
+    }
     // Notes outside the grid and invalid pages take nothing and leave the
     // outputs alone.
     const u32 outside[] = {0, 10, 19, 20, 29, 79, 80, 89, 90, 91, 99, 100, 127};
@@ -61,6 +80,15 @@ int main() {
     require(pn::page_after(93, 127, 0) == 0, "left arrow changed the page");
     require(pn::page_after(94, 127, 1) == 1, "right arrow changed the page");
     require(pn::page_after(95, 127, 0) == 0, "Session button changed the page");
+    // Left and Right arrows select track banks 1 to 8 and 9 to 16; releases,
+    // page arrows and every other control keep the bank.
+    require(pn::bank_after(pn::kArrowRight, 127, 0) == 1, "right arrow did not select bank 1");
+    require(pn::bank_after(pn::kArrowLeft, 127, 1) == 0, "left arrow did not select bank 0");
+    require(pn::bank_after(pn::kArrowRight, 0, 0) == 0, "right arrow release changed the bank");
+    require(pn::bank_after(pn::kArrowLeft, 0, 1) == 1, "left arrow release changed the bank");
+    require(pn::bank_after(pn::kArrowUp, 127, 1) == 1, "up arrow changed the bank");
+    require(pn::bank_after(pn::kArrowDown, 127, 0) == 0, "down arrow changed the bank");
+    require(pn::bank_after(pn::kSession, 127, 1) == 1, "Session changed the bank");
     // Grid cells: column from units, row_up from tens (0 is the bottom row).
     for (u32 row = 0; row < 8; ++row)
         for (u32 column = 0; column < 8; ++column) {
@@ -169,6 +197,26 @@ int main() {
                 !pn::punch_cell(0, 8, note),
                 "a cell outside the punch-in group was taken");
     }
+    // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
+    // off/muted; the bottom toggles a muted pad back to 0 dB.
+    {
+        u32 row = 99;
+        require(pn::volume_cell(pn::kVolumeColumn, 7, row) && row == 0, "top slider pad is not row 0");
+        require(pn::volume_cell(pn::kVolumeColumn, 4, row) && row == 3, "fourth pad down is not row 3");
+        require(pn::volume_cell(pn::kVolumeColumn, 0, row) && row == 7, "bottom slider pad is not row 7");
+        require(!pn::volume_cell(6, 0, row) && !pn::volume_cell(7, 8, row),
+                "a cell outside the slider was taken");
+    }
+    require(pn::kVolumeDefaultRow == 3, "the default volume row moved");
+    require(pn::volume_db(0) == 6 && pn::volume_db(3) == 0, "slider top or default dB is wrong");
+    require(pn::volume_muted(pn::volume_db(7)) && !pn::volume_muted(0), "slider muted state is wrong");
+    require(pn::volume_after(0, 0) == 6, "top slider did not add +6 dB");
+    require(pn::volume_after(3, 6) == 0, "default slider did not return 0 dB");
+    require(pn::volume_after(7, 0) == pn::kVolumeMutedDb, "bottom slider did not mute");
+    require(pn::volume_after(7, pn::kVolumeMutedDb) == 0, "bottom slider did not unmute");
+    require(pn::volume_row(0) == 3 && pn::volume_row(6) == 0 && pn::volume_row(-4) == 4,
+            "slider marker row is wrong");
+    require(pn::volume_row(pn::kVolumeMutedDb) == 7, "muted marker is not the bottom pad");
     require(pn::key_note(8, 0, 0, pn::kChromatic) == 0xffffffffu, "a column outside was taken");
     require(pn::key_note(0, 0, 12, pn::kChromatic) == 0xffffffffu, "root brain is not a pitch class");
     require(pn::key_note(0, 0, 0, 3) == 0xffffffffu, "a scale outside was taken");

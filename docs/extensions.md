@@ -464,33 +464,35 @@ in [the firmware contract](abi-1.2.1.md#patterns-on-midi-cc). OS 1.2.1 only.
 
 The `pattern_notes` build capability maps a Launchpad Mini MK3 pad note, in
 Programmer mode, to the same launch the `pattern_cc` capability makes from a CC.
-Column c (0 to 7, left to right) is track c + 1. Row r (0 to 7, top row first)
-is pattern r + 1 on page 0 (patterns 1 to 8) and pattern r + 9 on page 1
-(patterns 9 to 16), so the top-left pad of page 0 is track 1, pattern 1 and the
-bottom-right pad is track 8, pattern 8. In CC terms a pad acts as CC 108 + c with
-value `page * 8 + r` (0 to 15). The grid notes are 11 to 18 on the bottom row
-and 81 to 88 on the top row, on channel 1.
+Column c (0 to 7, left to right) is track `bank * 8 + c + 1`. Row r (0 to 7,
+top row first) is pattern r + 1 on page 0 (patterns 1 to 8) and pattern r + 9
+on page 1 (patterns 9 to 16), so the top-left pad of page 0 is track 1,
+pattern 1 and the bottom-right pad is track 8, pattern 8 on bank 0. In CC terms
+a pad acts as CC 108 + track with value `page * 8 + r` (0 to 15). The grid notes
+are 11 to 18 on the bottom row and 81 to 88 on the top row, on channel 1.
 
-The top arrows, channel 1 CC 91 (up) and CC 92 (down) with a nonzero value,
-select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16) in Pattern view:
-up is patterns 1 to 8 and down is 9 to 16; in Keys mode they shift notes by one
-octave per press. Value 0 is the button release and keeps the page or octave.
-The page starts at 0. Session (CC 95) selects Pattern view (mode 0) and Keys
-(CC 97) selects Keys mode (mode 1). The right column, channel 1 CC 19, 29, 39,
-49, 59, 69, 79 and 89 with a nonzero value, selects tracks 1 to 8: CC 89 (the
-top button) is track 1 and CC 19 is track 8. The selected track is stored and
+The top arrows, channel 1 CC 91 (up), CC 92 (down), CC 93 (left) and CC 94
+(right) with a nonzero value, select the page and track bank in Pattern view:
+up and down select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), and
+left and right select bank 0 (tracks 1 to 8) and bank 1 (tracks 9 to 16). In
+Keys mode Up and Down shift notes by one octave per press; Left and Right do
+nothing. Value 0 is the button release and keeps the page or bank. The page and
+bank start at 0. Session (CC 95) selects Pattern view (mode 0) and Keys (CC 97)
+selects Keys mode (mode 1). The right column, channel 1 CC 19, 29, 39, 49, 59,
+69, 79 and 89 with a nonzero value, selects tracks 1 to 8: CC 89 (the top
+button) is track 1 and CC 19 is track 8. The selected track is stored and
 written to stock's selected-track byte `840a0534`, so stock's routing and GUI
 follow it. `<opxy/pattern_notes.hpp>` gives an extension `page()`,
-`set_page(page)`, `mode()`, `set_mode()`, `selected_track()` and
-`key_state(column, row_up)`; the Launchpad extension resets the page and mode to
-0 at connect.
+`set_page(page)`, `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`, `selected_track()` and
+`key_state(column, row_up)`; the Launchpad extension resets the page, bank and
+mode to 0 at connect.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
 MIDI note. Messages that are not channel 1 note-ons in that range pass
 unchanged. A launch follows the `pattern_cc` rules: a pattern the track does not
 hold is ignored, the screen does not move and the transport does not stop. A
-pad at the track's pattern count (the dim red pad just below the last pattern)
+pad at the track's pattern count (the dim amber pad just below the last pattern)
 creates the next pattern by copying the last pattern, clearing its notes with
 `notes::clear`, clearing its edited flag bit and raising the count, marks the
 project changed with `8d585ee8`, and queues the new pattern for launch.
@@ -529,12 +531,21 @@ scale), root falls back to C and scale to chromatic. On a drum track (stock's dr
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
 4-column by 3-row group for the first 12 percussion punch-in FX (MIDI notes 53
-to 64 on the punch-in FX track, track 9). All other grid cells on a drum track
-are dark and play nothing. While Launch XY is on, the two stock Brain note map
+to 64 on the punch-in FX track, track 9). Its rightmost column (column 7) is an
+8-step volume slider for the held drum pad: counted from the top, row 0 is
++6 dB, row 3 is the 0 dB default, row 7 is off/muted, and the intermediate rows
+are +4, +2, -4, -8 and -16 dB. Holding a drum pad and pressing a slider pad
+writes that drum key's stock level byte (`+0x1d`, whole dB), marks the project
+changed (`8d585ee8`) and publishes the key (`8d4d5f18`) as stock's per-key editor
+does; new hits use the level. A muted pad is stored at `-30 dB` and its live
+note-on is silenced, keeping a physical-hold flag so holding it and tapping the
+bottom slider pad returns it to 0 dB. All other grid cells on a drum track are
+dark and play nothing. While Launch XY is on, the two stock Brain note map
 calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
-bit 1 root pitch class, bit 2 held, bit 3 drum pad and bit 4 punch-in FX pad
+bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
+muted drum pad, bit 6 volume slider pad and bit 7 the current slider position,
 for LED feedback.
 
 ### Launch XY options
@@ -593,13 +604,17 @@ none waits. `<opxy/pattern_notes.hpp>` exports `settings_key(key, pressed)` for
 a `queued_control` callback (kept for the extension API; it does nothing) and
 `settings_poll()` for the update callback, which closes the menu off COM.
 
-In Pattern view the Launchpad LEDs show a playing pattern solid green (`status
-0x90`), a queued pattern pulsing green (`status 0x92`), a muted current pattern
-red, the create pad dim red, patterns with notes light blue and empty patterns
-dim white. In Keys mode root pads are green, other notes white, drum pads light
-blue, and pads outside the grid or MIDI range dark; the active mode button is
-green and the other dim white. The right column shows the selected track green
-and the other seven dim white.
+In Pattern view the Launchpad LEDs show a playing pattern with notes solid
+green (`status 0x90`), a playing pattern with no notes dim yellow, a queued
+pattern pulsing green (`status 0x92`), a muted current pattern red, the create
+pad dim amber, patterns with notes light blue on tracks 1 to 8 and purple on
+tracks 9 to 16, and empty patterns dim white. In Keys mode root pads are green,
+other notes white, drum pads light blue (red when muted), volume slider pads dim
+purple with the current position bright purple, punch-in FX pads amber, and pads
+outside the grid or MIDI range dark; the active mode button is green and the
+other dim white. In Pattern view the active page and bank arrows are green and
+the others dim white. The right column shows the selected track green and the
+other seven dim white.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

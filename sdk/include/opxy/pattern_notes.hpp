@@ -2,11 +2,12 @@
 #include <opxy/types.hpp>
 
 // The pattern_notes build capability (docs/extensions.md#patterns-from-pad-notes):
-// the Launchpad Mini MK3 pad page (0: patterns 1 to 8, 1: patterns 9 to 16), the
-// view mode (0 Pattern view, 1 Keys mode), the selected track (0..7, chosen by
-// the right column CCs 19..89), and the Keys pad LED state. An extension that
-// turns on pattern_notes can show/reset the page, mode and track, read the Keys
-// pad state, and drive the inline Launch XY options menu on the COM screen.
+// the Launchpad Mini MK3 pad page (0: patterns 1 to 8, 1: patterns 9 to 16),
+// track bank (0: tracks 1 to 8, 1: tracks 9 to 16), the view mode (0 Pattern
+// view, 1 Keys mode), the selected track (0..7, chosen by the right column CCs
+// 19..89), and the Keys pad LED state. An extension that turns on pattern_notes
+// can show/reset the page, bank, mode and track, read the Keys pad state, and
+// drive the inline Launch XY options menu on the COM screen.
 namespace opxy { namespace pattern_notes {
 
 // Launch XY on or off (the enable setting). Off, the extension blanks LEDs.
@@ -14,6 +15,11 @@ u32 enabled() __asm__("sdk_pattern_notes_enabled");
 
 u32 page() __asm__("sdk_pattern_notes_page");
 void set_page(u32 value) __asm__("sdk_pattern_notes_set_page");
+
+// Pattern view track bank: 0 is tracks 1 to 8, 1 is tracks 9 to 16. Left and
+// Right arrows select them; connect and turning Launch XY off reset to 0.
+u32 track_bank() __asm__("sdk_pattern_notes_track_bank");
+void set_track_bank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
 
 // 0 is Pattern view (selected by the Session button) and 1 is Keys mode
 // (selected by the Keys button).
@@ -27,7 +33,9 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // Keys mode LED state for a pad at column 0..7 and row_up 0..7 (0 bottom):
 // bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track),
-// bit 4 = punch-in FX pad (top-left 4x3 group on a drum track).
+// bit 4 = punch-in FX pad (top-left 4x3 group on a drum track),
+// bit 5 = muted drum pad (rightmost column is the volume slider; red),
+// bit 6 = volume slider pad, bit 7 = current volume slider position.
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 
 // Kept for the extension API. Keys on the COM screen are handled by the

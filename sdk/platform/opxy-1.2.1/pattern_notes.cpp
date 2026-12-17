@@ -4,12 +4,17 @@
 // for the pattern already current on its track toggles that track's mute in the
 // current scene instead. A pad just below the track's last pattern creates and
 // launches the next pattern. The top arrows select one of two pages of eight
-// patterns (up: 1 to 8, down: 9 to 16) in Pattern view, and transpose Keys mode
+// patterns (up: 1 to 8, down: 9 to 16) and two banks of eight tracks (left:
+// 1 to 8, right: 9 to 16) in Pattern view, and Up/Down transpose Keys mode
 // notes by octaves. The right column (CC 19..89) selects track 1 to 8, the top
 // button (89) being track 1. Session selects Pattern view and Keys selects Keys
 // mode, an isomorphic 8x8 note grid; on a drum track the bottom-left 6x4 box
-// plays the 24 drum sample notes and the top-left 4x3 group triggers the first
-// 12 percussion punch-in FX on the punch-in FX track (track 9).
+// plays the 24 drum sample notes, the top-left 4x3 group triggers the first
+// 12 percussion punch-in FX on the punch-in FX track (track 9), and the
+// rightmost column is an 8-step volume slider for the held drum pad (top
+// +6 dB, fourth pad down 0 dB default, bottom off/muted red pad; stock's
+// per-key pad level byte at +0x1d is written and published, and a muted live
+// hit is silenced).
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -44,6 +49,9 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record)
     __asm__("sdk_pattern_notes_control_change_hook");
 opxy::u32 sdk_pattern_notes_page() __asm__("sdk_pattern_notes_page");
 void sdk_pattern_notes_set_page(opxy::u32 value) __asm__("sdk_pattern_notes_set_page");
+opxy::u32 sdk_pattern_notes_track_bank() __asm__("sdk_pattern_notes_track_bank");
+void sdk_pattern_notes_set_track_bank(opxy::u32 value)
+    __asm__("sdk_pattern_notes_set_track_bank");
 opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
@@ -77,6 +85,7 @@ namespace {
 // Written by the MIDI task on a button press and by the extension at connect;
 // one byte each, so a read never sees a half-written value.
 volatile u8 current_page;
+volatile u8 current_bank;
 volatile u8 current_mode;
 volatile u8 current_track;
 volatile i8 key_octave_value;
@@ -84,6 +93,15 @@ volatile i8 key_octave_value;
 // and whether it is a punch-in FX note on the punch-in FX track.
 volatile u8 held[kPads];
 volatile u8 held_punch[kPads];
+// A muted drum pad is suppressed rather than sent to stock, but its physical
+// press is kept here so the volume slider can still act on it while held.
+volatile u8 muted_hold[kPads];
+const u8 kNoPad = 0xff;
+volatile u8 volume_pad = kNoPad;   // last drum pad pressed, for the slider marker
+volatile u8 suppress_pad = kNoPad; // muted press whose synthetic release stock calls
+const u32 kPadLevel = 0x1d;         // stock's signed per-key level byte, whole dB
+const u32 kProjectDirty = 0x8d585ee8;
+const u32 kPublishPad = 0x8d4d5f18;
 const u32 kProject = 0x840a0524;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6, kFlagsOffset = 16;
 const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
@@ -264,7 +282,11 @@ void setting_value(u32 setting, char* out, u32 size) {
 }
 void reset_launchpad() {
     release_held_notes();
+    for (u32 i = 0; i < kPads; ++i) muted_hold[i] = 0;
+    volume_pad = kNoPad;
+    suppress_pad = kNoPad;
     current_page = 0;
+    current_bank = 0;
     current_mode = 0;
     key_octave_value = 0;
     const u32 track = byte(0x840a0534);
@@ -475,6 +497,54 @@ bool drum_track() {
     return stock<u32(u32)>(0x8d5b79f0)(engine) != 0;
 }
 
+namespace {
+// Stock's signed per-key level byte for one drum note, or 0 dB when the key
+// has no pad record.
+i32 drum_note_level(u32 track, u32 note) {
+    const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
+    return record ? static_cast<signed char>(record[kPadLevel]) : 0;
+}
+bool drum_pad_held(u32 pad) {
+    return pad < kPads && (held[pad] != 0 || muted_hold[pad] != 0);
+}
+u32 active_volume_pad() {
+    if (drum_pad_held(volume_pad)) {
+        u32 note;
+        if (drum_cell(volume_pad % 8u, volume_pad / 8u, note)) return volume_pad;
+    }
+    for (u32 i = 0; i < kPads; ++i) {
+        u32 note;
+        if (drum_pad_held(i) && drum_cell(i % 8u, i / 8u, note)) return i;
+    }
+    return kNoPad;
+}
+// The slider row applies to the drum pad currently held. Writing the level
+// byte and publishing the pad mirrors stock's own per-key editor (8d4d5f18)
+// and dirty marker (8d585ee8); a muted pad is silenced in note_on as well.
+void apply_volume_slider(u32 row) {
+    const u32 pad = active_volume_pad();
+    if (pad >= kPads) return;
+    u32 note;
+    if (!drum_cell(pad % 8u, pad / 8u, note)) return;
+    unsigned char* record = static_cast<unsigned char*>(pad_region(current_track, note));
+    if (!record) return;
+    const i32 current = static_cast<signed char>(record[kPadLevel]);
+    const i32 next = volume_after(row, current);
+    if (next == current) return;
+    record[kPadLevel] = static_cast<unsigned char>(static_cast<signed char>(next));
+    stock<void()>(kProjectDirty)();
+    stock<void(u32)>(kPublishPad)(note);
+}
+bool selected_volume_level(i32& db) {
+    if (volume_pad >= kPads) return false;
+    u32 note;
+    if (!drum_cell(volume_pad % 8u, volume_pad / 8u, note)) return false;
+    db = drum_note_level(current_track, note);
+    return true;
+}
+}
+
+
 bool enabled() { return pattern_cc::enabled(); }
 
 u32 brain_note(u32 track, u32 note, const void* flags) {
@@ -502,13 +572,22 @@ u32 note_on(u8* record) {
     if (!velocity) {
         // A Launchpad release (note on, velocity 0): stock takes its release
         // path and calls the note-off handler, which maps the held note back.
+        if (muted_hold[pad]) muted_hold[pad] = 0;
+        if (suppress_pad == pad) suppress_pad = kNoPad;
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
         return current_track;
     }
     if (current_mode == kModeKeys) {
         u32 mapped, track = current_track;
-        bool punch = false;
+        bool punch = false, muted_press = false;
         if (drum_track()) {
+            u32 slider_row;
+            if (volume_cell(column, row_up, slider_row)) {
+                apply_volume_slider(slider_row);
+                record[2] = 0;
+                record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+                return current_track;
+            }
             if (punch_cell(column, row_up, mapped)) {
                 punch = true;
                 track = kPunchInTrack;
@@ -516,6 +595,12 @@ u32 note_on(u8* record) {
                 record[2] = 0;
                 record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
                 return current_track;
+            } else {
+                volume_pad = static_cast<u8>(pad);
+                if (volume_muted(drum_note_level(track, mapped))) {
+                    muted_hold[pad] = static_cast<u8>(mapped);
+                    muted_press = true;
+                }
             }
         } else {
             u32 mask = 0;
@@ -527,6 +612,13 @@ u32 note_on(u8* record) {
                 return current_track;
             }
         }
+        if (muted_press) {
+            // Keep the physical hold for the slider, but start no stock note.
+            record[2] = 0;
+            record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+            suppress_pad = static_cast<u8>(pad);
+            return current_track;
+        }
         record[1] = static_cast<u8>(mapped);
         held[pad] = static_cast<u8>(mapped);
         held_punch[pad] = punch ? 1u : 0u;
@@ -537,11 +629,12 @@ u32 note_on(u8* record) {
     record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
     const u32 project = word(kProject);
     if (!project || word(kProject + 4)) return current_track;
-    const u32 track = column;
-    const u32 pattern = current_page * kRowsPerPage + (7u - row_up);
+    u32 track = 0, pattern = 0;
+    if (!request_for_bank(record[1], current_page, current_bank, track, pattern))
+        return current_track;
     const u32 count = pattern_cc::pattern_count(track);
     if (pattern > count) return current_track;  // a pattern the track does not hold: ignore
-    if (pattern == count) {       // the dim red create pad below the last pattern
+    if (pattern == count) {       // the dim amber create pad below the last pattern
         pattern_cc::queue_create(track);
         return current_track;
     }
@@ -568,6 +661,11 @@ u32 note_off(u8* record) {
     u32 column, row_up;
     if (!grid_cell(record[1], column, row_up)) return stock_channel(record);
     const u32 pad = pad_index(column, row_up);
+    if (suppress_pad == pad) {
+        suppress_pad = kNoPad;
+        record[0x11] = static_cast<u8>(record[0x11] | 1u);
+        return current_track;
+    }
     const u8 mapped = held[pad];
     bool punch = false;
     if (mapped) {
@@ -591,6 +689,12 @@ u32 page() { return current_page; }
 
 void set_page(u32 value) {
     if (value < kPages) current_page = static_cast<u8>(value);
+}
+
+u32 track_bank() { return current_bank; }
+
+void set_track_bank(u32 value) {
+    if (value < kTrackBanks) current_bank = static_cast<u8>(value);
 }
 
 u32 mode() { return current_mode; }
@@ -621,7 +725,12 @@ void release_held_notes() {
 
 void set_selected_track(u32 value) {
     if (value >= kTracksSelectable) return;
-    if (value != current_track) release_held_notes();
+    if (value != current_track) {
+        release_held_notes();
+        for (u32 i = 0; i < kPads; ++i) muted_hold[i] = 0;
+        volume_pad = kNoPad;
+        suppress_pad = kNoPad;
+    }
     current_track = static_cast<u8>(value);
     *at<volatile u8>(0x840a0534) = static_cast<u8>(value);
 }
@@ -632,7 +741,13 @@ u32 key_state(u32 column, u32 row_up) {
     if (column >= 8 || row_up >= 8) return 0;
     const u32 pad = pad_index(column, row_up);
     if (drum_track()) {
-        u32 note;
+        u32 note, row;
+        if (volume_cell(column, row_up, row)) {
+            u32 state = 1u | 64u;
+            i32 db = 0;
+            if (selected_volume_level(db) && volume_row(db) == row) state |= 128u;
+            return state;
+        }
         if (punch_cell(column, row_up, note)) {
             u32 state = 1u | 16u;
             if (held[pad]) state |= 4u;
@@ -640,7 +755,8 @@ u32 key_state(u32 column, u32 row_up) {
         }
         if (!drum_cell(column, row_up, note)) return 0;
         u32 state = 1u | 8u;
-        if (held[pad]) state |= 4u;
+        if (held[pad] || muted_hold[pad]) state |= 4u;
+        if (volume_muted(drum_note_level(current_track, note))) state |= 32u;
         return state;
     }
     u32 mask = 0;
@@ -842,6 +958,7 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                     key_octave_value = static_cast<opxy::i8>(
                         octave_after(number, value, key_octave_value));
                 } else {
+                    current_bank = static_cast<opxy::u8>(bank_after(number, value, current_bank));
                     set_page(page_after(number, value, current_page));
                 }
             }
@@ -856,6 +973,14 @@ opxy::u32 sdk_pattern_notes_page() {
 
 void sdk_pattern_notes_set_page(opxy::u32 value) {
     opxy::platform::pattern_notes::set_page(value);
+}
+
+opxy::u32 sdk_pattern_notes_track_bank() {
+    return opxy::platform::pattern_notes::track_bank();
+}
+
+void sdk_pattern_notes_set_track_bank(opxy::u32 value) {
+    opxy::platform::pattern_notes::set_track_bank(value);
 }
 
 opxy::u32 sdk_pattern_notes_mode() {

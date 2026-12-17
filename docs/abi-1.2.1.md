@@ -1239,7 +1239,7 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 | --- | --- | --- |
 | `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track |
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); then calls stock's control-change handler with the same record |
 | `8d52ac8e` | COM screen frame `8d52ac50`, replacing its screen draw `R0 = R7; R1 = 0; CALL 8d51fe1c` | `sdk_pattern_notes_com_screen_hook`: skips the COM screen draw while the Launch XY menu is open, otherwise calls stock's `8d51fe1c(screen, 0)` |
 | `8d52ac96` | COM screen frame `8d52ac50`, replacing its row-widget draw `R0 = [P4+0x70]; CALL 8d56abcc` | `sdk_pattern_notes_com_rows_hook`: while the Launch XY menu is open, skips the COM row widget and draws two private page-zero prefs objects: `prefs_left_menu.svg` (`cursor`, `group1`..`group3` with `enable`, `quantize`, `keys mode`) and `prefs_generic.svg` (`key1`/`key2`, `value1`/`value2`, `key_cursor`, `value_cursor`), hiding all unused rows, placeholders and bars. Enable and quantize show only their value box in black text; keys mode shows `root note` and `scale` rows; otherwise calls stock's `8d56abcc(widget)` |
 | `8c0b5b30` | GUI key press dispatch `8c0b5b10`, replacing its call of the top-controller getter `8c0944b0` (`R7` is the key event record, key number at word 0) | `sdk_pattern_notes_press_controller_hook`: returns the stock top controller, or the fake menu controller while the Launch XY menu is open on the COM screen (or for key 13 to open it). While open, M1 and encoder clicks 10..13 stay with the menu; any other key closes it and returns the stock controller so a track or mode key works |
@@ -1251,10 +1251,10 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
-note (11 to 18, 21 to 28, ... 81 to 88), in Pattern view C++ maps the note to track `(note % 10) - 1` and
+note (11 to 18, 21 to 28, ... 81 to 88), in Pattern view C++ maps the note to track `bank * 8 + (note % 10) - 1` and
 pattern `page * 8 + 8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] = 0` and clears bit 0 of
 `[P0 + 0x11]`. On a press (velocity above 0), if the project is loaded (word `840a0524`, not loading
-when `+4` is 0), a pattern above the track's count is ignored, a pad at the count (the dim red create
+when `+4` is 0), a pattern above the track's count is ignored, a pad at the count (the dim amber create
 pad) queues a create request, and a pad on the current scene's pattern byte at
 `+0x98 + scene*33 + track` calls stock's mute setter `8d5934fc(0x860c6adc, track, 2 or 0)`, the same call
 stock's CC 9 handler makes at `8d58e7d2`: `8d585394` writes the scene flag and marks the project
@@ -1292,17 +1292,26 @@ top-left 4-column by 3-row group, which maps to the first 12 percussion punch-in
 stock's note handler takes its non-selected path to `8d594278` with track 9, as MIDI channel 10
 does. The release hook returns track 9 for those pads and clears flag bit 0; the per-pad held
 table also records which held notes are punch-in notes, so `release_held_notes` releases them on
-track 9 when the track changes. `key_state` sets bit 4 for a punch-in FX pad.
+track 9 when the track changes. `key_state` sets bit 4 for a punch-in FX pad. The rightmost
+column (column 7) is an 8-step volume slider for the held drum pad: from the top, +6, +4, +2,
+0 (default, fourth pad down), -4, -8, -16 dB and off/muted. Holding a drum pad and pressing a
+slider pad writes the key's stock signed level byte at `+0x1d` through pad lookup `8d58926c`,
+marks the project changed (`8d585ee8`) and publishes the pad (`8d4d5f18(key)`) as stock's editor
+does; a muted pad stores -30 dB and its live note-on is suppressed while a per-pad hold table
+keeps the press so tapping the bottom slider pad again returns it to 0 dB. `key_state` returns
+bit 5 for a muted drum pad, bit 6 for a slider pad and bit 7 for the current slider position.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
-receives the record pointer in R0. Value 0 is the button release and keeps the mode, page and track.
-Session (95) and Keys (97) select modes 0 and 1. The right column CC 19 to 89 select tracks 1 to 8
-(89 is track 1), update the stored selected track and write stock's selected-track byte `840a0534`.
-CC 91/92 select the page in Pattern view or shift the Keys octave. Stock's handler table for CC 91 to
-97 holds empty returns, and the handler still runs so every control change, the `pattern_cc` hook
-included, sees it unchanged. The page, mode and track are one byte each; the capability exports
-`sdk_pattern_notes_enabled`, `page`, `set_page`, `mode`, `set_mode`, `selected_track` and `key_state`
-(declared in `<opxy/pattern_notes.hpp>`) for extensions.
+receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and
+track. Session (95) and Keys (97) select modes 0 and 1. The right column CC 19 to 89 select tracks
+1 to 8 (89 is track 1), update the stored selected track and write stock's selected-track byte
+`840a0534`. CC 91/92 select the page in Pattern view or shift the Keys octave; CC 93/94 select the
+Pattern view track bank (0 for tracks 1 to 8, 1 for tracks 9 to 16) and do nothing in Keys mode.
+Stock's handler table for CC 91 to 97 holds empty returns, and the handler still runs so every
+control change, the `pattern_cc` hook included, sees it unchanged. The page, bank, mode and track
+are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `set_page`,
+`track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track` and `key_state` (declared in
+`<opxy/pattern_notes.hpp>`) for extensions.
 
 Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 2:
 version byte, Launch XY, quantization, root, scale and a checksum; version 1 files are read and migrated
