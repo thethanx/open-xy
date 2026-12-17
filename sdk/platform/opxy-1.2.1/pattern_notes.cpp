@@ -91,11 +91,29 @@ const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
 volatile u8 releasing_track;
 
-// The menu uses stock's COM four-row renderer with three packed columns and
-// the stock row selector. Input is routed to a fake top controller while open.
+// The menu draws a three-column overlay in the stock System settings style,
+// using stock's prefs_generic.svg artwork on a private page-zero screen object.
+// Input is routed to a fake top controller while open.
 const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
 const u32 kRowRenderer = 0x8d52a808, kRowSelector = 0x8d52a8d4;
 const u32 kTopController = 0x8c0944b0;
+const u32 kBaseCtor = 0x8d520844, kBaseLoad = 0x8d520ce0, kBaseDraw = 0x8d51fe1c;
+const u32 kFindNode = 0x8d520308, kSetMatrix = 0x8d5f06a6, kSetText = 0x8d6011f0;
+struct OverlayBase {
+    const void* vtable;
+    const char* asset;
+    void* svg;
+    u32 page;
+    const void* loader;
+    u32 stock20;
+    void* values[4];
+    void* titles[4];
+    u32 stock56[5];
+};
+OverlayBase overlay;
+enum OverlayNode { kCol1Row0, kCol1Row1, kCol2Row0, kCol2Row1, kCol3Row0, kCol3Row1, kOverlayNodes };
+void* overlay_nodes[kOverlayNodes];
+bool overlay_loaded, overlay_failed;
 enum MenuMode { kMenuClosed = 0, kMenuOpen };
 volatile u8 menu_mode, menu_section, menu_row;
 volatile bool menu_swallow_release;
@@ -238,44 +256,134 @@ void change_setting(u32 setting, i32 direction) {
     else if (setting == kSettingRoot) pattern_cc::set_root_note(static_cast<u32>(next));
     else pattern_cc::set_scale(static_cast<u32>(next));
 }
-void append(char* out, u32 size, u32& n, const char* text) {
-    if (!text) return;
-    while (*text && n + 1 < size) out[n++] = *text++;
-    out[n] = 0;
+void node_visible(void* node, bool visible) {
+    if (node) *reinterpret_cast<volatile unsigned char*>(static_cast<unsigned char*>(node) + 0x5c) =
+        visible ? 1u : 0u;
 }
-void append_spaces(char* out, u32 size, u32& n, u32 count) {
+void append_text(char* out, u32 size, const char* text) {
+    u32 n = 0;
+    while (n < size && out[n]) ++n;
+    if (text) copy_text(out + n, text, n < size ? size - n : 0);
+}
+void append_spaces(char* out, u32 size, u32 count) {
+    u32 n = 0;
+    while (n < size && out[n]) ++n;
     while (count-- && n + 1 < size) out[n++] = ' ';
-    out[n] = 0;
+    if (n < size) out[n] = 0;
+}
+void node_place(void* node, i32 x, i32 y) {
+    if (!node) return;
+    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x, y, 1024};
+    stock<void(void*, const i32*)>(kSetMatrix)(node, matrix);
+}
+void node_text(void* node, const char* text) {
+    if (!node) return;
+    stock<void(void*, const char*)>(kSetText)(node, text);
+}
+
+bool overlay_init() {
+    if (overlay_loaded) return true;
+    if (overlay_failed) return false;
+    stock<void(OverlayBase*, u32, const char*)>(kBaseCtor)(&overlay, 0, "prefs_generic.svg");
+    stock<void(OverlayBase*)>(kBaseLoad)(&overlay);
+    if (!overlay.svg) {
+        overlay_failed = true;
+        return false;
+    }
+    const char* const used_ids[kOverlayNodes] = {
+        "key3", "key4", "key5", "key6", "value3", "value4"
+    };
+    const char* const key_ids[9] = {"key1", "key2", "key3", "key4", "key5", "key6", "key7", "key8", "key9"};
+    const char* const value_ids[9] = {"value1", "value2", "value3", "value4", "value5", "value6", "value7", "value8", "value9"};
+    for (u32 i = 0; i < kOverlayNodes; ++i) {
+        overlay_nodes[i] = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, used_ids[i], 1);
+        if (!overlay_nodes[i]) {
+            overlay_failed = true;
+            return false;
+        }
+    }
+    for (u32 i = 0; i < 9; ++i) {
+        void* key = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, key_ids[i], 1);
+        void* val = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, value_ids[i], 1);
+        bool used = false;
+        for (u32 j = 0; j < kOverlayNodes; ++j)
+            if (key == overlay_nodes[j] || val == overlay_nodes[j]) used = true;
+        if (!used) {
+            node_visible(key, false);
+            node_visible(val, false);
+        }
+    }
+    const char* const hidden_paths[6] = {
+        "value_cursor", "value_cursor_bar", "key_cursor",
+        "key_cursor_00000170989276404183871120000016449820475330534029_",
+        "bar_groove", "bar"
+    };
+    for (u32 i = 0; i < 6; ++i) {
+        void* path = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, hidden_paths[i], 1);
+        node_visible(path, false);
+    }
+    node_visible(overlay_nodes[kCol1Row0], true);
+    node_visible(overlay_nodes[kCol1Row1], true);
+    node_visible(overlay_nodes[kCol2Row0], true);
+    node_visible(overlay_nodes[kCol2Row1], true);
+    node_visible(overlay_nodes[kCol3Row0], true);
+    node_visible(overlay_nodes[kCol3Row1], true);
+    node_place(overlay_nodes[kCol1Row0], 5 * 1024, 25 * 1024);
+    node_place(overlay_nodes[kCol1Row1], 5 * 1024, 45 * 1024);
+    node_place(overlay_nodes[kCol2Row0], 120 * 1024, 25 * 1024);
+    node_place(overlay_nodes[kCol2Row1], 120 * 1024, 45 * 1024);
+    node_place(overlay_nodes[kCol3Row0], 298 * 1024 + 512, 25 * 1024);
+    node_place(overlay_nodes[kCol3Row1], 298 * 1024 + 512, 45 * 1024);
+    overlay_loaded = true;
+    return true;
 }
 
 void draw_menu(void* screen) {
-    using RowRenderer = void(void*, const char*, const char*, const char*, const char*,
-                             const char*, const char*, const char*, const char*);
     pattern_cc::ensure_settings();
-    // Three columns across the four rows: section | setting | value. Both
-    // sections are visible in the first column and the selected setting's
-    // section fills the second and third columns.
-    char labels[4][32] = {};
-    char values[4][24] = {};
-    const u32 rows = section_setting_count(menu_section);
-    for (u32 row = 0; row < 4; ++row) {
-        u32 n = 0;
-        if (row < section_count()) {
-            append(labels[row], sizeof(labels[row]), n, row == menu_section ? "*" : " ");
-            append(labels[row], sizeof(labels[row]), n, section_label(row));
-            append_spaces(labels[row], sizeof(labels[row]), n, 8 - n);
-        } else {
-            append_spaces(labels[row], sizeof(labels[row]), n, 8);
+    if (!overlay_init()) {
+        // Fallback if the stock prefs artwork is not available: packed COM rows.
+        using RowRenderer = void(void*, const char*, const char*, const char*, const char*,
+                                 const char*, const char*, const char*, const char*);
+        char labels[4][32] = {};
+        char values[4][24] = {};
+        for (u32 row = 0; row < 4; ++row) {
+            if (row < section_count()) {
+                append_text(labels[row], sizeof(labels[row]), row == menu_section ? "*" : " ");
+                append_text(labels[row], sizeof(labels[row]), section_label(row));
+            }
+            append_spaces(labels[row], sizeof(labels[row]), 8);
+            if (row < section_setting_count(menu_section)) {
+                const u32 setting = section_setting(menu_section, row);
+                append_text(labels[row], sizeof(labels[row]), row == menu_row ? "*" : " ");
+                append_text(labels[row], sizeof(labels[row]), setting_label(setting));
+                setting_value(setting, values[row], sizeof(values[row]));
+            }
         }
-        if (row < rows) {
-            const u32 setting = section_setting(menu_section, row);
-            append(labels[row], sizeof(labels[row]), n, setting_label(setting));
-            setting_value(setting, values[row], sizeof(values[row]));
-        }
+        stock<RowRenderer>(kRowRenderer)(screen, labels[0], values[0], labels[1], values[1],
+                                         labels[2], values[2], labels[3], values[3]);
+        return;
     }
-    stock<RowRenderer>(kRowRenderer)(screen, labels[0], values[0], labels[1], values[1],
-                                     labels[2], values[2], labels[3], values[3]);
-    stock<void(void*, u32)>(kRowSelector)(screen, menu_row);
+    char texts[kOverlayNodes][24] = {};
+    for (u32 section = 0; section < section_count(); ++section) {
+        const u32 slot = section == kSectionLaunch ? kCol1Row0 : kCol1Row1;
+        copy_text(texts[slot], section == menu_section ? "*" : " ", sizeof(texts[slot]));
+        u32 n = 0;
+        while (texts[slot][n]) ++n;
+        copy_text(texts[slot] + n, section_label(section), sizeof(texts[slot]) - n);
+    }
+    const u32 rows = section_setting_count(menu_section);
+    for (u32 row = 0; row < rows && row < 2; ++row) {
+        const u32 setting = section_setting(menu_section, row);
+        const u32 slot = row == 0 ? kCol2Row0 : kCol2Row1;
+        copy_text(texts[slot], row == menu_row ? "*" : " ", sizeof(texts[slot]));
+        u32 n = 0;
+        while (texts[slot][n]) ++n;
+        copy_text(texts[slot] + n, setting_label(setting), sizeof(texts[slot]) - n);
+        setting_value(setting, texts[slot + 2], sizeof(texts[slot + 2]));
+    }
+    for (u32 i = 0; i < kOverlayNodes; ++i)
+        node_text(overlay_nodes[i], texts[i]);
+    stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay, 0);
 }
 
 // Slot a four-byte record's stock channel: flag bit 0 selects the selected

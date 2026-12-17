@@ -552,10 +552,12 @@ The values are:
 - **scale**: `chromatic`, `major`, `minor` and `brain` (default
   `chromatic`).
 
-The first column shows both sections and marks the selected section with `*`;
-the second column lists the selected section's settings and the third column
-shows their values. The stock white outline marks the selected setting row.
-M1 closes the menu and is the only M key the menu uses. M2 to M4 and encoder
+The menu draws a stock System settings style overlay with stock's
+`prefs_generic.svg` artwork, so the three columns sit at the stock column and
+row positions. The first column shows both sections; the second column lists
+the selected section's settings and the third column shows their values. A `*`
+marks the selected section in the first column and the selected setting in the
+second column. M1 closes the menu and is the only M key the menu uses. M2 to M4 and encoder
 clicks never change a value. While the menu is open, the four GUI input calls
 that read the top controller return a fake controller, so every key and
 encoder turn is consumed by the menu and stock COM actions and values cannot
