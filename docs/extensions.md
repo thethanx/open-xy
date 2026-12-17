@@ -510,7 +510,9 @@ track, the same setter clears its mute (`0`) after the paste.
 
 In Keys mode a grid note is mapped to an isomorphic key note and passed to
 stock's live note path on the selected track; the release hook maps the release
-back to the same MIDI note. The root starts in the bottom-left pad at MIDI 48 +
+back to the same MIDI note. Pads that map to the same pitch on a track share
+one stock note: it starts on the first held pad and releases when the last of
+those pads releases. Duplicate press and release messages are ignored. The root starts in the bottom-left pad at MIDI 48 +
 root pitch class and the arrows shift the octave by 12 semitones per press
 (clamped to MIDI 0 to 127 and octave limits -4 to +6). Chromatic moves one
 semitone right and five semitones up each row; `major` and `minor` move one
@@ -562,9 +564,10 @@ XY menu built like the stock System and Devices menus:
   and `keys mode`, selected by the outline cursor of stock's
   `prefs_left_menu.svg`.
 - **Enable and quantize**: no submenu; the light grey or white encoder (encoders
-  2 and 3) changes the value directly. The value box of stock's
-  `prefs_generic.svg` shows the value in black text and collapses left into
-  column 2, because no key column is needed.
+  2 and 3) changes the value directly. The key column is hidden and the value
+  box of stock's `prefs_generic.svg` shows the value in black text in column 3.
+  **Note:** the menu layout needs to be updated in future updates; the current
+  menu keeps the earlier uncollapsed layout.
 - **Keys mode settings** (mid grey encoder, encoder 1): `root note` then
   `scale`, marked by the dark key box in column 2. The light grey or white
   encoder changes the selected value, shown in black text in the light value

@@ -23,16 +23,20 @@
 // stock's mute setter directly, as stock's CC 9 handler does on the same task.
 // Keys mode rewrites the channel 1 pad note to its mapped MIDI note and lets
 // stock's ordinary live note path play and record it on the selected track; the
-// release hook maps the release back to the same note.
+// release hook maps the release back to the same note. Pads that map to one
+// pitch share a single stock note: it starts on the first pad and releases when
+// the last pad of that pitch releases. Duplicate press/release messages for a
+// pad are ignored, and a release that starts no note releases nothing on stock.
 //
 // On the COM screen (kScreen 13), encoder 4 click opens the stock-style Launch
 // XY menu: the stock prefs_left_menu.svg outline selects the section and the
 // stock prefs_generic.svg key and value boxes select the setting and value.
 // The dark grey encoder scrolls the sections (enable, quantize, keys mode).
 // Enable and quantize change their value directly with the light grey or white
-// encoder, and their value box collapses left into column 2. Keys mode uses
+// encoder; their value stays in the right-hand light value box. Keys mode uses
 // the mid grey encoder to select root note or scale and the light grey or
-// white encoder to change that value. Turning enable off
+// white encoder to change that value. The menu layout needs to be updated in
+// future updates (the compact layout is not in use). Turning enable off
 // releases held notes, resets page, mode and octave, and the extension blanks
 // the Launchpad LEDs. M1 or encoder 4 click closes the menu; any other key
 // closes it and reaches stock, so a track or mode key works and the menu
@@ -90,8 +94,9 @@ volatile u8 current_bank;
 volatile u8 current_mode;
 volatile u8 current_track;
 volatile i8 key_octave_value;
-// Mapped MIDI note held by each pad (index row_up * 8 + column), 0 when none,
-// and whether it is a punch-in FX note on the punch-in FX track.
+// Mapped MIDI note held by each pad (index row_up * 8 + column), stored as
+// note + 1 so 0 means none and MIDI note 0 is representable, and whether it is
+// a punch-in FX note on the punch-in FX track.
 volatile u8 held[kPads];
 volatile u8 held_punch[kPads];
 // A muted drum pad is suppressed rather than sent to stock, but its physical
@@ -159,7 +164,6 @@ void* left_groups[3];
 void* left_cursor;
 void* right_keys[2];
 void* right_values[2];
-i32 right_values_x[2], right_values_y[2];
 void* right_key_cursor;
 void* right_value_cursor;
 bool overlay_loaded, overlay_failed;
@@ -344,20 +348,10 @@ void append_spaces(char* out, u32 size, u32 count) {
     while (count-- && n + 1 < size) out[n++] = ' ';
     if (n < size) out[n] = 0;
 }
-void node_set_translate(void* node, i32 x_q10, i32 y_q10) {
-    if (!node) return;
-    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x_q10, y_q10, 1024};
-    stock<void(void*, const i32*)>(kSetMatrix)(node, matrix);
-}
 void node_translate(void* node, i32 x, i32 y) {
-    node_set_translate(node, x * 1024, y * 1024);
-}
-struct NodeLeaf { u32 vtable; i32 matrix[9]; };
-i32 node_tx(void* node) {
-    return node ? reinterpret_cast<const NodeLeaf*>(node)->matrix[7] : 0;
-}
-i32 node_ty(void* node) {
-    return node ? reinterpret_cast<const NodeLeaf*>(node)->matrix[8] : 0;
+    if (!node) return;
+    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x * 1024, y * 1024, 1024};
+    stock<void(void*, const i32*)>(kSetMatrix)(node, matrix);
 }
 void node_text(void* node, const char* text) {
     if (!node) return;
@@ -407,8 +401,6 @@ bool overlay_init() {
         if (i < 2) {
             right_keys[i] = key;
             right_values[i] = value;
-            right_values_x[i] = node_tx(value);
-            right_values_y[i] = node_ty(value);
         } else {
             node_visible(key, false);
             node_visible(value, false);
@@ -434,6 +426,9 @@ bool overlay_init() {
     return true;
 }
 
+// NOTE: The menu layout needs to be updated in future updates. This restores
+// the earlier uncollapsed menu; the compact layout must not be re-enabled
+// without updating the overlay drawing and docs.
 void draw_menu(void* screen) {
     pattern_cc::ensure_settings();
     if (!overlay_init()) {
@@ -463,43 +458,45 @@ void draw_menu(void* screen) {
         node_visible(left_groups[section], true);
         node_text(left_groups[section], section_label(section));
     }
-    const bool direct = direct_section(menu_section);
-    const u32 rows = direct ? 0 : section_setting_count(menu_section);
-    char direct_value[24] = {};
-    if (direct) setting_value(direct_setting(menu_section), direct_value, sizeof(direct_value));
-    // A direct section has no key column, so its light value box collapses
-    // left into column 2. Keys mode keeps the key column and value in column 3.
-    const i32 value_shift = direct ? -180 : 0;
-    for (u32 row = 0; row < 2; ++row) {
-        const bool visible = direct ? row == 0 : row < rows;
-        if (direct) {
+    const u32 rows = section_setting_count(menu_section);
+    if (direct_section(menu_section)) {
+        char value[24] = {};
+        setting_value(direct_setting(menu_section), value, sizeof(value));
+        for (u32 row = 0; row < 2; ++row) {
             node_visible(right_keys[row], false);
             node_text(right_keys[row], "");
-        } else if (visible) {
-            const u32 setting = section_setting(menu_section, row);
-            char value[24] = {};
-            setting_value(setting, value, sizeof(value));
-            node_visible(right_keys[row], true);
-            node_text(right_keys[row], setting_label(setting));
-            node_text(right_values[row], value);
-        } else {
-            node_visible(right_keys[row], false);
-            node_text(right_keys[row], "");
+            node_visible(right_values[row], row == 0);
+            node_text(right_values[row], row == 0 ? value : "");
         }
-        if (!visible) node_text(right_values[row], "");
-        else if (direct) node_text(right_values[row], direct_value);
-        node_visible(right_values[row], visible);
-        node_set_translate(right_values[row], right_values_x[row] + value_shift * 1024,
-                           right_values_y[row]);
-    }
-    node_visible(left_cursor, true);
-    node_visible(right_key_cursor, !direct);
-    node_visible(right_value_cursor, true);
-    node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
-    node_translate(right_value_cursor, direct ? value_shift : 0,
-                   direct ? 0 : static_cast<i32>(menu_row) * 20);
-    if (!direct)
+        node_visible(left_cursor, true);
+        node_visible(right_key_cursor, false);
+        node_visible(right_value_cursor, true);
+        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
+        node_translate(right_value_cursor, 0, 0);
+    } else {
+        for (u32 row = 0; row < 2; ++row) {
+            if (row < rows) {
+                const u32 setting = section_setting(menu_section, row);
+                char value[24] = {};
+                setting_value(setting, value, sizeof(value));
+                node_visible(right_keys[row], true);
+                node_visible(right_values[row], true);
+                node_text(right_keys[row], setting_label(setting));
+                node_text(right_values[row], value);
+            } else {
+                node_visible(right_keys[row], false);
+                node_visible(right_values[row], false);
+                node_text(right_keys[row], "");
+                node_text(right_values[row], "");
+            }
+        }
+        node_visible(left_cursor, true);
+        node_visible(right_key_cursor, true);
+        node_visible(right_value_cursor, true);
+        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
         node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
+        node_translate(right_value_cursor, 0, static_cast<i32>(menu_row) * 20);
+    }
     stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_left, 0);
     stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_right, 0);
 }
@@ -592,6 +589,47 @@ bool selected_volume_level(i32& db) {
 
 bool enabled() { return pattern_cc::enabled(); }
 
+namespace {
+u8 held_code(u32 note) { return static_cast<u8>(note + 1u); }
+u32 held_mapped(u8 code) { return code ? static_cast<u32>(code) - 1u : 0xffffffffu; }
+// True when another held pad maps to the same pitch on the same track. Pads
+// that share a pitch share one stock note so overlapping starts and releases
+// never leave a note held.
+bool held_pitch_elsewhere(u32 pad, u32 track, u32 note) {
+    for (u32 i = 0; i < kPads; ++i) {
+        if (i == pad) continue;
+        const u8 code = held[i];
+        if (!code || held_mapped(code) != note) continue;
+        const u32 other_track = held_punch[i] ? kPunchInTrack : current_track;
+        if (other_track == track) return true;
+    }
+    return false;
+}
+// A release that should do nothing still reaches stock's release handler. Use
+// a pitch that is neither active nor held on the selected track so the stock
+// note-off is a no-op; if every pitch is active, 0xff is never a stock note.
+u32 safe_release_pitch() {
+    for (u32 note = 128; note-- > 0;) {
+        if (note_active(current_track, note)) continue;
+        if (held_pitch_elsewhere(kPads, current_track, note)) continue;
+        return note;
+    }
+    return 0xffu;
+}
+void suppress_release(u8* record) {
+    record[1] = static_cast<u8>(safe_release_pitch());
+    record[0x11] = static_cast<u8>(record[0x11] | 1u);
+}
+u32 suppress_note_on(u8* record, u32 pad) {
+    // Velocity 0 sends stock down its release path; note_off recognises the
+    // suppress_pad marker and turns that synthetic release into a no-op.
+    suppress_pad = static_cast<u8>(pad);
+    record[2] = 0;
+    record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+    return current_track;
+}
+}
+
 u32 brain_note(u32 track, u32 note, const void* flags) {
     // Stock's Brain map (8d58c250) snaps live notes to the Brain scale. Drum
     // tracks play non-tonal sample notes, so with Launch XY on the drum sample
@@ -629,17 +667,13 @@ u32 note_on(u8* record) {
             u32 slider_row;
             if (volume_cell(column, row_up, slider_row)) {
                 apply_volume_slider(slider_row);
-                record[2] = 0;
-                record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-                return current_track;
+                return suppress_note_on(record, pad);
             }
             if (punch_cell(column, row_up, mapped)) {
                 punch = true;
                 track = kPunchInTrack;
             } else if (!drum_cell(column, row_up, mapped)) {
-                record[2] = 0;
-                record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-                return current_track;
+                return suppress_note_on(record, pad);
             } else {
                 volume_pad = static_cast<u8>(pad);
                 if (volume_muted(drum_note_level(track, mapped))) {
@@ -651,22 +685,21 @@ u32 note_on(u8* record) {
             u32 mask = 0;
             const u32 root = resolved_root(mask);
             mapped = key_note_mask(column, row_up, root, mask, key_octave_value);
-            if (mapped > 127u) {
-                record[2] = 0;
-                record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-                return current_track;
-            }
+            if (mapped > 127u) return suppress_note_on(record, pad);
         }
         if (muted_press) {
             // Keep the physical hold for the slider, but start no stock note.
-            record[2] = 0;
-            record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-            suppress_pad = static_cast<u8>(pad);
-            return current_track;
+            return suppress_note_on(record, pad);
         }
-        record[1] = static_cast<u8>(mapped);
-        held[pad] = static_cast<u8>(mapped);
+        // A repeated press for a pad already held is a duplicate message.
+        if (held[pad]) return suppress_note_on(record, pad);
+        held[pad] = held_code(mapped);
         held_punch[pad] = punch ? 1u : 0u;
+        // Another pad already sounds this pitch on the same track. The note
+        // stays with this pad in the held table for its release.
+        if (!punch && held_pitch_elsewhere(pad, track, mapped))
+            return suppress_note_on(record, pad);
+        record[1] = static_cast<u8>(mapped);
         return track;
     }
     // Pattern view: silence the pad note.
@@ -707,22 +740,32 @@ u32 note_off(u8* record) {
     if (!grid_cell(record[1], column, row_up)) return stock_channel(record);
     const u32 pad = pad_index(column, row_up);
     if (suppress_pad == pad) {
+        // Synthetic release of a press that started no stock note.
         suppress_pad = kNoPad;
-        record[0x11] = static_cast<u8>(record[0x11] | 1u);
+        suppress_release(record);
         return current_track;
     }
-    const u8 mapped = held[pad];
-    bool punch = false;
-    if (mapped) {
-        record[1] = mapped;
-        punch = held_punch[pad] != 0;
-        held[pad] = 0;
-        held_punch[pad] = 0;
+    const u8 code = held[pad];
+    if (!code) {
+        // Not a held Keys pad in this table: a duplicate release copy or a pad
+        // that started no note. Release nothing on stock.
+        suppress_release(record);
+        return current_track;
     }
+    const u32 mapped = held_mapped(code);
+    const bool punch = held_punch[pad] != 0;
+    held[pad] = 0;
+    held_punch[pad] = 0;
+    record[1] = static_cast<u8>(mapped);
     if (punch) {
         // Release a punch-in FX note on the punch-in FX track (track 9).
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
         return kPunchInTrack;
+    }
+    // Another pad still holds this pitch: keep the shared stock note sounding.
+    if (held_pitch_elsewhere(pad, current_track, mapped)) {
+        suppress_release(record);
+        return current_track;
     }
     // Keep the selected-track path so the stub sets P1 to 840a0534, as
     // stock's 8d58e2fa does for a track-routed record.
@@ -755,8 +798,9 @@ void release_held_notes() {
     record[0] = 0x80;
     releasing_held = true;
     for (u32 i = 0; i < kPads; ++i) {
-        const u8 mapped = held[i];
-        if (!mapped) continue;
+        const u8 code = held[i];
+        if (!code) continue;
+        const u8 mapped = static_cast<u8>(held_mapped(code));
         const bool punch = held_punch[i] != 0;
         held[i] = 0;
         held_punch[i] = 0;
