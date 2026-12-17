@@ -472,13 +472,18 @@ value `page * 8 + r` (0 to 15). The grid notes are 11 to 18 on the bottom row
 and 81 to 88 on the top row, on channel 1.
 
 The top arrows, channel 1 CC 91 (up) and CC 92 (down) with a nonzero value,
-select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16): up is patterns
-1 to 8 and down is 9 to 16. Value 0 is the button release and keeps the page.
+select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16) in Pattern view:
+up is patterns 1 to 8 and down is 9 to 16; in Keys mode they shift notes by one
+octave per press. Value 0 is the button release and keeps the page or octave.
 The page starts at 0. Session (CC 95) selects Pattern view (mode 0) and Keys
-(CC 97) selects Keys mode (mode 1). `<opxy/pattern_notes.hpp>` gives an
-extension `opxy::pattern_notes::page()`, `set_page(page)`, `mode()`, `set_mode()
-and `key_state(column, row_up)`; the Launchpad extension resets the page and
-mode to 0 at connect.
+(CC 97) selects Keys mode (mode 1). The right column, channel 1 CC 19, 29, 39,
+49, 59, 69, 79 and 89 with a nonzero value, selects tracks 1 to 8: CC 89 (the
+top button) is track 1 and CC 19 is track 8. The selected track is stored and
+written to stock's selected-track byte `840a0534`, so stock's routing and GUI
+follow it. `<opxy/pattern_notes.hpp>` gives an extension `page()`,
+`set_page(page)`, `mode()`, `set_mode()`, `selected_track()` and
+`key_state(column, row_up)`; the Launchpad extension resets the page and mode to
+0 at connect.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
@@ -501,20 +506,28 @@ the track is muted in the current scene. When a new pattern launches on that
 track, the same setter clears its mute (`0`) after the paste.
 
 In Keys mode a grid note is mapped to an isomorphic key note and passed to
-stock's live note path; the release hook maps the release back to the same MIDI
-note. The root starts in the bottom-left pad at MIDI 48 + root pitch class.
-Chromatic moves one semitone right and five semitones up each row; `major` and
-`minor` move one scale degree right and four scale degrees up (a fourth), as
-Launchpad97 does. The root setting is C to B or `brain`; the scale setting is
-`chromatic`, `major`, `minor` or `brain`. Brain uses the resolved root and scale
-family from `live_input_menu.cpp`; if unavailable, root falls back to C and
-scale to chromatic. `key_state(column, row_up)` returns bit 0 in MIDI range,
-bit 1 root pitch class and bit 2 held for LED feedback.
+stock's live note path on the selected track; the release hook maps the release
+back to the same MIDI note. The root starts in the bottom-left pad at MIDI 48 +
+root pitch class and the arrows shift the octave by 12 semitones per press
+(clamped to MIDI 0 to 127 and octave limits -4 to +6). Chromatic moves one
+semitone right and five semitones up each row; `major` and `minor` move one
+scale degree right and three scale degrees up, so each row starts on the 4th
+scale degree above the root. The root setting is C to B or `brain`; the scale
+setting is `chromatic`, `major`, `minor` or `brain`. Brain uses the resolved
+root and scale family from `live_input_menu.cpp`; if unavailable, root falls
+back to C and scale to chromatic. On a drum track (stock's drum predicate
+`8d5b79f0` is true for the selected track's engine from `track_engine`; engine
+3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
+6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76. All other grid
+cells on a drum track are dark and play nothing. `key_state(column, row_up)`
+returns bit 0 in range, bit 1 root pitch class, bit 2 held and bit 3 drum pad
+for LED feedback.
 
 ### Launch XY options
 
-On the COM screen (`kScreen` 13), an encoder 4 click opens a stock selector
-titled "launch xy" with four rows:
+On the COM screen (`kScreen` 13), an encoder 4 click opens Launch XY options
+inline on the COM screen, using stock's four-row settings renderer (`8d52a808`)
+and white-outline selector (`8d52a8d4`). There is no separate modal screen:
 
 - **launch on/off** toggles Launch XY. On (the default), pad notes, the top
   controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
@@ -526,6 +539,12 @@ titled "launch xy" with four rows:
 - **scale** opens `chromatic`, `major`, `minor` and `brain` (default
   `chromatic`).
 
+Dark grey encoder turns scroll rows and choices; a black encoder click (key 13)
+selects the row in the white outline box or confirms a choice; key 1 or M1 goes
+back one level or closes the menu to the regular COM screen. The four row labels
+stay in place; when a row's choices are open, its right column shows up to four
+choices with the current choice in brackets. Brain choices show the Brain's live
+root/scale names.
 The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 2; version
 1 files are read and migrated to 1/32). A launch follows the selected
 quantization. For a note division (`1/32` to `1 bar`) the switch waits for the
@@ -536,16 +555,15 @@ pressed while stopped starts at once. Each track keeps its own queued pattern;
 pressing another pattern on the same track replaces it.
 `Context::grid.queued[track]` is the queued pattern index plus 1, or 0 when
 none waits. `<opxy/pattern_notes.hpp>` exports `settings_key(key, pressed)` for
-a `queued_control` callback and `settings_poll()` for the update callback that
-reopens the selector after a choice. Stock's modal selector owns the screen; it
-needs a free browser and is not available on the browser screen (`kScreen` 9).
+a `queued_control` callback and `settings_poll()` for the update callback.
 
 In Pattern view the Launchpad LEDs show a playing pattern solid green (`status
 0x90`), a queued pattern pulsing green (`status 0x92`), a muted current pattern
 red, the create pad dim red, patterns with notes light blue and empty patterns
-dim white. In Keys mode root pads are green, other pads amber, held pads white,
-and pads outside MIDI range dark; the active mode button is green and the other
-dim white.
+dim white. In Keys mode root pads are green, other notes white, drum pads light
+blue, and pads outside the grid or MIDI range dark; the active mode button is
+green and the other dim white. The right column shows the selected track green
+and the other seven dim white.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:
@@ -558,9 +576,9 @@ extension turns on both:
 ```
 
 While Launch XY is on, every MIDI input that delivers a channel 1 note-on in the
-grid range is taken, and any channel 1 CC 91 to 97 with a nonzero value changes
-the page or mode, not only the Launchpad: a keyboard on channel 1 cannot play
-notes 11 to 88. With Launch XY off, notes and controls behave as stock. Off, its
+grid range is taken, and any channel 1 CC 19 to 97 with a nonzero value changes
+the track, page or mode, not only the Launchpad: a keyboard on channel 1 cannot
+play notes 11 to 88. With Launch XY off, notes and controls behave as stock. Off, its
 sites keep stock's bytes and its units (`pattern_notes`, `pattern_notes_hooks`)
 are not linked. The sites, and why they are where they are, are in
 [the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).
