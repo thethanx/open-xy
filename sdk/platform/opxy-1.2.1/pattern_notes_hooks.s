@@ -18,7 +18,8 @@
 .align 2
 .extern sdk_pattern_notes_note_on
 .extern sdk_pattern_notes_note_off
-.extern sdk_pattern_notes_com_frame
+.extern sdk_pattern_notes_com_screen
+.extern sdk_pattern_notes_com_rows
 .extern sdk_pattern_notes_press_controller
 .extern sdk_pattern_notes_shift_controller
 .extern sdk_pattern_notes_release_controller
@@ -56,19 +57,30 @@ sdk_pattern_notes_note_off_hook:
 .size sdk_pattern_notes_note_off_hook, .-sdk_pattern_notes_note_off_hook
 
 
-/* 8d52ac86: stock COM frame's row-selector call (8d52a8d4(screen, selected)).
- * The stub runs the inline Launch XY menu, or stock's row selector when the
- * menu is closed, then returns to the rest of the COM frame. */
-.global sdk_pattern_notes_com_frame_hook
-.type sdk_pattern_notes_com_frame_hook, STT_FUNC
-sdk_pattern_notes_com_frame_hook:
+/* 8d52ac8e and 8d52ac96: the COM frame's stock screen draw (8d51fe1c(screen, 0))
+ * and its stock row-widget draw (8d56abcc(widget)). While the Launch XY menu is
+ * open both stock draws are skipped and the menu overlay is drawn in place of
+ * the row widget, so the COM screen cannot overlap the menu. Closed, the stubs
+ * run the same stock draws. */
+.global sdk_pattern_notes_com_screen_hook
+.type sdk_pattern_notes_com_screen_hook, STT_FUNC
+sdk_pattern_notes_com_screen_hook:
     HOOK_SAVE;
     R0 = R7;
-    R1 = R6;
-    CALL sdk_pattern_notes_com_frame;
+    CALL sdk_pattern_notes_com_screen;
     HOOK_RESTORE;
     RTS;
-.size sdk_pattern_notes_com_frame_hook, .-sdk_pattern_notes_com_frame_hook
+.size sdk_pattern_notes_com_screen_hook, .-sdk_pattern_notes_com_screen_hook
+
+.global sdk_pattern_notes_com_rows_hook
+.type sdk_pattern_notes_com_rows_hook, STT_FUNC
+sdk_pattern_notes_com_rows_hook:
+    HOOK_SAVE;
+    R0 = R7;
+    CALL sdk_pattern_notes_com_rows;
+    HOOK_RESTORE;
+    RTS;
+.size sdk_pattern_notes_com_rows_hook, .-sdk_pattern_notes_com_rows_hook
 
 /* 8c0b5b30, 8c0b5b8c, 8c0b5bc8 and 8c0b5c64: the four GUI input-dispatch calls
  * to the top-controller getter (8c0944b0). Each stub returns the stock

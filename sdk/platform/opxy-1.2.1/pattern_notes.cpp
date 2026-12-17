@@ -48,8 +48,8 @@ opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
 void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
     __asm__("sdk_pattern_notes_settings_key");
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
-void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected)
-    __asm__("sdk_pattern_notes_com_frame");
+void sdk_pattern_notes_com_screen(void* screen) __asm__("sdk_pattern_notes_com_screen");
+void sdk_pattern_notes_com_rows(void* screen) __asm__("sdk_pattern_notes_com_rows");
 void* sdk_pattern_notes_press_controller(const opxy::u32* event)
     __asm__("sdk_pattern_notes_press_controller");
 void* sdk_pattern_notes_shift_controller(const opxy::u32* event)
@@ -95,9 +95,10 @@ volatile u8 releasing_track;
 // using stock's prefs_generic.svg artwork on a private page-zero screen object.
 // Input is routed to a fake top controller while open.
 const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
-const u32 kRowRenderer = 0x8d52a808, kRowSelector = 0x8d52a8d4;
+const u32 kRowRenderer = 0x8d52a808;
 const u32 kTopController = 0x8c0944b0;
 const u32 kBaseCtor = 0x8d520844, kBaseLoad = 0x8d520ce0, kBaseDraw = 0x8d51fe1c;
+const u32 kRowsDraw = 0x8d56abcc;
 const u32 kFindNode = 0x8d520308, kSetMatrix = 0x8d5f06a6, kSetText = 0x8d6011f0;
 struct OverlayBase {
     const void* vtable;
@@ -680,13 +681,19 @@ void settings_poll() {
     close_if_not_com();
 }
 
-void com_frame(void* screen, u32 selected) {
-    if (!screen || word(kScreen) != kComScreen || menu_mode == kMenuClosed) {
-        close_if_not_com();
-        stock<void(void*, u32)>(kRowSelector)(screen, selected);
+void com_screen(void* screen) {
+    if (!screen) return;
+    if (word(kScreen) == kComScreen && menu_mode != kMenuClosed) return;
+    stock<void(void*, u32)>(kBaseDraw)(screen, 0);
+}
+
+void com_rows(void* screen) {
+    if (word(kScreen) == kComScreen && menu_mode != kMenuClosed) {
+        draw_menu(screen);
         return;
     }
-    draw_menu(screen);
+    void* widget = reinterpret_cast<void*>(static_cast<Address>(word(0x84eb3b60)));
+    if (widget) stock<void(void*)>(kRowsDraw)(widget);
 }
 
 void* press_controller(const u32* event) {
@@ -780,10 +787,12 @@ void sdk_pattern_notes_settings_poll() {
     opxy::platform::pattern_notes::settings_poll();
 }
 
-// 8d52ac86, stock COM frame's row-selector call: draws the inline menu while
-// open, otherwise runs stock's row selector on the same screen and row.
-void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected) {
-    opxy::platform::pattern_notes::com_frame(screen, selected);
+void sdk_pattern_notes_com_screen(void* screen) {
+    opxy::platform::pattern_notes::com_screen(screen);
+}
+
+void sdk_pattern_notes_com_rows(void* screen) {
+    opxy::platform::pattern_notes::com_rows(screen);
 }
 
 void* sdk_pattern_notes_press_controller(const opxy::u32* event) {

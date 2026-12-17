@@ -2970,17 +2970,6 @@
     },
     {
       "kind": "hook",
-      "name": "The COM screen frame selects its row: the inline Launch XY menu draws on the same screen",
-      "address": "0x8d52ac86",
-      "file_offset": "0x161ee2",
-      "length": 8,
-      "before": "0e300730ffe325fe",
-      "symbol": "sdk_pattern_notes_com_frame_hook",
-      "call": true,
-      "service": "pattern_notes"
-    },
-    {
-      "kind": "hook",
       "name": "A GUI key press: the fake controller handles the Launch XY menu",
       "address": "0x8c0b5b30",
       "file_offset": "0xecd6c",
@@ -3020,6 +3009,28 @@
       "length": 8,
       "before": "fee326f408320f30",
       "symbol": "sdk_pattern_notes_encoder_controller_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "COM frame screen draw: the three-column Launch XY menu replaces the COM screen",
+      "address": "0x8d52ac8e",
+      "file_offset": "0x161eea",
+      "length": 8,
+      "before": "07300160ffe3c5a8",
+      "symbol": "sdk_pattern_notes_com_screen_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "COM frame row draw: the menu overlay replaces the COM row widget",
+      "address": "0x8d52ac96",
+      "file_offset": "0x161ef2",
+      "length": 8,
+      "before": "20e41c0001e399ff",
+      "symbol": "sdk_pattern_notes_com_rows_hook",
       "call": true,
       "service": "pattern_notes"
     },
