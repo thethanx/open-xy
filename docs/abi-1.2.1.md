@@ -1233,7 +1233,7 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds five sites, eight, four, four, eight and eight bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds eight sites, of eight, four, four, eight and four bytes each:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
@@ -1241,7 +1241,10 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
 | `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
 | `8d52ac86` | COM screen frame `8d52ac50`, replacing its row-selector call `8d52a8d4(screen, selected)` | `sdk_pattern_notes_com_frame_hook`: draws the inline Launch XY menu on the COM four-row renderer while it is open, otherwise calls stock's row selector with the same screen and row |
-| `8c0b5c14` | GUI encoder-turn handler `8c0b5c0c`, just after its prologue, replacing `P1 = 0x08023c48`; R0 is raw encoder 0..3 and R1 the event | `sdk_pattern_notes_encoder_turn_hook`: while the inline menu is open on the COM screen, the dark grey encoder (0) scrolls rows and submenu choices and the light grey encoder (2) opens a submenu, confirms a choice, or goes back; every turn is consumed so the stock COM screen underneath does not move. Closed, it redoes the `P1` load and continues stock's handler |
+| `8c0b5b30` | GUI key press dispatch `8c0b5b10`, replacing its call of the top-controller getter `8c0944b0` (`R7` is the key) | `sdk_pattern_notes_press_controller_hook`: returns the stock top controller, or the fake menu controller while the Launch XY menu is open on the COM screen (or for key 13 to open it), so stock dispatch keeps its bookkeeping while its callback lands on the fake controller |
+| `8c0b5b8c` | GUI shifted key press dispatch `8c0b5b80`, replacing its call of `8c0944b0` | `sdk_pattern_notes_shift_controller_hook`: as the key press hook; the fake shift callback ignores the key, or opens the menu on key 13 |
+| `8c0b5bc8` | GUI key release dispatch, replacing its call of `8c0944b0` | `sdk_pattern_notes_release_controller_hook`: as the key press hook; the fake release callback only clears the swallowed M1 release and ignores every other key |
+| `8c0b5c64` | GUI encoder turn dispatch, replacing its call of `8c0944b0` (`R7` is the shifted encoder 0..7, `R6` the event) | `sdk_pattern_notes_encoder_controller_hook`: while the menu is open on COM, returns the fake controller. The fake turn maps the shifted encoder to raw 0..3 and uses `event[1]` signed detents: 0 scrolls sections, 1 scrolls settings and 2 or 3 change the selected setting's value. Every turn is consumed so stock values cannot change |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid

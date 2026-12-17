@@ -19,12 +19,14 @@
 // stock's ordinary live note path play and record it on the selected track; the
 // release hook maps the release back to the same note.
 //
-// On the COM screen (kScreen 13), encoder 4 click opens an inline Launch XY
-// menu on COM's four rows: Launch XY on/off, quantize, root note and scale.
-// The dark grey encoder (encoder 0) scrolls rows and submenu choices; the
-// light grey encoder (encoder 2) opens a submenu, confirms a choice, or goes
-// back one level. M1 also goes back one level and is the only M key the menu
-// uses; when closed the stock COM screen and System menus keep working.
+// On the COM screen (kScreen 13), encoder 4 click opens a three-column Launch
+// XY menu in the stock system-menu style: section, setting and value. The dark
+// grey encoder scrolls the sections, the mid grey encoder scrolls the settings,
+// and the light grey or white encoder changes the selected setting's value.
+// M1 closes the menu and is the only M key used. While the menu is open a fake
+// top controller receives every key and encoder turn, so stock COM actions and
+// values are never changed; when closed the stock COM and System menus work as
+// stock.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -48,8 +50,14 @@ void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected)
     __asm__("sdk_pattern_notes_com_frame");
-opxy::u32 sdk_pattern_notes_encoder_turn(opxy::u32 encoder, const opxy::u32* event)
-    __asm__("sdk_pattern_notes_encoder_turn");
+void* sdk_pattern_notes_press_controller(opxy::u32 key)
+    __asm__("sdk_pattern_notes_press_controller");
+void* sdk_pattern_notes_shift_controller(opxy::u32 key)
+    __asm__("sdk_pattern_notes_shift_controller");
+void* sdk_pattern_notes_release_controller(opxy::u32 key)
+    __asm__("sdk_pattern_notes_release_controller");
+void* sdk_pattern_notes_encoder_controller(opxy::u32 encoder, const opxy::u32* event)
+    __asm__("sdk_pattern_notes_encoder_controller");
 }
 
 namespace opxy { namespace platform { namespace pattern_notes {
@@ -83,11 +91,16 @@ const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
 volatile u8 releasing_track;
 
-// The inline menu uses stock's COM four-row renderer and row selector.
+// The menu uses stock's COM four-row renderer with three packed columns and
+// the stock row selector. Input is routed to a fake top controller while open.
 const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
 const u32 kRowRenderer = 0x8d52a808, kRowSelector = 0x8d52a8d4;
-enum MenuMode { kMenuClosed = 0, kMenuMain, kMenuQuant, kMenuRoot, kMenuScale };
-volatile u8 menu_mode, menu_row, menu_choice;
+const u32 kTopController = 0x8c0944b0;
+enum MenuMode { kMenuClosed = 0, kMenuOpen };
+volatile u8 menu_mode, menu_section, menu_row;
+volatile bool menu_swallow_release;
+enum MenuSection { kSectionLaunch = 0, kSectionKeys, kSectionCount };
+enum MenuSetting { kSettingLaunch = 0, kSettingQuant, kSettingRoot, kSettingScale };
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
     "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
 };
@@ -166,73 +179,103 @@ void scale_value(char* out, u32 size) {
     }
 }
 
-u32 choice_count(u8 mode) {
-    if (mode == kMenuQuant) return pattern_cc::kQuantizationChoices;
-    if (mode == kMenuRoot) return pattern_cc::kRootChoices;
-    if (mode == kMenuScale) return pattern_cc::kScaleChoices;
+u32 section_count() { return kSectionCount; }
+const char* section_label(u32 section) {
+    return section == kSectionKeys ? "keys" : "launch";
+}
+u32 section_setting_count(u32 section) {
+    if (section == kSectionLaunch || section == kSectionKeys) return 2;
     return 0;
 }
-
-u32 choice_value(u8 mode) {
-    if (mode == kMenuQuant) return pattern_cc::quantization();
-    if (mode == kMenuRoot) return pattern_cc::root_note();
-    if (mode == kMenuScale) return pattern_cc::scale();
-    return 0;
+u32 section_setting(u32 section, u32 row) {
+    if (section == kSectionLaunch) return row == 0 ? kSettingLaunch : kSettingQuant;
+    if (section == kSectionKeys) return row == 0 ? kSettingRoot : kSettingScale;
+    return kSettingLaunch;
 }
-
-const char* choice_label(u8 mode, u32 index) {
-    if (mode == kMenuQuant && index < pattern_cc::kQuantizationChoices) return kQuantLabels[index];
-    if (mode == kMenuRoot && index < pattern_cc::kRootChoices) return kRootLabels[index];
-    if (mode == kMenuScale && index < pattern_cc::kScaleChoices) return kScaleLabels[index];
-    return "";
+const char* setting_label(u32 setting) {
+    if (setting == kSettingLaunch) return "xy on/off";
+    if (setting == kSettingQuant) return "quantize";
+    if (setting == kSettingRoot) return "root note";
+    return "scale";
 }
-
-void open_submenu() {
-    if (menu_row == 1) menu_mode = kMenuQuant;
-    else if (menu_row == 2) menu_mode = kMenuRoot;
-    else if (menu_row == 3) menu_mode = kMenuScale;
-    else return;
-    menu_choice = static_cast<u8>(choice_value(menu_mode));
+void setting_value(u32 setting, char* out, u32 size) {
+    if (setting == kSettingLaunch) {
+        copy_text(out, pattern_cc::enabled() ? "on" : "off", size);
+        return;
+    }
+    if (setting == kSettingQuant) {
+        copy_text(out, kQuantLabels[pattern_cc::quantization()], size);
+        return;
+    }
+    if (setting == kSettingRoot) {
+        root_value(out, size);
+        return;
+    }
+    scale_value(out, size);
 }
-
-void confirm_choice() {
-    if (menu_mode == kMenuQuant) pattern_cc::set_quantization(menu_choice);
-    else if (menu_mode == kMenuRoot) pattern_cc::set_root_note(menu_choice);
-    else if (menu_mode == kMenuScale) pattern_cc::set_scale(menu_choice);
-    menu_mode = kMenuMain;
+void change_setting(u32 setting, i32 direction) {
+    if (setting == kSettingLaunch) {
+        const i32 value = pattern_cc::enabled() ? 1 : 0;
+        i32 next = value + direction;
+        if (next < 0) next = 1;
+        if (next > 1) next = 0;
+        pattern_cc::set_enabled(next != 0);
+        return;
+    }
+    u32 count = pattern_cc::kQuantizationChoices;
+    u32 value = pattern_cc::quantization();
+    if (setting == kSettingRoot) {
+        count = pattern_cc::kRootChoices;
+        value = pattern_cc::root_note();
+    } else if (setting == kSettingScale) {
+        count = pattern_cc::kScaleChoices;
+        value = pattern_cc::scale();
+    }
+    i32 next = static_cast<i32>(value) + direction;
+    if (next < 0) next = static_cast<i32>(count) - 1;
+    if (next >= static_cast<i32>(count)) next = 0;
+    if (setting == kSettingQuant) pattern_cc::set_quantization(static_cast<u32>(next));
+    else if (setting == kSettingRoot) pattern_cc::set_root_note(static_cast<u32>(next));
+    else pattern_cc::set_scale(static_cast<u32>(next));
+}
+void append(char* out, u32 size, u32& n, const char* text) {
+    if (!text) return;
+    while (*text && n + 1 < size) out[n++] = *text++;
+    out[n] = 0;
+}
+void append_spaces(char* out, u32 size, u32& n, u32 count) {
+    while (count-- && n + 1 < size) out[n++] = ' ';
+    out[n] = 0;
 }
 
 void draw_menu(void* screen) {
     using RowRenderer = void(void*, const char*, const char*, const char*, const char*,
                              const char*, const char*, const char*, const char*);
     pattern_cc::ensure_settings();
-    if (menu_mode == kMenuMain) {
-        char quant[16], root[24], scale[24];
-        copy_text(quant, kQuantLabels[pattern_cc::quantization()], sizeof(quant));
-        root_value(root, sizeof(root));
-        scale_value(scale, sizeof(scale));
-        const char* labels[4] = {"launch", "quantize", "root note", "scale"};
-        const char* vals[4] = {
-            pattern_cc::enabled() ? "on" : "off", quant, root, scale
-        };
-        stock<RowRenderer>(kRowRenderer)(screen, labels[0], vals[0], labels[1], vals[1],
-                                         labels[2], vals[2], labels[3], vals[3]);
-        stock<void(void*, u32)>(kRowSelector)(screen, menu_row);
-        return;
+    // Three columns across the four rows: section | setting | value. Both
+    // sections are visible in the first column and the selected setting's
+    // section fills the second and third columns.
+    char labels[4][32] = {};
+    char values[4][24] = {};
+    const u32 rows = section_setting_count(menu_section);
+    for (u32 row = 0; row < 4; ++row) {
+        u32 n = 0;
+        if (row < section_count()) {
+            append(labels[row], sizeof(labels[row]), n, row == menu_section ? "*" : " ");
+            append(labels[row], sizeof(labels[row]), n, section_label(row));
+            append_spaces(labels[row], sizeof(labels[row]), n, 8 - n);
+        } else {
+            append_spaces(labels[row], sizeof(labels[row]), n, 8);
+        }
+        if (row < rows) {
+            const u32 setting = section_setting(menu_section, row);
+            append(labels[row], sizeof(labels[row]), n, setting_label(setting));
+            setting_value(setting, values[row], sizeof(values[row]));
+        }
     }
-    const u32 count = choice_count(menu_mode);
-    u32 start = menu_choice > 1 ? menu_choice - 1 : 0;
-    if (start + 4 > count) start = count > 4 ? count - 4 : 0;
-    const u32 selected = choice_value(menu_mode);
-    const char* labels[4] = {"", "", "", ""};
-    const char* vals[4] = {"", "", "", ""};
-    for (u32 i = 0; i < 4 && start + i < count; ++i) {
-        labels[i] = choice_label(menu_mode, start + i);
-        if (start + i == selected) vals[i] = "*";
-    }
-    stock<RowRenderer>(kRowRenderer)(screen, labels[0], vals[0], labels[1], vals[1],
-                                     labels[2], vals[2], labels[3], vals[3]);
-    stock<void(void*, u32)>(kRowSelector)(screen, menu_choice - start);
+    stock<RowRenderer>(kRowRenderer)(screen, labels[0], values[0], labels[1], values[1],
+                                     labels[2], values[2], labels[3], values[3]);
+    stock<void(void*, u32)>(kRowSelector)(screen, menu_row);
 }
 
 // Slot a four-byte record's stock channel: flag bit 0 selects the selected
@@ -415,87 +458,139 @@ u32 key_state(u32 column, u32 row_up) {
     return state;
 }
 
-void settings_key(u32 key, bool pressed) {
-    if (!pressed || word(kScreen) != kComScreen) return;
-    pattern_cc::ensure_settings();
-    // M1 only backs out to the COM screen; no other M key changes the options.
-    if (key == kM1) {
-        if (menu_mode == kMenuMain) menu_mode = kMenuClosed;
-        else if (menu_mode != kMenuClosed) menu_mode = kMenuMain;
-        return;
+void close_if_not_com() {
+    if (word(kScreen) != kComScreen) {
+        menu_mode = kMenuClosed;
+        menu_swallow_release = false;
     }
-    if (key != kSettingsKey) return;
+}
+
+bool menu_intercepts_key(u32 key) {
+    close_if_not_com();
+    if (word(kScreen) != kComScreen) return false;
+    if (menu_mode != kMenuClosed) return true;
+    if (key == kSettingsKey) return true;
+    if (menu_swallow_release && key == kM1) return true;
+    return false;
+}
+
+bool menu_intercepts_encoder() {
+    close_if_not_com();
+    return word(kScreen) == kComScreen && menu_mode != kMenuClosed;
+}
+
+// Fake top controller while the menu is open. Stock key and encoder dispatch
+// still runs its own bookkeeping and held-key lists, but its callbacks land
+// here instead of on the stock COM controller.
+u32 fake_key(void*, u32 key) {
+    if (word(kScreen) != kComScreen) {
+        menu_mode = kMenuClosed;
+        menu_swallow_release = false;
+        return 1;
+    }
     if (menu_mode == kMenuClosed) {
-        menu_mode = kMenuMain;
-        menu_row = 0;
-        return;
-    }
-    if (menu_mode == kMenuMain) {
-        if (menu_row == 0) {
-            pattern_cc::set_enabled(!pattern_cc::enabled());
-        } else {
-            open_submenu();
+        if (key == kSettingsKey) {
+            pattern_cc::ensure_settings();
+            menu_mode = kMenuOpen;
+            menu_section = kSectionLaunch;
+            menu_row = 0;
+            menu_swallow_release = false;
         }
-        return;
+        return 1;
     }
-    confirm_choice();
+    // M1 closes the menu. M2 to M4 and every other key are ignored.
+    if (key == kM1) {
+        menu_mode = kMenuClosed;
+        menu_swallow_release = true;
+    }
+    return 1;
+}
+u32 fake_shift_key(void*, u32 key) { return fake_key(nullptr, key); }
+u32 fake_release(void*, u32 key) {
+    if (word(kScreen) != kComScreen) {
+        menu_mode = kMenuClosed;
+        menu_swallow_release = false;
+        return 1;
+    }
+    if (key == kM1) menu_swallow_release = false;
+    return 1;
+}
+u32 fake_turn(void*, u32 encoder, const u32* event) {
+    if (word(kScreen) != kComScreen) {
+        menu_mode = kMenuClosed;
+        menu_swallow_release = false;
+        return 1;
+    }
+    if (menu_mode == kMenuClosed) return 1;
+    pattern_cc::ensure_settings();
+    // Raw encoders: 0 dark grey, 1 mid grey, 2 light grey, 3 white. Shifted
+    // indices 4 to 7 map to the same four encoders.
+    const u32 raw = encoder & 3u;
+    const i32 detents = event ? static_cast<i32>(event[1]) : 0;
+    if (!detents) return 1;
+    const i32 direction = detents > 0 ? 1 : -1;
+    if (raw == 0) {
+        i32 section = static_cast<i32>(menu_section) + direction;
+        if (section < 0) section = static_cast<i32>(section_count()) - 1;
+        if (section >= static_cast<i32>(section_count())) section = 0;
+        menu_section = static_cast<u8>(section);
+        menu_row = 0;
+    } else if (raw == 1) {
+        const u32 count = section_setting_count(menu_section);
+        if (count) {
+            i32 row = static_cast<i32>(menu_row) + direction;
+            if (row < 0) row = static_cast<i32>(count) - 1;
+            if (row >= static_cast<i32>(count)) row = 0;
+            menu_row = static_cast<u8>(row);
+        }
+    } else {
+        const u32 count = section_setting_count(menu_section);
+        if (menu_row < count) change_setting(section_setting(menu_section, menu_row), direction);
+    }
+    return 1;
+}
+const struct FakeVtable {
+    void* slots[3];
+    u32 (*key)(void*, u32);
+    u32 (*shift_key)(void*, u32);
+    u32 (*release)(void*, u32);
+    u32 (*turn)(void*, u32, const u32*);
+} fake_methods = {{nullptr, nullptr, nullptr}, fake_key, fake_shift_key, fake_release, fake_turn};
+struct FakeController { const FakeVtable* methods; };
+FakeController fake_controller = {&fake_methods};
+
+void settings_key(u32, bool) {
+    // Kept for the extension API. The controller hooks handle all keys.
 }
 
 void settings_poll() {
-    if (word(kScreen) != kComScreen && menu_mode != kMenuClosed) menu_mode = kMenuClosed;
+    close_if_not_com();
 }
 
 void com_frame(void* screen, u32 selected) {
     if (!screen || word(kScreen) != kComScreen || menu_mode == kMenuClosed) {
-        if (word(kScreen) != kComScreen) menu_mode = kMenuClosed;
+        close_if_not_com();
         stock<void(void*, u32)>(kRowSelector)(screen, selected);
         return;
     }
     draw_menu(screen);
 }
 
-u32 encoder_turn(u32 encoder, const u32* event) {
-    if (word(kScreen) != kComScreen) {
-        menu_mode = kMenuClosed;
-        return 0;
-    }
-    if (menu_mode == kMenuClosed) return 0;
-    // Raw encoder indices: 0 dark grey, 1 mid grey, 2 light grey, 3 white.
-    // event[1] is the signed detent count (event[0] is continuous motion).
-    const i32 detents = event ? static_cast<i32>(event[1]) : 0;
-    if (encoder == 0 && detents) {
-        const i32 step = detents > 0 ? 1 : -1;
-        if (menu_mode == kMenuMain) {
-            i32 row = static_cast<i32>(menu_row) + step;
-            if (row < 0) row = 3;
-            if (row > 3) row = 0;
-            menu_row = static_cast<u8>(row);
-        } else {
-            const u32 count = choice_count(menu_mode);
-            i32 choice = static_cast<i32>(menu_choice) + step;
-            if (choice < 0) choice = static_cast<i32>(count) - 1;
-            if (choice >= static_cast<i32>(count)) choice = 0;
-            menu_choice = static_cast<u8>(choice);
-        }
-        return 1;
-    }
-    if (encoder == 2 && detents) {
-        if (detents > 0) {
-            if (menu_mode == kMenuMain) {
-                if (menu_row == 0) pattern_cc::set_enabled(!pattern_cc::enabled());
-                else open_submenu();
-            } else {
-                confirm_choice();
-            }
-        } else {
-            if (menu_mode == kMenuMain) menu_mode = kMenuClosed;
-            else menu_mode = kMenuMain;
-        }
-        return 1;
-    }
-    // Consume every other encoder turn while the menu is open so the stock COM
-    // rows underneath do not move.
-    return 1;
+void* press_controller(u32 key) {
+    void* real = stock<void*()>(kTopController)();
+    return menu_intercepts_key(key) ? &fake_controller : real;
+}
+void* shift_controller(u32 key) {
+    void* real = stock<void*()>(kTopController)();
+    return menu_intercepts_key(key) ? &fake_controller : real;
+}
+void* release_controller(u32 key) {
+    void* real = stock<void*()>(kTopController)();
+    return menu_intercepts_key(key) ? &fake_controller : real;
+}
+void* encoder_controller(u32, const u32*) {
+    void* real = stock<void*()>(kTopController)();
+    return menu_intercepts_encoder() ? &fake_controller : real;
 }
 
 }}}
@@ -578,8 +673,15 @@ void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected) {
     opxy::platform::pattern_notes::com_frame(screen, selected);
 }
 
-// 8c0b5c14, stock GUI encoder-turn handler after its prologue: returns 1 when
-// the inline menu consumed the turn, 0 to redo stock's P1 load and continue.
-opxy::u32 sdk_pattern_notes_encoder_turn(opxy::u32 encoder, const opxy::u32* event) {
-    return opxy::platform::pattern_notes::encoder_turn(encoder, event);
+void* sdk_pattern_notes_press_controller(opxy::u32 key) {
+    return opxy::platform::pattern_notes::press_controller(key);
+}
+void* sdk_pattern_notes_shift_controller(opxy::u32 key) {
+    return opxy::platform::pattern_notes::shift_controller(key);
+}
+void* sdk_pattern_notes_release_controller(opxy::u32 key) {
+    return opxy::platform::pattern_notes::release_controller(key);
+}
+void* sdk_pattern_notes_encoder_controller(opxy::u32 encoder, const opxy::u32* event) {
+    return opxy::platform::pattern_notes::encoder_controller(encoder, event);
 }

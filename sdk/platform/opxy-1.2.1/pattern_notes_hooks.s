@@ -1,4 +1,4 @@
-/* The pattern_notes capability's five hook sites (pattern_notes.cpp).
+/* The pattern_notes capability's hook sites (pattern_notes.cpp).
  *
  * 8d58e4b6 sits in stock's note-on handler (8d58e4a4), after its frame, its
  * 8d58e2fa call and R7 = 0x301, before it reads the record's flags and
@@ -19,7 +19,10 @@
 .extern sdk_pattern_notes_note_on
 .extern sdk_pattern_notes_note_off
 .extern sdk_pattern_notes_com_frame
-.extern sdk_pattern_notes_encoder_turn
+.extern sdk_pattern_notes_press_controller
+.extern sdk_pattern_notes_shift_controller
+.extern sdk_pattern_notes_release_controller
+.extern sdk_pattern_notes_encoder_controller
 
 .global sdk_pattern_notes_note_on_hook
 .type sdk_pattern_notes_note_on_hook, STT_FUNC
@@ -67,27 +70,64 @@ sdk_pattern_notes_com_frame_hook:
     RTS;
 .size sdk_pattern_notes_com_frame_hook, .-sdk_pattern_notes_com_frame_hook
 
-/* 8c0b5c14: the GUI encoder-turn handler (8c0b5c0c), just after its prologue
- * (LINK 0; [--SP] = (R7:5); SP += -0xc), replacing P1 = 0x08023c48. R0 is the
- * raw encoder index 0..3 and R1 the event pointer. When the inline menu takes
- * the turn, unwind the handler's frame and return to its caller; otherwise
- * redo the P1 load and continue inside the handler. */
-.global sdk_pattern_notes_encoder_turn_hook
-.type sdk_pattern_notes_encoder_turn_hook, STT_FUNC
-sdk_pattern_notes_encoder_turn_hook:
+/* 8c0b5b30, 8c0b5b8c, 8c0b5bc8 and 8c0b5c64: the four GUI input-dispatch calls
+ * to the top-controller getter (8c0944b0). Each stub returns the stock
+ * controller, or the fake menu controller while the COM menu is open (or for a
+ * click of key 13 on the COM screen), so stock dispatch runs all its own
+ * bookkeeping and its callbacks never reach the stock COM controller while the
+ * menu is open. R7 is the key for the key calls; for the encoder turn R7 is the
+ * encoder index and R6 the event pointer. The eight-byte site covers the call
+ * and the following P1 = R0 and R1 = R7 instructions; after the hook returns
+ * the stub redoes those two loads and stock continues at the vtable load. */
+.global sdk_pattern_notes_press_controller_hook
+.type sdk_pattern_notes_press_controller_hook, STT_FUNC
+sdk_pattern_notes_press_controller_hook:
     HOOK_SAVE;
-    CALL sdk_pattern_notes_encoder_turn;
-    HOOK_RESULT_R3 R0;
+    R0 = R7;
+    CALL sdk_pattern_notes_press_controller;
+    HOOK_RESULT R0;
     HOOK_RESTORE;
-    CC = R3 == 0x0;
-    IF CC JUMP .Lencoder_pass;
-    SP += 0x4;
-    SP += 0xc;
-    (R7:5) = [SP++];
-    UNLINK;
+    P1 = R0;
+    R1 = R7;
     RTS;
-.Lencoder_pass:
-    P1.L = 0x3c48;
-    P1.H = 0x0802;
+.size sdk_pattern_notes_press_controller_hook, .-sdk_pattern_notes_press_controller_hook
+
+.global sdk_pattern_notes_shift_controller_hook
+.type sdk_pattern_notes_shift_controller_hook, STT_FUNC
+sdk_pattern_notes_shift_controller_hook:
+    HOOK_SAVE;
+    R0 = R7;
+    CALL sdk_pattern_notes_shift_controller;
+    HOOK_RESULT R0;
+    HOOK_RESTORE;
+    P1 = R0;
+    R1 = R7;
     RTS;
-.size sdk_pattern_notes_encoder_turn_hook, .-sdk_pattern_notes_encoder_turn_hook
+.size sdk_pattern_notes_shift_controller_hook, .-sdk_pattern_notes_shift_controller_hook
+
+.global sdk_pattern_notes_release_controller_hook
+.type sdk_pattern_notes_release_controller_hook, STT_FUNC
+sdk_pattern_notes_release_controller_hook:
+    HOOK_SAVE;
+    R0 = R7;
+    CALL sdk_pattern_notes_release_controller;
+    HOOK_RESULT R0;
+    HOOK_RESTORE;
+    P1 = R0;
+    R1 = R7;
+    RTS;
+.size sdk_pattern_notes_release_controller_hook, .-sdk_pattern_notes_release_controller_hook
+
+.global sdk_pattern_notes_encoder_controller_hook
+.type sdk_pattern_notes_encoder_controller_hook, STT_FUNC
+sdk_pattern_notes_encoder_controller_hook:
+    HOOK_SAVE;
+    R0 = R7;
+    R1 = R6;
+    CALL sdk_pattern_notes_encoder_controller;
+    HOOK_RESULT R0;
+    HOOK_RESTORE;
+    P1 = R0;
+    R1 = R7;
+    RTS;
+.size sdk_pattern_notes_encoder_controller_hook, .-sdk_pattern_notes_encoder_controller_hook

@@ -27,13 +27,13 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // bit 4 = punch-in FX pad (top-left 4x3 group on a drum track).
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 
-// Call from queued_control with every queued key: on the COM screen, encoder 4
-// click (key 13) opens the inline Launch XY menu on COM's four rows. When the
-// menu is open, M1 goes back one level; the dark grey and light grey encoders
-// drive it through the stock COM frame and encoder-turn hooks.
+// Kept for the extension API. Keys on the COM screen are handled by the
+// pattern_notes controller hooks: encoder 4 click (key 13) opens the three-
+// column Launch XY menu, M1 closes it, and the encoders drive sections,
+// settings and values. This function does nothing.
 void settings_key(u32 key, bool pressed) __asm__("sdk_pattern_notes_settings_key");
-// Call once per update (for example from motion); closes the inline menu when
-// the COM screen is no longer active.
+// Call once per update (for example from motion); closes the menu when the COM
+// screen is no longer active.
 void settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 
 }}

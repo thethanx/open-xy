@@ -530,30 +530,38 @@ for LED feedback.
 
 ### Launch XY options
 
-On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens an inline
-Launch XY menu on COM's four rows:
+On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens a
+three-column Launch XY menu in the stock System settings style:
 
-- **launch** toggles Launch XY on or off. On (the default), pad notes, the top
+- **Column 1, sections** (dark grey encoder, encoder 0): `launch` and `keys`.
+- **Column 2, settings** (mid grey encoder, encoder 1): under `launch`,
+  `xy on/off` then `quantize`; under `keys`, `root note` then `scale`.
+- **Column 3, values** (light grey or white encoder, encoders 2 and 3): the
+  selected setting's value. Turn right for the next value and left for the
+  previous value.
+
+The values are:
+
+- **xy on/off**: Launch XY on or off. On (the default), pad notes, the top
   controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
   notes reach the instrument and those controls change nothing.
-- **quantize** opens a submenu: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`,
-  `1 bar` and `pat end` (default `1/32`). `off` turns launch quantization off
-  entirely and starts launches immediately, stopped or playing.
-- **root note** opens a submenu: `C` to `B` and `brain` (default `C`).
-- **scale** opens a submenu: `chromatic`, `major`, `minor` and `brain`
-  (default `chromatic`).
+- **quantize**: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
+  `pat end` (default `1/32`). `off` turns launch quantization off entirely and
+  starts launches immediately, stopped or playing.
+- **root note**: `C` to `B` and `brain` (default `C`).
+- **scale**: `chromatic`, `major`, `minor` and `brain` (default
+  `chromatic`).
 
-The dark grey encoder (encoder 0) scrolls the four main rows; inside a submenu
-it scrolls the choices. The light grey encoder (encoder 2) opens the selected
-row's submenu, confirms the highlighted choice (and returns to the main menu)
-when turned right, and goes back one level when turned left. Clicking encoder 4
-also opens a submenu or confirms a choice. M1 goes back one level (submenu to
-main menu, main menu to the closed COM screen) and is the only M key the menu
-uses. While the menu is open the other encoders do nothing to the stock COM
-screen; when it is closed the stock COM and System menus work unchanged. A
-submenu shows up to four choices at once, with `*` beside the saved choice and
-the white outline on the highlighted choice. Brain rows show the Brain's live
-root or scale name after `brain` (for example `brain D` and `brain minor`).
+The first column shows both sections and marks the selected section with `*`;
+the second column lists the selected section's settings and the third column
+shows their values. The stock white outline marks the selected setting row.
+M1 closes the menu and is the only M key the menu uses. M2 to M4 and encoder
+clicks never change a value. While the menu is open, the four GUI input calls
+that read the top controller return a fake controller, so every key and
+encoder turn is consumed by the menu and stock COM actions and values cannot
+change. When the menu is closed, the stock COM and System menus work unchanged.
+Brain rows show the Brain's live root or scale name after `brain` (for example
+`brain D` and `brain minor`).
 
 The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 2; version
 1 files are read and migrated to 1/32). A launch follows the selected
@@ -565,7 +573,8 @@ pressed while stopped starts at once. Each track keeps its own queued pattern;
 pressing another pattern on the same track replaces it.
 `Context::grid.queued[track]` is the queued pattern index plus 1, or 0 when
 none waits. `<opxy/pattern_notes.hpp>` exports `settings_key(key, pressed)` for
-a `queued_control` callback and `settings_poll()` for the update callback.
+a `queued_control` callback (kept for the extension API; it does nothing) and
+`settings_poll()` for the update callback, which closes the menu off COM.
 
 In Pattern view the Launchpad LEDs show a playing pattern solid green (`status
 0x90`), a queued pattern pulsing green (`status 0x92`), a muted current pattern
