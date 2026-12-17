@@ -11,12 +11,11 @@
 // mode, an isomorphic 8x8 note grid; on a drum track the bottom-left 6x4 box
 // plays the 24 drum sample notes, the top-left 4x3 group triggers the first
 // 12 percussion punch-in FX on the punch-in FX track (track 9), and the
-// rightmost column is an 8-step volume slider for the held drum pad (top
-// +6 dB, fourth pad down 0 dB default, bottom off/muted red pad; stock's
-// per-key pad level byte at +0x1d is written and published, and a muted live
-// hit is silenced). Keys pads report the stock note gate map for the selected
-// track, so the extension can light active notes red and active drum pads
-// white.
+// rightmost column is an 8-step volume slider for held drum pads (top +6 dB,
+// fourth pad down 0 dB default, bottom off/muted red pad; stock's per-key pad
+// level byte at +0x1d is written and published, and a muted live hit is
+// silenced). Keys pads report the stock note gate map for the selected track,
+// so the extension can light active notes red and active drum pads white.
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -31,8 +30,9 @@
 // stock prefs_generic.svg key and value boxes select the setting and value.
 // The dark grey encoder scrolls the sections (enable, quantize, keys mode).
 // Enable and quantize change their value directly with the light grey or white
-// encoder; keys mode uses the mid grey encoder to select root note or scale and
-// the light grey or white encoder to change that value. Turning enable off
+// encoder, and their value box collapses left into column 2. Keys mode uses
+// the mid grey encoder to select root note or scale and the light grey or
+// white encoder to change that value. Turning enable off
 // releases held notes, resets page, mode and octave, and the extension blanks
 // the Launchpad LEDs. M1 or encoder 4 click closes the menu; any other key
 // closes it and reaches stock, so a track or mode key works and the menu
@@ -59,8 +59,7 @@ void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
 opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
     __asm__("sdk_pattern_notes_key_state");
-void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
-    __asm__("sdk_pattern_notes_settings_key");
+void sdk_pattern_notes_key_states(opxy::u32* states) __asm__("sdk_pattern_notes_key_states");
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 void sdk_pattern_notes_com_screen(void* screen) __asm__("sdk_pattern_notes_com_screen");
 void sdk_pattern_notes_com_rows(void* screen) __asm__("sdk_pattern_notes_com_rows");
@@ -156,10 +155,11 @@ struct OverlayBase {
     u32 stock56[5];
 };
 OverlayBase overlay_left, overlay_right;
-void* left_groups[6];
+void* left_groups[3];
 void* left_cursor;
-void* right_keys[9];
-void* right_values[9];
+void* right_keys[2];
+void* right_values[2];
+i32 right_values_x[2], right_values_y[2];
 void* right_key_cursor;
 void* right_value_cursor;
 bool overlay_loaded, overlay_failed;
@@ -344,10 +344,20 @@ void append_spaces(char* out, u32 size, u32 count) {
     while (count-- && n + 1 < size) out[n++] = ' ';
     if (n < size) out[n] = 0;
 }
-void node_translate(void* node, i32 x, i32 y) {
+void node_set_translate(void* node, i32 x_q10, i32 y_q10) {
     if (!node) return;
-    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x * 1024, y * 1024, 1024};
+    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x_q10, y_q10, 1024};
     stock<void(void*, const i32*)>(kSetMatrix)(node, matrix);
+}
+void node_translate(void* node, i32 x, i32 y) {
+    node_set_translate(node, x * 1024, y * 1024);
+}
+struct NodeLeaf { u32 vtable; i32 matrix[9]; };
+i32 node_tx(void* node) {
+    return node ? reinterpret_cast<const NodeLeaf*>(node)->matrix[7] : 0;
+}
+i32 node_ty(void* node) {
+    return node ? reinterpret_cast<const NodeLeaf*>(node)->matrix[8] : 0;
 }
 void node_text(void* node, const char* text) {
     if (!node) return;
@@ -375,10 +385,12 @@ bool overlay_init() {
     for (u32 i = 0; i < 6; ++i) {
         char id[8] = "group0";
         id[5] = static_cast<char>('1' + i);
-        left_groups[i] = find_node(overlay_left, id);
-        if (i >= 3 || !left_groups[i]) {
-            node_visible(left_groups[i], false);
-            node_text(left_groups[i], "");
+        void* group = find_node(overlay_left, id);
+        if (i < 3) {
+            left_groups[i] = group;
+        } else {
+            node_visible(group, false);
+            node_text(group, "");
         }
     }
     left_cursor = find_node(overlay_left, "cursor");
@@ -390,13 +402,18 @@ bool overlay_init() {
         char value_id[10] = "value0";
         key_id[3] = static_cast<char>('1' + i);
         value_id[5] = static_cast<char>('1' + i);
-        right_keys[i] = find_node(overlay_right, key_id);
-        right_values[i] = find_node(overlay_right, value_id);
-        if (i >= 2) {
-            node_visible(right_keys[i], false);
-            node_visible(right_values[i], false);
-            node_text(right_keys[i], "");
-            node_text(right_values[i], "");
+        void* key = find_node(overlay_right, key_id);
+        void* value = find_node(overlay_right, value_id);
+        if (i < 2) {
+            right_keys[i] = key;
+            right_values[i] = value;
+            right_values_x[i] = node_tx(value);
+            right_values_y[i] = node_ty(value);
+        } else {
+            node_visible(key, false);
+            node_visible(value, false);
+            node_text(key, "");
+            node_text(value, "");
         }
     }
     if (!left_cursor || !left_groups[0] || !left_groups[1] || !left_groups[2] ||
@@ -446,45 +463,43 @@ void draw_menu(void* screen) {
         node_visible(left_groups[section], true);
         node_text(left_groups[section], section_label(section));
     }
-    const u32 rows = section_setting_count(menu_section);
-    if (direct_section(menu_section)) {
-        char value[24] = {};
-        setting_value(direct_setting(menu_section), value, sizeof(value));
-        for (u32 row = 0; row < 2; ++row) {
+    const bool direct = direct_section(menu_section);
+    const u32 rows = direct ? 0 : section_setting_count(menu_section);
+    char direct_value[24] = {};
+    if (direct) setting_value(direct_setting(menu_section), direct_value, sizeof(direct_value));
+    // A direct section has no key column, so its light value box collapses
+    // left into column 2. Keys mode keeps the key column and value in column 3.
+    const i32 value_shift = direct ? -180 : 0;
+    for (u32 row = 0; row < 2; ++row) {
+        const bool visible = direct ? row == 0 : row < rows;
+        if (direct) {
             node_visible(right_keys[row], false);
             node_text(right_keys[row], "");
-            node_visible(right_values[row], row == 0);
-            node_text(right_values[row], row == 0 ? value : "");
+        } else if (visible) {
+            const u32 setting = section_setting(menu_section, row);
+            char value[24] = {};
+            setting_value(setting, value, sizeof(value));
+            node_visible(right_keys[row], true);
+            node_text(right_keys[row], setting_label(setting));
+            node_text(right_values[row], value);
+        } else {
+            node_visible(right_keys[row], false);
+            node_text(right_keys[row], "");
         }
-        node_visible(left_cursor, true);
-        node_visible(right_key_cursor, false);
-        node_visible(right_value_cursor, true);
-        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
-        node_translate(right_value_cursor, 0, 0);
-    } else {
-        for (u32 row = 0; row < 2; ++row) {
-            if (row < rows) {
-                const u32 setting = section_setting(menu_section, row);
-                char value[24] = {};
-                setting_value(setting, value, sizeof(value));
-                node_visible(right_keys[row], true);
-                node_visible(right_values[row], true);
-                node_text(right_keys[row], setting_label(setting));
-                node_text(right_values[row], value);
-            } else {
-                node_visible(right_keys[row], false);
-                node_visible(right_values[row], false);
-                node_text(right_keys[row], "");
-                node_text(right_values[row], "");
-            }
-        }
-        node_visible(left_cursor, true);
-        node_visible(right_key_cursor, true);
-        node_visible(right_value_cursor, true);
-        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
-        node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
-        node_translate(right_value_cursor, 0, static_cast<i32>(menu_row) * 20);
+        if (!visible) node_text(right_values[row], "");
+        else if (direct) node_text(right_values[row], direct_value);
+        node_visible(right_values[row], visible);
+        node_set_translate(right_values[row], right_values_x[row] + value_shift * 1024,
+                           right_values_y[row]);
     }
+    node_visible(left_cursor, true);
+    node_visible(right_key_cursor, !direct);
+    node_visible(right_value_cursor, true);
+    node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
+    node_translate(right_value_cursor, direct ? value_shift : 0,
+                   direct ? 0 : static_cast<i32>(menu_row) * 20);
+    if (!direct)
+        node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
     stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_left, 0);
     stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_right, 0);
 }
@@ -517,7 +532,7 @@ i32 drum_note_level(u32 track, u32 note) {
 bool drum_pad_held(u32 pad) {
     return pad < kPads && (held[pad] != 0 || muted_hold[pad] != 0);
 }
-u32 active_volume_pad() {
+u32 marker_volume_pad() {
     if (drum_pad_held(volume_pad)) {
         u32 note;
         if (drum_cell(volume_pad % 8u, volume_pad / 8u, note)) return volume_pad;
@@ -526,29 +541,49 @@ u32 active_volume_pad() {
         u32 note;
         if (drum_pad_held(i) && drum_cell(i % 8u, i / 8u, note)) return i;
     }
+    u32 note;
+    if (volume_pad < kPads && drum_cell(volume_pad % 8u, volume_pad / 8u, note))
+        return volume_pad;
     return kNoPad;
 }
-// The slider row applies to the drum pad currently held. Writing the level
-// byte and publishing the pad mirrors stock's own per-key editor (8d4d5f18)
-// and dirty marker (8d585ee8); a muted pad is silenced in note_on as well.
+// The slider row applies to every held drum pad. A normal step sets that
+// absolute level; the bottom pad unmutes all held pads when all are muted,
+// otherwise it mutes them. Writing the level byte and publishing each pad
+// mirrors stock's own per-key editor (8d4d5f18) and dirty marker (8d585ee8);
+// a muted pad is silenced in note_on as well.
 void apply_volume_slider(u32 row) {
-    const u32 pad = active_volume_pad();
-    if (pad >= kPads) return;
-    u32 note;
-    if (!drum_cell(pad % 8u, pad / 8u, note)) return;
-    unsigned char* record = static_cast<unsigned char*>(pad_region(current_track, note));
-    if (!record) return;
-    const i32 current = static_cast<signed char>(record[kPadLevel]);
-    const i32 next = volume_after(row, current);
-    if (next == current) return;
-    record[kPadLevel] = static_cast<unsigned char>(static_cast<signed char>(next));
+    bool any = false, all_muted = true;
+    for (u32 i = 0; i < kPads; ++i) {
+        u32 note;
+        if (!drum_pad_held(i) || !drum_cell(i % 8u, i / 8u, note)) continue;
+        const unsigned char* record = static_cast<const unsigned char*>(pad_region(current_track, note));
+        if (!record) continue;
+        any = true;
+        if (!volume_muted(static_cast<signed char>(record[kPadLevel]))) all_muted = false;
+    }
+    if (!any) return;
+    const i32 next = volume_after(row, all_muted ? kVolumeMutedDb : 0);
+    u8 changed_notes[kDrumNotes] = {};
+    u32 changed = 0;
+    for (u32 i = 0; i < kPads; ++i) {
+        u32 note;
+        if (!drum_pad_held(i) || !drum_cell(i % 8u, i / 8u, note)) continue;
+        unsigned char* record = static_cast<unsigned char*>(pad_region(current_track, note));
+        if (!record) continue;
+        const i32 current = static_cast<signed char>(record[kPadLevel]);
+        if (next == current) continue;
+        record[kPadLevel] = static_cast<unsigned char>(static_cast<signed char>(next));
+        if (changed < kDrumNotes) changed_notes[changed++] = static_cast<u8>(note);
+    }
+    if (!changed) return;
     stock<void()>(kProjectDirty)();
-    stock<void(u32)>(kPublishPad)(note);
+    for (u32 i = 0; i < changed; ++i) stock<void(u32)>(kPublishPad)(changed_notes[i]);
 }
 bool selected_volume_level(i32& db) {
-    if (volume_pad >= kPads) return false;
+    const u32 pad = marker_volume_pad();
+    if (pad >= kPads) return false;
     u32 note;
-    if (!drum_cell(volume_pad % 8u, volume_pad / 8u, note)) return false;
+    if (!drum_cell(pad % 8u, pad / 8u, note)) return false;
     db = drum_note_level(current_track, note);
     return true;
 }
@@ -747,15 +782,39 @@ void set_selected_track(u32 value) {
 
 u32 key_octave() { return static_cast<u32>(static_cast<i32>(key_octave_value)); }
 
-u32 key_state(u32 column, u32 row_up) {
+namespace {
+struct KeyFrame {
+    bool drum;
+    u32 track;
+    i32 octave;
+    u32 root, mask, muted_mask;
+    bool has_volume;
+    i32 volume_db;
+};
+void prepare_key_frame(KeyFrame& frame) {
+    frame.track = current_track;
+    frame.drum = drum_track();
+    frame.octave = static_cast<i32>(key_octave_value);
+    frame.root = frame.mask = frame.muted_mask = 0;
+    frame.has_volume = false;
+    frame.volume_db = 0;
+    if (!frame.drum) {
+        frame.root = resolved_root(frame.mask);
+        return;
+    }
+    frame.has_volume = selected_volume_level(frame.volume_db);
+    for (u32 i = 0; i < kDrumNotes; ++i)
+        if (volume_muted(drum_note_level(frame.track, kDrumFirstNote + i)))
+            frame.muted_mask |= 1u << i;
+}
+u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
     if (column >= 8 || row_up >= 8) return 0;
     const u32 pad = pad_index(column, row_up);
-    if (drum_track()) {
+    if (frame.drum) {
         u32 note, row;
         if (volume_cell(column, row_up, row)) {
             u32 state = 1u | 64u;
-            i32 db = 0;
-            if (selected_volume_level(db) && volume_row(db) == row) state |= 128u;
+            if (frame.has_volume && volume_row(frame.volume_db) == row) state |= 128u;
             return state;
         }
         if (punch_cell(column, row_up, note)) {
@@ -766,19 +825,33 @@ u32 key_state(u32 column, u32 row_up) {
         if (!drum_cell(column, row_up, note)) return 0;
         u32 state = 1u | 8u;
         if (held[pad] || muted_hold[pad]) state |= 4u;
-        if (volume_muted(drum_note_level(current_track, note))) state |= 32u;
-        if (note_active(current_track, note)) state |= 256u;
+        if (frame.muted_mask & (1u << (note - kDrumFirstNote))) state |= 32u;
+        if (note_active(frame.track, note)) state |= 256u;
         return state;
     }
-    u32 mask = 0;
-    const u32 root = resolved_root(mask);
-    const u32 note = key_note_mask(column, row_up, root, mask, key_octave_value);
+    const u32 note = key_note_mask(column, row_up, frame.root, frame.mask, frame.octave);
     if (note > 127u) return 0;
     u32 state = 1u;
-    if (note % 12u == root) state |= 2u;
+    if (note % 12u == frame.root) state |= 2u;
     if (held[pad]) state |= 4u;
-    if (note_active(current_track, note)) state |= 256u;
+    if (note_active(frame.track, note)) state |= 256u;
     return state;
+}
+}
+
+u32 key_state(u32 column, u32 row_up) {
+    KeyFrame frame;
+    prepare_key_frame(frame);
+    return key_state_for(frame, column, row_up);
+}
+
+void key_states(u32* states) {
+    if (!states) return;
+    KeyFrame frame;
+    prepare_key_frame(frame);
+    for (u32 row_up = 0; row_up < 8; ++row_up)
+        for (u32 column = 0; column < 8; ++column)
+            states[row_up * 8u + column] = key_state_for(frame, column, row_up);
 }
 
 void close_if_not_com() {
@@ -896,10 +969,6 @@ const struct FakeVtable {
 struct FakeController { const FakeVtable* methods; };
 FakeController fake_controller = {&fake_methods};
 
-void settings_key(u32, bool) {
-    // Kept for the extension API. The controller hooks handle all keys.
-}
-
 void settings_poll() {
     close_if_not_com();
 }
@@ -1011,6 +1080,10 @@ opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up) {
     return opxy::platform::pattern_notes::key_state(column, row_up);
 }
 
+void sdk_pattern_notes_key_states(opxy::u32* states) {
+    opxy::platform::pattern_notes::key_states(states);
+}
+
 opxy::u32 sdk_pattern_notes_enabled() {
     return opxy::platform::pattern_notes::enabled() ? 1u : 0u;
 }
@@ -1021,10 +1094,6 @@ opxy::u32 sdk_pattern_notes_brain_start(opxy::u32 track, opxy::u32 note, const v
 
 opxy::u32 sdk_pattern_notes_brain_remap(opxy::u32 track, opxy::u32 note, const void* flags) {
     return opxy::platform::pattern_notes::brain_note(track, note, flags);
-}
-
-void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed) {
-    opxy::platform::pattern_notes::settings_key(key, pressed != 0);
 }
 
 void sdk_pattern_notes_settings_poll() {

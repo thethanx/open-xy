@@ -484,8 +484,9 @@ button) is track 1 and CC 19 is track 8. The selected track is stored and
 written to stock's selected-track byte `840a0534`, so stock's routing and GUI
 follow it. `<opxy/pattern_notes.hpp>` gives an extension `page()`,
 `set_page(page)`, `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`, `selected_track()` and
-`key_state(column, row_up)`; the Launchpad extension resets the page, bank and
-mode to 0 at connect.
+`key_state(column, row_up)` and `key_states(states)`; the Launchpad extension
+resets the page, bank and mode to 0 at connect and reads all 64 Keys states in
+one pass per frame.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
@@ -532,14 +533,16 @@ scale), root falls back to C and scale to chromatic. On a drum track (stock's dr
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
 4-column by 3-row group for the first 12 percussion punch-in FX (MIDI notes 53
 to 64 on the punch-in FX track, track 9). Its rightmost column (column 7) is an
-8-step volume slider for the held drum pad: counted from the top, row 0 is
+8-step volume slider for held drum pads: counted from the top, row 0 is
 +6 dB, row 3 is the 0 dB default, row 7 is off/muted, and the intermediate rows
-are +4, +2, -4, -8 and -16 dB. Holding a drum pad and pressing a slider pad
-writes that drum key's stock level byte (`+0x1d`, whole dB), marks the project
-changed (`8d585ee8`) and publishes the key (`8d4d5f18`) as stock's per-key editor
-does; new hits use the level. A muted pad is stored at `-30 dB` and its live
-note-on is silenced, keeping a physical-hold flag so holding it and tapping the
-bottom slider pad returns it to 0 dB. All other grid cells on a drum track are
+are +4, +2, -4, -8 and -16 dB. Holding one or more drum pads and pressing a
+slider pad sets that level on every held drum pad, writes each stock level byte
+(`+0x1d`, whole dB), marks the project changed (`8d585ee8`) and publishes each
+key (`8d4d5f18`) as stock's per-key editor does; new hits use the level. A
+muted pad is stored at `-30 dB` and its live note-on is silenced, keeping a
+physical-hold flag so holding muted pads and tapping the bottom slider pad
+returns all held pads to 0 dB when all are muted, or mutes all held pads
+otherwise. All other grid cells on a drum track are
 dark and play nothing. While Launch XY is on, the two stock Brain note map
 calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
@@ -560,11 +563,13 @@ XY menu built like the stock System and Devices menus:
   `prefs_left_menu.svg`.
 - **Enable and quantize**: no submenu; the light grey or white encoder (encoders
   2 and 3) changes the value directly. The value box of stock's
-  `prefs_generic.svg` shows the value in black text.
+  `prefs_generic.svg` shows the value in black text and collapses left into
+  column 2, because no key column is needed.
 - **Keys mode settings** (mid grey encoder, encoder 1): `root note` then
-  `scale`, marked by the dark key box. The light grey or white encoder changes
-  the selected value, shown in black text in the light value box. Turn right
-  for the next value and left for the previous value.
+  `scale`, marked by the dark key box in column 2. The light grey or white
+  encoder changes the selected value, shown in black text in the light value
+  box in column 3. Turn right for the next value and left for the previous
+  value.
 
 There are no asterisks: the stock left outline box, right dark key box and
 right light value box show the selection. Unused rows and SVG placeholders are
@@ -602,9 +607,8 @@ pattern to wrap and play in full before the new pattern starts. A launch
 pressed while stopped starts at once. Each track keeps its own queued pattern;
 pressing another pattern on the same track replaces it.
 `Context::grid.queued[track]` is the queued pattern index plus 1, or 0 when
-none waits. `<opxy/pattern_notes.hpp>` exports `settings_key(key, pressed)` for
-a `queued_control` callback (kept for the extension API; it does nothing) and
-`settings_poll()` for the update callback, which closes the menu off COM.
+none waits. `<opxy/pattern_notes.hpp>` exports `settings_poll()` for the update
+callback, which closes the menu off COM.
 
 In Pattern view the Launchpad LEDs show a playing pattern with notes solid
 green (`status 0x90`), a playing pattern with no notes dim yellow, a queued

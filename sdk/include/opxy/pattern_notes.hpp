@@ -6,8 +6,8 @@
 // track bank (0: tracks 1 to 8, 1: tracks 9 to 16), the view mode (0 Pattern
 // view, 1 Keys mode), the selected track (0..7, chosen by the right column CCs
 // 19..89), and the Keys pad LED state. An extension that turns on pattern_notes
-// can show/reset the page, bank, mode and track, read the Keys pad state, and
-// drive the inline Launch XY options menu on the COM screen.
+// can show/reset the page, bank, mode and track, read one or all 64 Keys pad
+// states, and poll the inline Launch XY options menu on the COM screen.
 namespace opxy { namespace pattern_notes {
 
 // Launch XY on or off (the enable setting). Off, the extension blanks LEDs.
@@ -39,15 +39,16 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // bit 8 = a note is sounding on the selected track (Keys pads turn red, drum
 // pads flash white).
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
+// Fills all 64 Keys pad states in one pass (index row_up * 8 + column). Use
+// this instead of 64 key_state calls when redrawing a Keys frame.
+void key_states(u32* states) __asm__("sdk_pattern_notes_key_states");
 
-// Kept for the extension API. Keys on the COM screen are handled by the
+// Call once per update (for example from motion); closes the menu when the COM
+// screen is no longer active. Keys on the COM screen are handled by the
 // pattern_notes controller hooks: encoder 4 click (key 13) opens the stock-
 // style Launch XY menu; M1 or another encoder 4 click closes it; another key
 // closes it and reaches stock. The encoders drive sections, settings and
-// values. This function does nothing.
-void settings_key(u32 key, bool pressed) __asm__("sdk_pattern_notes_settings_key");
-// Call once per update (for example from motion); closes the menu when the COM
-// screen is no longer active.
+// values.
 void settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 
 }}
