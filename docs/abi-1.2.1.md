@@ -1233,19 +1233,13 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds eleven sites, of eight and four bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds five sites, of eight and four bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
-| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track |
+| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track. In User settings mode it queues a root, scale, Brain, quantization or enable action and silences the record |
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); then calls stock's control-change handler with the same record |
-| `8d52ac8e` | COM screen frame `8d52ac50`, replacing its screen draw `R0 = R7; R1 = 0; CALL 8d51fe1c` | `sdk_pattern_notes_com_screen_hook`: skips the COM screen draw while the Launch XY menu is open, otherwise calls stock's `8d51fe1c(screen, 0)` |
-| `8d52ac96` | COM screen frame `8d52ac50`, replacing its row-widget draw `R0 = [P4+0x70]; CALL 8d56abcc` | `sdk_pattern_notes_com_rows_hook`: while the Launch XY menu is open, skips the COM row widget and draws two private page-zero prefs objects: `prefs_left_menu.svg` (`cursor`, `group1`..`group3` with `enable`, `quantize`, `keys mode`) and `prefs_generic.svg` (`key1`/`key2`, `value1`/`value2`, `key_cursor`, `value_cursor`), hiding all unused rows, placeholders and bars. Enable and quantize hide the key column and show their value box in black text in column 3; keys mode shows `root note` and `scale` in column 2 with values in column 3; otherwise calls stock's `8d56abcc(widget)` |
-| `8c0b5b30` | GUI key press dispatch `8c0b5b10`, replacing its call of the top-controller getter `8c0944b0` (`R7` is the key event record, key number at word 0) | `sdk_pattern_notes_press_controller_hook`: returns the stock top controller, or the fake menu controller while the Launch XY menu is open on the COM screen (or for key 13 to open it). While open, M1 and encoder clicks 10..13 stay with the menu; any other key closes it and returns the stock controller so a track or mode key works |
-| `8c0b5b8c` | GUI shifted key press dispatch `8c0b5b80`, replacing its call of `8c0944b0` | `sdk_pattern_notes_shift_controller_hook`: as the key press hook; the fake shift callback closes on M1 or opens on key 13, and other keys close and reach stock |
-| `8c0b5bc8` | GUI key release dispatch, replacing its call of `8c0944b0` (`R7` is the key number) | `sdk_pattern_notes_release_controller_hook`: as the key press hook; the fake release callback only clears a swallowed M1 or encoder 4 release and ignores every other key |
-| `8c0b5c64` | GUI encoder turn dispatch, replacing its call of `8c0944b0` (`R7` is the shifted encoder 0..7, `R6` the event) | `sdk_pattern_notes_encoder_controller_hook`: while the menu is open on COM, returns the fake controller. The fake turn maps the shifted encoder to raw 0..3 and uses `event[1]` signed detents: 0 scrolls sections, 1 scrolls the keys mode rows and 2 or 3 change the selected value directly for enable and quantize (or the selected keys mode row). Every turn is consumed so stock values cannot change |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95), Keys (CC 97) and User (CC 98) select Pattern view, Keys mode and User settings mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1) when Launch XY is on and not in settings mode; CC 91/92 select pages in Pattern view or octaves in Keys mode; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); User still changes mode while Launch XY is off; then calls stock's control-change handler with the same record |
 | `8d595c26` | note-start path's call of stock's Brain note map `8d58c250(track, pitch, flags)` (`R0` track, `R1` pitch, `R2` flags) | `sdk_pattern_notes_brain_start_hook`: calls `sdk_pattern_notes_brain_start`, which returns the pitch unchanged when Launch XY is on and the track's engine passes stock's drum predicate `8d5b79f0`; every other note calls stock's `8d58c250` |
 | `8d58c4fc` | per-tick held-note remap's call of stock's Brain note map `8d58c250(track, pitch, flags)` | `sdk_pattern_notes_brain_remap_hook`: as the note-start hook, so held drum sample notes stay chromatic while Launch XY is on |
 
@@ -1311,12 +1305,14 @@ playing pad red and a sounding drum pad white without a new hook or audio-side s
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
 receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and
-track. Session (95) and Keys (97) select modes 0 and 1. The right column CC 19 to 89 select tracks
-1 to 8 (89 is track 1), update the stored selected track and write stock's selected-track byte
-`840a0534`. CC 91/92 select the page in Pattern view or shift the Keys octave; CC 93/94 select the
-Pattern view track bank (0 for tracks 1 to 8, 1 for tracks 9 to 16) and do nothing in Keys mode.
-Stock's handler table for CC 91 to 97 holds empty returns, and the handler still runs so every
-control change, the `pattern_cc` hook included, sees it unchanged. The page, bank, mode and track
+track. Session (95), Keys (97) and User (98) select modes 0, 1 and 2; User can still change mode
+while Launch XY is off so settings mode can re-enable it. When Launch XY is on and the mode is not
+settings, the right column CC 19 to 89 selects tracks 1 to 8 (89 is track 1), updates the stored
+selected track and writes stock's selected-track byte `840a0534`. CC 91/92 select the page in
+Pattern view or shift the Keys octave; CC 93/94 select the Pattern view track bank (0 for tracks 1
+to 8, 1 for tracks 9 to 16) and do nothing in Keys mode. In User settings mode the arrows and track
+buttons do nothing. Stock's handler table for CC 91 to 97 holds empty returns, and the handler still
+runs so every control change, the `pattern_cc` hook included, sees it unchanged. The page, bank, mode and track
 are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `set_page`,
 `track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track`, `key_state` and
 `key_states` (declared in `<opxy/pattern_notes.hpp>`) for extensions. `key_states` fills all 64
@@ -1327,25 +1323,23 @@ version byte, Launch XY, quantization, root, scale and a checksum; version 1 fil
 to `1/32`) through stock's file API (`8fed0348`, `8fed0780`, `8fed05bc`, `8fed00ae`). Launch XY defaults
 on, quantization defaults to `1/32` (12 ticks), root C and scale chromatic. Quantization choices are
 `off` (immediate), 12, 24, 48, 96, 192, 384 ticks and `pattern end`; root choices C to B plus `brain`;
-scale choices chromatic, major, minor plus `brain`. Off, `pattern_notes` leaves every record unchanged
-and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot ring; the
-controller update drains it, schedules one pending launch per track against `86bd0080` ticks (or the
-track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the track's
-mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)` returns
-the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
-`kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
-click (key 13) opens the stock-style Launch XY menu with `prefs_left_menu.svg` and `prefs_generic.svg`.
-The left column has `enable`, `quantize` and `keys mode` (dark grey encoder, 0). Enable and quantize
-change their value directly with the light grey or white encoder (2 or 3); the key column is hidden
-and the value box shows the value in black text in column 3. Keys mode uses the mid grey
-encoder (1) to select `root note` or `scale` in column 2 and the light grey or white encoder to change
-its value in column 3. The menu layout needs to be updated in future updates; the current menu keeps
-the earlier uncollapsed layout. Stock's outline cursor, dark key box and light value box mark the selection;
-there are no asterisks and unused SVG placeholders are blanked and hidden. Turning enable off
-releases held notes, resets page, mode and octave, and the extension blanks every Launchpad LED. M1 or a
-second encoder 4 click closes the menu; another key closes it and reaches stock so track and mode keys
-work. The public `sdk_pattern_notes_settings_poll` remains; when the menu is closed the stock COM and
-System menus keep stock behavior.
+scale choices chromatic, major, minor, brain, dorian, phrygian, lydian, mixo and locrian. The seven
+mode names and masks match stock's Brain mode names (`840aa1b0`, `8d5aafcc`, `8d5aaeb8`); old saved
+values 0 to 3 keep their meanings. Off, `pattern_notes` leaves every record unchanged (except User
+settings pads) and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot
+ring; the controller update drains it, schedules one pending launch per track against `86bd0080` ticks
+(or the track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the
+track's mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)`
+returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
+`kit_absent` (0) when `pattern_cc` is not linked. The User button selects mode 2: the top two pad rows
+are root piano keys with Brain at top-right, row 3 holds the seven Brain modes, row 4 col 0 is
+chromatic, row 6 holds quantization and bottom-left toggles Launch XY enable. A pad press queues a
+small settings action on the MIDI task; `sdk_pattern_notes_settings_poll` applies it on the controller
+path, saves the setting and calls stock's popup `8d549168(text, 1, 0, 0x3f000000)` with text such as
+`root note: C`, `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8` or `launch XY: off`.
+Turning enable off releases held notes, resets page, bank and octave and keeps settings mode visible
+so the enable pad can turn it on again; other modes blank Launchpad LEDs. No COM or GUI input hook is
+used, so stock COM and System menus keep stock behavior.
 
 
 ## Sample engines

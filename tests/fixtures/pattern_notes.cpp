@@ -107,10 +107,55 @@ int main() {
             "Session did not select Pattern view");
     require(pn::mode_after(97, 127, pn::kModePatterns) == pn::kModeKeys,
             "Keys did not select Keys mode");
+    require(pn::mode_after(98, 127, pn::kModePatterns) == pn::kModeSettings,
+            "User did not select settings mode");
+    require(pn::kUser == 98 && pn::kModes == 3, "User mode constant moved");
     require(pn::mode_after(95, 0, pn::kModeKeys) == pn::kModeKeys,
             "Session release changed the mode");
     require(pn::mode_after(97, 0, pn::kModePatterns) == pn::kModePatterns,
             "Keys release changed the mode");
+    require(pn::mode_after(98, 0, pn::kModePatterns) == pn::kModePatterns,
+            "User release changed the mode");
+    // User settings layout: white keys on row_up 6, black keys in 2 and 3
+    // groups on row_up 7, Brain top-right, seven modes on row_up 5,
+    // chromatic on row_up 4 col 0, quantization on row_up 2, enable bottom-left.
+    {
+        static const u32 white[7] = {0, 2, 4, 5, 7, 9, 11};
+        for (u32 c = 0; c < 7; ++c) {
+            u32 pitch = 99;
+            require(pn::settings_root_cell(c, 6, pitch) && pitch == white[c],
+                    "a white key named the wrong pitch");
+        }
+        u32 pitch = 99;
+        require(!pn::settings_root_cell(7, 6, pitch), "a cell right of the white keys was taken");
+        static const u32 black_col[5] = {0, 1, 3, 4, 5};
+        static const u32 black_pitch[5] = {1, 3, 6, 8, 10};
+        for (u32 i = 0; i < 5; ++i) {
+            require(pn::settings_root_cell(black_col[i], 7, pitch) && pitch == black_pitch[i],
+                    "a black key named the wrong pitch");
+        }
+        require(!pn::settings_root_cell(2, 7, pitch) && !pn::settings_root_cell(6, 7, pitch) &&
+                !pn::settings_root_cell(7, 7, pitch), "a gap in the black keys was taken");
+        require(pn::settings_brain_cell(7, 7), "Brain is not top-right");
+        require(!pn::settings_brain_cell(6, 7), "Brain was taken twice");
+        static const u32 modes[7] = {1, 4, 5, 6, 7, 2, 8};
+        u32 scale = 99;
+        for (u32 c = 0; c < 7; ++c)
+            require(pn::settings_scale_cell(c, 5, scale) && scale == modes[c],
+                    "a scale pad named the wrong scale");
+        require(!pn::settings_scale_cell(7, 5, scale), "an empty scale cell was taken");
+        require(pn::settings_scale_cell(0, 4, scale) && scale == 0,
+                "chromatic is not row 4 col 0");
+        require(!pn::settings_scale_cell(1, 4, scale), "a scale was placed past col 0 on row 4");
+        u32 quant = 99;
+        for (u32 c = 0; c < opxy::platform::pattern_cc::kQuantizationChoices; ++c)
+            require(pn::settings_quant_cell(c, 2, quant) && quant == c,
+                    "a quantization pad named the wrong choice");
+        require(!pn::settings_quant_cell(8, 2, quant) && !pn::settings_quant_cell(0, 3, quant),
+                "a cell outside quantization row was taken");
+        require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
+                !pn::settings_enable_cell(0, 1), "the enable pad moved");
+    }
     require(pn::mode_after(91, 127, pn::kModePatterns) == pn::kModePatterns,
             "an arrow changed the mode");
     // Keys mode chromatic layout: root bottom-left, +1 semitone right, +5 up.

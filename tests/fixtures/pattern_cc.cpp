@@ -68,9 +68,22 @@ int main() {
     require(pc::kRootChoices == 13 && pc::valid_root(11) && pc::valid_root(pc::kRootBrain),
             "root choices moved");
     require(!pc::valid_root(13), "a root above B and brain was taken");
-    require(pc::kScaleChoices == 4 && pc::valid_scale(pc::kScaleBrain),
-            "scale choices moved");
+    require(pc::kScaleChoices == 9 && pc::valid_scale(pc::kScaleBrain) &&
+            pc::valid_scale(pc::kScaleLocrian), "scale choices moved");
     require(!pc::valid_scale(pc::kScaleChoices), "a scale above the range was taken");
+    // Old saved scale values keep their meanings; the Brain mode names have
+    // their seven-note masks and chromatic/brain have no fixed mask.
+    require(pc::kScaleChromatic == 0 && pc::kScaleMajor == 1 &&
+            pc::kScaleMinor == 2 && pc::kScaleBrain == 3, "saved scale values moved");
+    require(pc::scale_mask(pc::kScaleChromatic) == 0 && pc::scale_mask(pc::kScaleBrain) == 0,
+            "chromatic or brain has a fixed mask");
+    require(pc::scale_mask(pc::kScaleMajor) == 0x0ab5u &&
+            pc::scale_mask(pc::kScaleMinor) == 0x05adu, "major or minor mask moved");
+    require(pc::scale_mask(pc::kScaleDorian) == 0x06adu &&
+            pc::scale_mask(pc::kScalePhrygian) == 0x05abu &&
+            pc::scale_mask(pc::kScaleLydian) == 0x0ad5u &&
+            pc::scale_mask(pc::kScaleMixo) == 0x06b5u &&
+            pc::scale_mask(pc::kScaleLocrian) == 0x056bu, "a Brain mode mask is wrong");
     require(pc::next_tick(0, 12) == 12, "tick 0 did not wait for the next 1/32");
     require(pc::next_tick(95, 96) == 96, "tick 95 did not wait for 1/4 at 96");
     require(pc::next_tick(96, 96) == 192, "tick 96 did not wait for the next 1/4");

@@ -21,12 +21,6 @@
 .align 2
 .extern sdk_pattern_notes_note_on
 .extern sdk_pattern_notes_note_off
-.extern sdk_pattern_notes_com_screen
-.extern sdk_pattern_notes_com_rows
-.extern sdk_pattern_notes_press_controller
-.extern sdk_pattern_notes_shift_controller
-.extern sdk_pattern_notes_release_controller
-.extern sdk_pattern_notes_encoder_controller
 .extern sdk_pattern_notes_brain_start
 .extern sdk_pattern_notes_brain_remap
 
@@ -61,32 +55,6 @@ sdk_pattern_notes_note_off_hook:
     RTS;
 .size sdk_pattern_notes_note_off_hook, .-sdk_pattern_notes_note_off_hook
 
-
-/* 8d52ac8e and 8d52ac96: the COM frame's stock screen draw (8d51fe1c(screen, 0))
- * and its stock row-widget draw (8d56abcc(widget)). While the Launch XY menu is
- * open both stock draws are skipped and the menu overlay is drawn in place of
- * the row widget, so the COM screen cannot overlap the menu. Closed, the stubs
- * run the same stock draws. */
-.global sdk_pattern_notes_com_screen_hook
-.type sdk_pattern_notes_com_screen_hook, STT_FUNC
-sdk_pattern_notes_com_screen_hook:
-    HOOK_SAVE;
-    R0 = R7;
-    CALL sdk_pattern_notes_com_screen;
-    HOOK_RESTORE;
-    RTS;
-.size sdk_pattern_notes_com_screen_hook, .-sdk_pattern_notes_com_screen_hook
-
-.global sdk_pattern_notes_com_rows_hook
-.type sdk_pattern_notes_com_rows_hook, STT_FUNC
-sdk_pattern_notes_com_rows_hook:
-    HOOK_SAVE;
-    R0 = R7;
-    CALL sdk_pattern_notes_com_rows;
-    HOOK_RESTORE;
-    RTS;
-.size sdk_pattern_notes_com_rows_hook, .-sdk_pattern_notes_com_rows_hook
-
 /* 8d595c26 and 8d58c4fc: stock's two calls of its Brain note map
  * (8d58c250(track, pitch, flags)). The stubs replace each call with the C++
  * wrapper, which returns the pitch unchanged on a drum track while Launch XY
@@ -111,66 +79,3 @@ sdk_pattern_notes_brain_remap_hook:
     HOOK_RESTORE;
     RTS;
 .size sdk_pattern_notes_brain_remap_hook, .-sdk_pattern_notes_brain_remap_hook
-
-/* 8c0b5b30, 8c0b5b8c, 8c0b5bc8 and 8c0b5c64: the four GUI input-dispatch calls
- * to the top-controller getter (8c0944b0). Each stub returns the stock
- * controller, or the fake menu controller while the COM menu is open (or for a
- * click of key 13 on the COM screen), so stock dispatch runs all its own
- * bookkeeping and its callbacks never reach the stock COM controller while the
- * menu is open. For the key press and shift calls R7 is the key event record
- * (the key number is its first word); for release R7 is the key number; for
- * the encoder turn R7 is the encoder index and R6 the event pointer. The eight-byte site covers the call
- * and the following P1 = R0 and R1 = R7 instructions; after the hook returns
- * the stub redoes those two loads and stock continues at the vtable load. */
-.global sdk_pattern_notes_press_controller_hook
-.type sdk_pattern_notes_press_controller_hook, STT_FUNC
-sdk_pattern_notes_press_controller_hook:
-    HOOK_SAVE;
-    R0 = R7;
-    CALL sdk_pattern_notes_press_controller;
-    HOOK_RESULT R0;
-    HOOK_RESTORE;
-    P1 = R0;
-    R1 = R7;
-    RTS;
-.size sdk_pattern_notes_press_controller_hook, .-sdk_pattern_notes_press_controller_hook
-
-.global sdk_pattern_notes_shift_controller_hook
-.type sdk_pattern_notes_shift_controller_hook, STT_FUNC
-sdk_pattern_notes_shift_controller_hook:
-    HOOK_SAVE;
-    R0 = R7;
-    CALL sdk_pattern_notes_shift_controller;
-    HOOK_RESULT R0;
-    HOOK_RESTORE;
-    P1 = R0;
-    R1 = R7;
-    RTS;
-.size sdk_pattern_notes_shift_controller_hook, .-sdk_pattern_notes_shift_controller_hook
-
-.global sdk_pattern_notes_release_controller_hook
-.type sdk_pattern_notes_release_controller_hook, STT_FUNC
-sdk_pattern_notes_release_controller_hook:
-    HOOK_SAVE;
-    R0 = R7;
-    CALL sdk_pattern_notes_release_controller;
-    HOOK_RESULT R0;
-    HOOK_RESTORE;
-    P1 = R0;
-    R1 = R7;
-    RTS;
-.size sdk_pattern_notes_release_controller_hook, .-sdk_pattern_notes_release_controller_hook
-
-.global sdk_pattern_notes_encoder_controller_hook
-.type sdk_pattern_notes_encoder_controller_hook, STT_FUNC
-sdk_pattern_notes_encoder_controller_hook:
-    HOOK_SAVE;
-    R0 = R7;
-    R1 = R6;
-    CALL sdk_pattern_notes_encoder_controller;
-    HOOK_RESULT R0;
-    HOOK_RESTORE;
-    P1 = R0;
-    R1 = R7;
-    RTS;
-.size sdk_pattern_notes_encoder_controller_hook, .-sdk_pattern_notes_encoder_controller_hook

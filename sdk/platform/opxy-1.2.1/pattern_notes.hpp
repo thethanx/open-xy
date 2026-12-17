@@ -1,5 +1,6 @@
 #pragma once
 #include <opxy/types.hpp>
+#include "pattern_cc.hpp"
 
 // The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes):
 // a Launchpad Mini MK3 in Programmer mode sends each pad as a MIDI note. One
@@ -15,10 +16,11 @@
 // current on its track toggles that track's mute in the current scene instead
 // of launching; pressing it again unmutes. A pad just below the track's last
 // pattern creates and launches the next pattern. Session (CC 95) selects
-// Pattern view and Keys (CC 97) selects Keys mode. On a drum track in Keys
-// mode the rightmost column is a volume slider for held drum pads and muted
-// drum pads are red. When Launch XY is off in the options, notes and controls
-// pass through to stock unchanged.
+// Pattern view, Keys (CC 97) selects Keys mode, and User (CC 98) selects the
+// pad settings mode. On a drum track in Keys mode the rightmost column is a
+// volume slider for held drum pads and muted drum pads are red. When Launch XY
+// is off, notes and controls pass through to stock unchanged, except the User
+// button can still open the settings mode to turn Launch XY on again.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -27,15 +29,15 @@ const u32 kPads = 64;
 
 // The Launchpad Mini MK3 top buttons in Programmer mode.
 const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
-          kSession = 95, kKeys = 97;
+          kSession = 95, kKeys = 97, kUser = 98;
 // The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
 // Pattern view has two banks of eight tracks: bank 0 is tracks 1 to 8 and
 // bank 1 is tracks 9 to 16.
 const u32 kTrackBanks = 2, kTracksPerBank = 8;
 
-// Grid view vs Keys mode.
-const u32 kModePatterns = 0, kModeKeys = 1, kModes = 2;
+// Pattern view, Keys mode, or User pad settings mode.
+const u32 kModePatterns = 0, kModeKeys = 1, kModeSettings = 2, kModes = 3;
 
 // Keys mode octave range in octaves from the root's base octave (MIDI 48).
 const i32 kOctaveMin = -4, kOctaveMax = 6;
@@ -89,6 +91,7 @@ inline u32 mode_after(u32 number, u32 value, u32 current) {
     if (!value) return current;
     if (number == kSession) return kModePatterns;
     if (number == kKeys) return kModeKeys;
+    if (number == kUser) return kModeSettings;
     return current;
 }
 
@@ -117,6 +120,63 @@ enum KeyScale { kChromatic = 0, kMajor = 1, kMinor = 2 };
 // the key as two words, so the seven notes come from the family set.
 const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
 const u32 kMajorMask = 0x0ab5u, kMinorMask = 0x05adu;
+
+// User pad settings mode (row_up 0 is the bottom row):
+//   top row 7   : C# D# blank F# G# A# blank Brain (col 7)
+//   row 6       : white keys C D E F G A B in cols 0..6
+//   row 5       : seven Brain mode names major, dorian, phrygian, lydian,
+//                 mixo, minor, locrian in cols 0..6
+//   row 4       : chromatic in col 0
+//   row 2       : quantization off, 1/32, 1/16, 1/8, 1/4, 1/2, 1 bar,
+//                 pat end in cols 0..7
+//   row 0 col 0 : Launch XY enable toggle
+// Other cells are dark and do nothing.
+const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
+const u32 kSettingsQuantRow = 2;
+inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
+    if (row_up == 6 && column < 7) {
+        static const u8 white[7] = {0, 2, 4, 5, 7, 9, 11};
+        pitch = white[column];
+        return true;
+    }
+    if (row_up == 7) {
+        if (column == 0) pitch = 1;
+        else if (column == 1) pitch = 3;
+        else if (column == 3) pitch = 6;
+        else if (column == 4) pitch = 8;
+        else if (column == 5) pitch = 10;
+        else return false;
+        return true;
+    }
+    return false;
+}
+inline bool settings_brain_cell(u32 column, u32 row_up) {
+    return column == kSettingsBrainColumn && row_up == kSettingsBrainRow;
+}
+inline bool settings_scale_cell(u32 column, u32 row_up, u32& scale) {
+    if (row_up == 5 && column < 7) {
+        static const u8 modes[7] = {
+            pattern_cc::kScaleMajor, pattern_cc::kScaleDorian, pattern_cc::kScalePhrygian,
+            pattern_cc::kScaleLydian, pattern_cc::kScaleMixo, pattern_cc::kScaleMinor,
+            pattern_cc::kScaleLocrian
+        };
+        scale = modes[column];
+        return true;
+    }
+    if (row_up == 4 && column == 0) {
+        scale = pattern_cc::kScaleChromatic;
+        return true;
+    }
+    return false;
+}
+inline bool settings_quant_cell(u32 column, u32 row_up, u32& quantization) {
+    if (row_up != kSettingsQuantRow || column >= pattern_cc::kQuantizationChoices) return false;
+    quantization = column;
+    return true;
+}
+inline bool settings_enable_cell(u32 column, u32 row_up) {
+    return column == 0 && row_up == 0;
+}
 
 // Decode stock's Brain triple (parent root, key, parent family 0/1) into the
 // key pitch class, the seven pitch classes relative to that key, and the
@@ -257,7 +317,7 @@ u32 note_on(u8* record);
 u32 note_off(u8* record);
 
 // The current pad page (0 or 1), track bank (0 tracks 1..8, 1 tracks 9..16),
-// view mode (0 Pattern view, 1 Keys mode), and the selected track (0..7).
+// view mode (0 Pattern view, 1 Keys mode, 2 User settings), and selected track (0..7).
 u32 page();
 void set_page(u32 value);
 u32 track_bank();
@@ -265,10 +325,13 @@ void set_track_bank(u32 value);
 u32 mode();
 void set_mode(u32 value);
 u32 selected_track();
-// Keys pad LED state: bit 0 in range, bit 1 root pitch class, bit 2 held,
+// Pad LED state. Keys: bit 0 in range, bit 1 root pitch class, bit 2 held,
 // bit 3 drum pad, bit 4 punch-in FX pad, bit 5 muted drum pad (red),
 // bit 6 volume slider pad, bit 7 current volume slider position, bit 8 a note
 // sounding on the selected track (red on a keys pad, white on a drum pad).
+// User settings: bit 9 white piano key, bit 10 black piano key, bit 11 scale
+// pad, bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad; bit 1
+// marks the selected (or enabled) pad.
 // key_states fills 64 states indexed row_up * 8 + column in one pass, so the
 // track's drum or scale state is resolved once per frame.
 u32 key_state(u32 column, u32 row_up);
@@ -278,13 +341,8 @@ bool drum_track();
 bool enabled();
 u32 brain_note(u32 track, u32 note, const void* flags);
 
-// The COM-screen inline menu state and controls (called by the extension and
-// the stock hooks): dark grey (encoder 0) scrolls sections, mid grey
-// (encoder 1) scrolls settings, and light grey or white (encoders 2 and 3)
-// changes the selected value. M1 or encoder 4 click closes; other keys close
-// and reach stock.
+// Call once per update (for example from motion): applies a queued User pad
+// settings change and shows its stock popup. Returns at once when none waits.
 void settings_poll();
-void com_frame(void* screen, u32 selected);
-u32 encoder_turn(u32 encoder, const u32* event);
 
 }}}

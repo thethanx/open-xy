@@ -371,7 +371,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or toggles the current pattern's mute, and is not played by the track; Launch XY options select the mode and launch quantization ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or toggles the current pattern's mute, and is not played by the track; the User button opens pad settings for root, scale, launch quantization and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -477,15 +477,17 @@ up and down select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), and
 left and right select bank 0 (tracks 1 to 8) and bank 1 (tracks 9 to 16). In
 Keys mode Up and Down shift notes by one octave per press; Left and Right do
 nothing. Value 0 is the button release and keeps the page or bank. The page and
-bank start at 0. Session (CC 95) selects Pattern view (mode 0) and Keys (CC 97)
-selects Keys mode (mode 1). The right column, channel 1 CC 19, 29, 39, 49, 59,
-69, 79 and 89 with a nonzero value, selects tracks 1 to 8: CC 89 (the top
-button) is track 1 and CC 19 is track 8. The selected track is stored and
+bank start at 0. Session (CC 95) selects Pattern view (mode 0), Keys (CC 97)
+selects Keys mode (mode 1) and User (CC 98) selects User settings mode (mode 2).
+The right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89 with a nonzero
+value, selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is
+track 8. In User settings mode the arrows and track buttons do nothing; Session,
+Keys and User still change mode. The selected track is stored and
 written to stock's selected-track byte `840a0534`, so stock's routing and GUI
 follow it. `<opxy/pattern_notes.hpp>` gives an extension `page()`,
 `set_page(page)`, `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`, `selected_track()` and
 `key_state(column, row_up)` and `key_states(states)`; the Launchpad extension
-resets the page, bank and mode to 0 at connect and reads all 64 Keys states in
+resets the page, bank and mode to 0 at connect and reads all 64 pad states in
 one pass per frame.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
@@ -517,7 +519,7 @@ root pitch class and the arrows shift the octave by 12 semitones per press
 (clamped to MIDI 0 to 127 and octave limits -4 to +6). Chromatic moves one
 semitone right and five semitones up each row; `major` and `minor` move one
 scale degree right and three scale degrees up, so each row starts on the 4th
-scale degree above the root. The root setting is C to B or `brain`; the scale setting is `chromatic`, `major`, `minor` or `brain`. Brain reads stock's
+scale degree above the root. The root setting is C to B or `brain`. The scale setting is one of the seven Brain mode names (`major`, `dorian`, `phrygian`, `lydian`, `mixo`, `minor`, `locrian`), `chromatic`, or `brain`. Brain reads stock's
 resolved Brain triple (`860bf520`, selecting the +0x0c, +0x40 or +0x74 triple
 by the bytes at +0 and +8, the same choice as stock's getter `8d58b324`): the
 words are the parent scale root, the song key and the parent family (0 major,
@@ -555,63 +557,52 @@ bit 8 a note sounding on the selected track (from stock's note gate map, set by
 sequenced and live note starts and cleared on note-off),
 for LED feedback.
 
-### Launch XY options
+### User settings mode
 
-On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens a Launch
-XY menu built like the stock System and Devices menus:
+The User button (CC 98) selects mode 2. Its pads show and change Launch XY
+settings without the COM screen or any GUI input hook. Pads are counted from
+the top row down:
 
-- **Column 1, sections** (dark grey encoder, encoder 0): `enable`, `quantize`
-  and `keys mode`, selected by the outline cursor of stock's
-  `prefs_left_menu.svg`.
-- **Enable and quantize**: no submenu; the light grey or white encoder (encoders
-  2 and 3) changes the value directly. The key column is hidden and the value
-  box of stock's `prefs_generic.svg` shows the value in black text in column 3.
-  **Note:** the menu layout needs to be updated in future updates; the current
-  menu keeps the earlier uncollapsed layout.
-- **Keys mode settings** (mid grey encoder, encoder 1): `root note` then
-  `scale`, marked by the dark key box in column 2. The light grey or white
-  encoder changes the selected value, shown in black text in the light value
-  box in column 3. Turn right for the next value and left for the previous
-  value.
+- **Root keys**: row 2 (second from the top) has the seven white keys `C D E F G A
+  B` in columns 0 to 6. Row 1 (top) has the black keys in a 2 and 3 group: `C#`
+  and `D#` in columns 0 and 1, a gap at column 2, `F#`, `G#` and `A#` in columns
+  3 to 5, a gap at column 6, and `Brain` at column 7. Pressing a key sets the
+  root note; pressing `Brain` sets root and scale to `brain` and shows
+  `key/scale: brain`.
+- **Scales**: row 3 columns 0 to 6 are the seven Brain mode names `major`,
+  `dorian`, `phrygian`, `lydian`, `mixo`, `minor` and `locrian`; row 4 column
+  0 is `chromatic`.
+- **Launch quantization**: row 6 columns 0 to 7 are `off`, `1/32`, `1/16`,
+  `1/8`, `1/4`, `1/2`, `1 bar` and `pat end`.
+- **Enable**: bottom-left (row 8, column 0) toggles Launch XY on or off. It is
+  green when on and red when off.
+- Other pads are dark and do nothing.
 
-There are no asterisks: the stock left outline box, right dark key box and
-right light value box show the selection. Unused rows and SVG placeholders are
-hidden and blanked, so no extra `key` or `value` text appears.
+The selected root is green on the piano keys, the selected scale green, the
+selected quantization green, and the active `Brain` pad green when both root and
+scale are `brain`. White keys are white, black keys purple, scale pads light
+blue, quantization pads dim white, Brain amber and the enable pad green or red.
 
-The values are:
+Each pad press is handled on the MIDI task and queued; the extension's update
+callback calls `settings_poll()` on the controller path, which saves the chosen
+value in `user/launchpad.cfg` and shows a stock popup for about 2 seconds:
+`root note: C`, `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8`
+or `launch XY: off`. The settings are saved in `user/launchpad.cfg` (`OXLP`,
+version 2; version 1 files are read and migrated to 1/32). Old scale values
+keep their meanings: `chromatic`, `major`, `minor`, `brain`, then the added
+`dorian`, `phrygian`, `lydian`, `mixo` and `locrian`. Turning Launch XY off
+releases held notes, resets page, bank and octave, and keeps User settings mode
+visible so the enable pad can turn it on again. The extension blanks all other
+modes while Launch XY is off. The stock COM and System menus are untouched.
 
-- **enable**: Launch XY on or off. On (the default), pad notes, the top
-  controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
-  notes reach the instrument and those controls change nothing. Turning it off
-  releases held notes, resets page, mode and octave, and blanks the Launchpad
-  LEDs.
-- **quantize**: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
-  `pat end` (default `1/32`). `off` turns launch quantization off entirely and
-  starts launches immediately, stopped or playing.
-- **root note**: `C` to `B` and `brain` (default `C`).
-- **scale**: `chromatic`, `major`, `minor` and `brain` (default
-  `chromatic`).
-
-M1 or a second encoder 4 click closes the menu and swallows its release. Any
-other key closes the menu and goes to stock, so a track or mode key selects
-that screen and the menu disappears. While the menu is open, the GUI input
-calls for encoder clicks and turns return a fake controller, so stock COM
-actions and values cannot change; turns drive sections, rows and values.
-When the menu is closed, the stock COM and System menus work unchanged. Brain
-rows show the Brain's stored key and mode name after `brain` (for example
-`brain D` and `brain dorian`).
-
-The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 2; version
-1 files are read and migrated to 1/32). A launch follows the selected
-quantization. For a note division (`1/32` to `1 bar`) the switch waits for the
-next boundary of that division in the 96-per-quarter transport clock, so `1/4`
-launches on the next quarter note. `pattern end` waits for the track's current
-pattern to wrap and play in full before the new pattern starts. A launch
-pressed while stopped starts at once. Each track keeps its own queued pattern;
-pressing another pattern on the same track replaces it.
-`Context::grid.queued[track]` is the queued pattern index plus 1, or 0 when
-none waits. `<opxy/pattern_notes.hpp>` exports `settings_poll()` for the update
-callback, which closes the menu off COM.
+A launch follows the selected quantization. For a note division (`1/32` to
+`1 bar`) the switch waits for the next boundary of that division in the
+96-per-quarter transport clock, so `1/4` launches on the next quarter note.
+`pattern end` waits for the track's current pattern to wrap and play in full
+before the new pattern starts. A launch pressed while stopped starts at once.
+Each track keeps its own queued pattern; pressing another pattern on the same
+track replaces it. `Context::grid.queued[track]` is the queued pattern index
+plus 1, or 0 when none waits.
 
 In Pattern view the Launchpad LEDs show a playing pattern with notes solid
 green (`status 0x90`), a playing pattern with no notes dim yellow, a queued
@@ -624,8 +615,9 @@ outside the grid or MIDI range dark. A note actively playing on the selected
 track turns its keys pad red; on a drum track the sounding drum pad flashes
 white unless it is muted. The active mode button is green and the
 other dim white. In Pattern view the active page and bank arrows are green and
-the others dim white. The right column shows the selected track green and the
-other seven dim white.
+the others dim white. In User settings mode the active mode button is green and
+the other two are dim white. The right column shows the selected track green and
+the other seven dim white.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:
@@ -638,9 +630,10 @@ extension turns on both:
 ```
 
 While Launch XY is on, every MIDI input that delivers a channel 1 note-on in the
-grid range is taken, and any channel 1 CC 19 to 97 with a nonzero value changes
+grid range is taken, and any channel 1 CC 19 to 98 with a nonzero value changes
 the track, page or mode, not only the Launchpad: a keyboard on channel 1 cannot
-play notes 11 to 88. With Launch XY off, notes and controls behave as stock. Off, its
+play notes 11 to 88. With Launch XY off, notes and controls behave as stock,
+except that User (CC 98) can still open settings mode to re-enable it. Off, its
 sites keep stock's bytes and its units (`pattern_notes`, `pattern_notes_hooks`)
 are not linked. The sites, and why they are where they are, are in
 [the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).

@@ -28,16 +28,6 @@ OFF_SITE = ('0x8d58e452', 'sdk_pattern_notes_note_off_hook', 'ffe354ff',
              'CC = R1 == 0x0;', 'IF CC JUMP .Lnote_off_p1;', 'P1 = 0x840a0534;',
              '.Lnote_off_p1:', 'RTS;'])
 CC_SITE = ('0x8d58ec90', 'sdk_pattern_notes_control_change_hook', 'ffe33cfd')
-COM_SITES = (
-    ('0x8d52ac8e', 'sdk_pattern_notes_com_screen_hook', '07300160ffe3c5a8'),
-    ('0x8d52ac96', 'sdk_pattern_notes_com_rows_hook', '20e41c0001e399ff'),
-)
-KEY_SITES = (
-    ('0x8c0b5b30', 'sdk_pattern_notes_press_controller_hook', 'fee3c0f408320f30'),
-    ('0x8c0b5b8c', 'sdk_pattern_notes_shift_controller_hook', 'fee392f408320f30'),
-    ('0x8c0b5bc8', 'sdk_pattern_notes_release_controller_hook', 'fee374f408320f30'),
-    ('0x8c0b5c64', 'sdk_pattern_notes_encoder_controller_hook', 'fee326f408320f30'),
-)
 BRAIN_SITES = (
     ('0x8d595c26', 'sdk_pattern_notes_brain_start_hook', 'ffe315b3'),
     ('0x8d58c4fc', 'sdk_pattern_notes_brain_remap_hook', 'ffe3aafe'),
@@ -87,7 +77,7 @@ class Profile(unittest.TestCase):
     def test_the_sites_are_stock_instructions_the_hooks_redo(self):
         profile = config()
         found = {p['address']: p for p in edits(profile, 'pattern_notes')}
-        self.assertEqual(len(found), 11)
+        self.assertEqual(len(found), 5)
         hooks = (PLATFORM / 'pattern_notes_hooks.s').read_text(encoding='utf-8')
         for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4)):
             patch = found[address]
@@ -98,7 +88,7 @@ class Profile(unittest.TestCase):
             lines = body(hooks, symbol)
             self.assertIsNotNone(lines, symbol)
             self.assertEqual(lines, lines_expected)
-        for address, symbol, before in ((CC_SITE[0], CC_SITE[1], CC_SITE[2]),) + COM_SITES + KEY_SITES + BRAIN_SITES:
+        for address, symbol, before in ((CC_SITE[0], CC_SITE[1], CC_SITE[2]),) + BRAIN_SITES:
             patch = found[address]
             length = 4 if address in (CC_SITE[0], BRAIN_SITES[0][0], BRAIN_SITES[1][0]) else 8
             self.assertEqual((patch['address'], patch['kind'], patch['length'], patch['call'],
@@ -110,15 +100,10 @@ class Profile(unittest.TestCase):
         # The 8d sites are in the app segment, the same address-to-file delta as the pattern_cc sites.
         cc = edits(profile, 'pattern_cc')
         self.assertEqual(sorted(p['address'] for p in cc), sorted(CC_SITES))
-        app = [found[a] for a in (SITE[0], OFF_SITE[0], CC_SITE[0], COM_SITES[0][0], COM_SITES[1][0],
+        app = [found[a] for a in (SITE[0], OFF_SITE[0], CC_SITE[0],
                                   BRAIN_SITES[0][0], BRAIN_SITES[1][0])]
         deltas = {int(p['address'], 16) - int(p['file_offset'], 16) for p in cc + app}
         self.assertEqual(len(deltas), 1)
-        # The GUI input sites share the same block delta as other 8c0b hooks.
-        other = next(p for p in profile['patches'] if p.get('address') == '0x8c0b15aa')
-        for address, _symbol, _before in KEY_SITES:
-            self.assertEqual(int(found[address]['address'], 16) - int(found[address]['file_offset'], 16),
-                             int(other['address'], 16) - int(other['file_offset'], 16))
 
 
 class OffUnlessAsked(unittest.TestCase):
@@ -140,8 +125,6 @@ class OffUnlessAsked(unittest.TestCase):
             active = sorted(p['address'] for p in profile['patches']
                             if p.get('service') in ('pattern_cc', 'pattern_notes') and patch_active(p, services, profiling))
             self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0])
-                                            + tuple(site[0] for site in COM_SITES)
-                                            + tuple(site[0] for site in KEY_SITES)
                                             + tuple(site[0] for site in BRAIN_SITES)))
         steps = [step for _n, _m, step in native.plan(selection)]
         self.assertEqual([s for s in steps if s in UNITS], list(UNITS))

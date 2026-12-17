@@ -37,11 +37,30 @@ inline u32 next_tick(u32 tick, u32 quantum) {
 }
 
 // Keys mode: root pitch class 0..11 (C..B), or brain (12). Scale: chromatic,
-// major, minor, or brain (3).
+// major, minor, brain, or the other Brain mode names (dorian, phrygian,
+// lydian, mixo, locrian). Values 0..3 keep the old saved file meanings.
 enum Root { kRootBrain = 12, kRootChoices = 13 };
-enum Scale { kScaleChromatic = 0, kScaleMajor = 1, kScaleMinor = 2, kScaleBrain = 3, kScaleChoices = 4 };
+enum Scale {
+    kScaleChromatic = 0, kScaleMajor = 1, kScaleMinor = 2, kScaleBrain = 3,
+    kScaleDorian = 4, kScalePhrygian = 5, kScaleLydian = 6, kScaleMixo = 7,
+    kScaleLocrian = 8, kScaleChoices = 9
+};
 inline bool valid_root(u32 root) { return root < kRootChoices; }
 inline bool valid_scale(u32 scale) { return scale < kScaleChoices; }
+// Seven-note pitch-class mask relative to the root (bit 0 = root), or 0 for
+// chromatic and brain (brain resolves its mask from the stock Brain triple).
+inline u32 scale_mask(u32 scale) {
+    switch (scale) {
+        case kScaleMajor: return 0x0ab5u;
+        case kScaleMinor: return 0x05adu;
+        case kScaleDorian: return 0x06adu;
+        case kScalePhrygian: return 0x05abu;
+        case kScaleLydian: return 0x0ad5u;
+        case kScaleMixo: return 0x06b5u;
+        case kScaleLocrian: return 0x056bu;
+        default: return 0;
+    }
+}
 
 // What a message or pad asks for: a track from 0 to 15 and a pattern from 0 to 15.
 struct Request {

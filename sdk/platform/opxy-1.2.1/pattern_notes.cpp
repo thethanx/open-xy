@@ -7,8 +7,13 @@
 // patterns (up: 1 to 8, down: 9 to 16) and two banks of eight tracks (left:
 // 1 to 8, right: 9 to 16) in Pattern view, and Up/Down transpose Keys mode
 // notes by octaves. The right column (CC 19..89) selects track 1 to 8, the top
-// button (89) being track 1. Session selects Pattern view and Keys selects Keys
-// mode, an isomorphic 8x8 note grid; on a drum track the bottom-left 6x4 box
+// button (89) being track 1. Session selects Pattern view, Keys selects Keys
+// mode (an isomorphic 8x8 note grid), and User selects the pad settings mode:
+// the top two rows are root-note piano keys (white keys on the second row,
+// black keys in 2 and 3 groups on the top row, Brain at top-right), rows 3 and
+// 4 select scales, row 6 selects launch quantization, and bottom-left toggles
+// Launch XY enable. A selected setting queues a stock popup. On a drum track
+// in Keys mode the bottom-left 6x4 box
 // plays the 24 drum sample notes, the top-left 4x3 group triggers the first
 // 12 percussion punch-in FX on the punch-in FX track (track 9), and the
 // rightmost column is an 8-step volume slider for held drum pads (top +6 dB,
@@ -16,6 +21,8 @@
 // level byte at +0x1d is written and published, and a muted live hit is
 // silenced). Keys pads report the stock note gate map for the selected track,
 // so the extension can light active notes red and active drum pads white.
+// User settings pads report new LED state bits for piano keys, scales,
+// quantization, Brain and enable.
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -28,20 +35,12 @@
 // the last pad of that pitch releases. Duplicate press/release messages for a
 // pad are ignored, and a release that starts no note releases nothing on stock.
 //
-// On the COM screen (kScreen 13), encoder 4 click opens the stock-style Launch
-// XY menu: the stock prefs_left_menu.svg outline selects the section and the
-// stock prefs_generic.svg key and value boxes select the setting and value.
-// The dark grey encoder scrolls the sections (enable, quantize, keys mode).
-// Enable and quantize change their value directly with the light grey or white
-// encoder; their value stays in the right-hand light value box. Keys mode uses
-// the mid grey encoder to select root note or scale and the light grey or
-// white encoder to change that value. The menu layout needs to be updated in
-// future updates (the compact layout is not in use). Turning enable off
-// releases held notes, resets page, mode and octave, and the extension blanks
-// the Launchpad LEDs. M1 or encoder 4 click closes the menu; any other key
-// closes it and reaches stock, so a track or mode key works and the menu
-// disappears. While open, encoder turns and menu clicks go to a fake top
-// controller so stock COM actions and values are never changed.
+// User settings pad presses only queue a setting action on the MIDI task. The
+// extension's update callback calls settings_poll() on the controller path,
+// which saves the setting, updates state and shows a stock popup. Turning
+// Launch XY off releases held notes, resets page, bank and octave, and keeps
+// the settings mode visible so the enable pad can turn it on again. The stock
+// COM and System menus are not touched.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -65,8 +64,6 @@ opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
     __asm__("sdk_pattern_notes_key_state");
 void sdk_pattern_notes_key_states(opxy::u32* states) __asm__("sdk_pattern_notes_key_states");
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
-void sdk_pattern_notes_com_screen(void* screen) __asm__("sdk_pattern_notes_com_screen");
-void sdk_pattern_notes_com_rows(void* screen) __asm__("sdk_pattern_notes_com_rows");
 opxy::u32 sdk_pattern_notes_enabled() __asm__("sdk_pattern_notes_enabled");
 opxy::u32 sdk_pattern_notes_brain_start(opxy::u32 track, opxy::u32 note,
                                          const void* flags)
@@ -74,14 +71,6 @@ opxy::u32 sdk_pattern_notes_brain_start(opxy::u32 track, opxy::u32 note,
 opxy::u32 sdk_pattern_notes_brain_remap(opxy::u32 track, opxy::u32 note,
                                          const void* flags)
     __asm__("sdk_pattern_notes_brain_remap");
-void* sdk_pattern_notes_press_controller(const opxy::u32* event)
-    __asm__("sdk_pattern_notes_press_controller");
-void* sdk_pattern_notes_shift_controller(const opxy::u32* event)
-    __asm__("sdk_pattern_notes_shift_controller");
-void* sdk_pattern_notes_release_controller(opxy::u32 key)
-    __asm__("sdk_pattern_notes_release_controller");
-void* sdk_pattern_notes_encoder_controller(opxy::u32 encoder, const opxy::u32* event)
-    __asm__("sdk_pattern_notes_encoder_controller");
 }
 
 namespace opxy { namespace platform { namespace pattern_notes {
@@ -137,52 +126,21 @@ const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
 volatile u8 releasing_track;
 
-// The menu draws the stock System/Devices two-object layout: the left
-// prefs_left_menu.svg outline cursor and group list, and the right
-// prefs_generic.svg key/value rows with the dark key box and light value box.
-// Input is routed to a fake top controller while open.
-const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
-const u32 kRowRenderer = 0x8d52a808;
-const u32 kTopController = 0x8c0944b0;
-const u32 kBaseCtor = 0x8d520844, kBaseLoad = 0x8d520ce0, kBaseDraw = 0x8d51fe1c;
-const u32 kRowsDraw = 0x8d56abcc;
-const u32 kFindNode = 0x8d520308, kSetMatrix = 0x8d5f06a6, kSetText = 0x8d6011f0;
-const u32 kTextLeaf = 0x840c5158, kBlack = 0xff000000u;
-struct OverlayBase {
-    const void* vtable;
-    const char* asset;
-    void* svg;
-    u32 page;
-    const void* loader;
-    u32 stock20;
-    void* values[4];
-    void* titles[4];
-    u32 stock56[5];
-};
-OverlayBase overlay_left, overlay_right;
-void* left_groups[3];
-void* left_cursor;
-void* right_keys[2];
-void* right_values[2];
-void* right_key_cursor;
-void* right_value_cursor;
-bool overlay_loaded, overlay_failed;
-enum MenuMode { kMenuClosed = 0, kMenuOpen };
-volatile u8 menu_mode, menu_section, menu_row;
-volatile bool menu_swallow_release;
-enum MenuSection { kSectionEnable = 0, kSectionQuantize, kSectionKeys, kSectionCount };
-enum MenuSetting { kSettingEnable = 0, kSettingQuant, kSettingRoot, kSettingScale };
-const char* const kSectionLabels[kSectionCount] = {"enable", "quantize", "keys mode"};
+// Stock's popup call (8d549168(text, 1, 0, seconds_bits)); 0x3f000000 is 2.0
+// seconds in binary32 bits.
+const u32 kPopup = 0x8d549168, kPopupSeconds = 0x3f000000u;
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
     "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
 };
 const char* const kRootLabels[12] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 };
-const char* const kScaleLabels[3] = {"chromatic", "major", "minor"};
-const char* const kModeLabels[7] = {
-    "major", "dorian", "phrygian", "lydian", "mixo", "minor", "locrian"
+const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
+    "chromatic", "major", "minor", "brain", "dorian", "phrygian",
+    "lydian", "mixo", "locrian"
 };
+// The MIDI task queues one settings action; the controller path applies it and
+// shows the popup in settings_poll().
 
 void copy_text(char* out, const char* text, u32 size) {
     u32 i = 0;
@@ -207,298 +165,88 @@ u32 resolved_root(u32& mask) {
     u32 brain_root = 0, brain_mask = 0, brain_scale = 0;
     const bool brain = brain_state(brain_root, brain_mask, brain_scale);
     const u32 root = root_setting < 12 ? root_setting : brain ? brain_root : 0;
-    if (scale_setting == pattern_cc::kScaleChromatic) {
-        mask = 0;
-    } else if (scale_setting == pattern_cc::kScaleMajor) {
-        mask = kMajorMask;
-    } else if (scale_setting == pattern_cc::kScaleMinor) {
-        mask = kMinorMask;
-    } else if (brain) {
-        mask = rotate_mask(brain_mask, (root + 12u - brain_root) % 12u);
+    if (scale_setting == pattern_cc::kScaleBrain) {
+        mask = brain ? rotate_mask(brain_mask, (root + 12u - brain_root) % 12u) : 0;
     } else {
-        mask = 0;
+        mask = pattern_cc::scale_mask(scale_setting);
     }
     return root;
 }
 
-void root_value(char* out, u32 size) {
-    const u32 setting = pattern_cc::root_note();
-    if (setting < 12) {
-        copy_text(out, kRootLabels[setting], size);
-        return;
-    }
-    u32 root = 0, mask = 0, mode = 0;
-    if (brain_state(root, mask, mode)) {
-        copy_text(out, "brain ", size);
-        u32 n = 0;
-        while (out[n]) ++n;
-        copy_text(out + n, kRootLabels[root], size - n);
-    } else {
-        copy_text(out, "brain", size);
-    }
+void append_text(char* out, u32 size, const char* text) {
+    u32 n = 0;
+    while (n < size && out[n]) ++n;
+    if (text) copy_text(out + n, text, n < size ? size - n : 0);
 }
 
-void scale_value(char* out, u32 size) {
-    const u32 setting = pattern_cc::scale();
-    if (setting < 3) {
-        copy_text(out, kScaleLabels[setting], size);
-        return;
-    }
-    u32 root = 0, mask = 0, mode = 0;
-    if (brain_state(root, mask, mode)) {
-        copy_text(out, "brain ", size);
-        u32 n = 0;
-        while (out[n]) ++n;
-        copy_text(out + n, kModeLabels[mode], size - n);
-    } else {
-        copy_text(out, "brain", size);
-    }
+enum SettingsAction {
+    kActionNone = 0, kActionRoot, kActionScale, kActionBrain, kActionQuant, kActionEnable
+};
+volatile u8 pending_action, pending_value;
+void queue_action(u8 action, u8 value) {
+    pending_value = value;
+    pending_action = action;
 }
 
-u32 section_count() { return kSectionCount; }
-const char* section_label(u32 section) {
-    return section < kSectionCount ? kSectionLabels[section] : kSectionLabels[0];
-}
-bool direct_section(u32 section) {
-    return section == kSectionEnable || section == kSectionQuantize;
-}
-u32 direct_setting(u32 section) {
-    return section == kSectionEnable ? kSettingEnable : kSettingQuant;
-}
-u32 section_setting_count(u32 section) {
-    if (section == kSectionKeys) return 2;
-    return 0;
-}
-u32 section_setting(u32 section, u32 row) {
-    if (section == kSectionKeys) return row == 0 ? kSettingRoot : kSettingScale;
-    return direct_setting(section);
-}
-const char* setting_label(u32 setting) {
-    if (setting == kSettingEnable) return "enable";
-    if (setting == kSettingQuant) return "quantize";
-    if (setting == kSettingRoot) return "root note";
-    return "scale";
-}
-void setting_value(u32 setting, char* out, u32 size) {
-    if (setting == kSettingEnable) {
-        copy_text(out, pattern_cc::enabled() ? "on" : "off", size);
-        return;
-    }
-    if (setting == kSettingQuant) {
-        copy_text(out, kQuantLabels[pattern_cc::quantization()], size);
-        return;
-    }
-    if (setting == kSettingRoot) {
-        root_value(out, size);
-        return;
-    }
-    scale_value(out, size);
-}
-void reset_launchpad() {
+void reset_launchpad_state() {
     release_held_notes();
     for (u32 i = 0; i < kPads; ++i) muted_hold[i] = 0;
     volume_pad = kNoPad;
     suppress_pad = kNoPad;
     current_page = 0;
     current_bank = 0;
-    current_mode = 0;
     key_octave_value = 0;
     const u32 track = byte(0x840a0534);
     if (track < kTracksSelectable) current_track = static_cast<u8>(track);
 }
-void change_setting(u32 setting, i32 direction) {
-    if (setting == kSettingEnable) {
-        const bool was = pattern_cc::enabled();
-        const i32 value = was ? 1 : 0;
-        i32 next = value + direction;
-        if (next < 0) next = 1;
-        if (next > 1) next = 0;
-        pattern_cc::set_enabled(next != 0);
-        if (was && !pattern_cc::enabled()) reset_launchpad();
-        return;
+
+// A User settings pad press (MIDI task): queue the change for settings_poll().
+void settings_pad(u32 column, u32 row_up) {
+    u32 value = 0;
+    if (settings_root_cell(column, row_up, value)) {
+        queue_action(kActionRoot, static_cast<u8>(value));
+    } else if (settings_brain_cell(column, row_up)) {
+        queue_action(kActionBrain, 0);
+    } else if (settings_scale_cell(column, row_up, value)) {
+        queue_action(kActionScale, static_cast<u8>(value));
+    } else if (settings_quant_cell(column, row_up, value)) {
+        queue_action(kActionQuant, static_cast<u8>(value));
+    } else if (settings_enable_cell(column, row_up)) {
+        queue_action(kActionEnable, pattern_cc::enabled() ? 0 : 1);
     }
-    u32 count = pattern_cc::kQuantizationChoices;
-    u32 value = pattern_cc::quantization();
-    if (setting == kSettingRoot) {
-        count = pattern_cc::kRootChoices;
-        value = pattern_cc::root_note();
-    } else if (setting == kSettingScale) {
-        count = pattern_cc::kScaleChoices;
-        value = pattern_cc::scale();
-    }
-    i32 next = static_cast<i32>(value) + direction;
-    if (next < 0) next = static_cast<i32>(count) - 1;
-    if (next >= static_cast<i32>(count)) next = 0;
-    if (setting == kSettingQuant) pattern_cc::set_quantization(static_cast<u32>(next));
-    else if (setting == kSettingRoot) pattern_cc::set_root_note(static_cast<u32>(next));
-    else pattern_cc::set_scale(static_cast<u32>(next));
-}
-void node_visible(void* node, bool visible) {
-    if (node) *reinterpret_cast<volatile unsigned char*>(static_cast<unsigned char*>(node) + 0x5c) =
-        visible ? 1u : 0u;
-}
-void append_text(char* out, u32 size, const char* text) {
-    u32 n = 0;
-    while (n < size && out[n]) ++n;
-    if (text) copy_text(out + n, text, n < size ? size - n : 0);
-}
-void append_spaces(char* out, u32 size, u32 count) {
-    u32 n = 0;
-    while (n < size && out[n]) ++n;
-    while (count-- && n + 1 < size) out[n++] = ' ';
-    if (n < size) out[n] = 0;
-}
-void node_translate(void* node, i32 x, i32 y) {
-    if (!node) return;
-    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x * 1024, y * 1024, 1024};
-    stock<void(void*, const i32*)>(kSetMatrix)(node, matrix);
-}
-void node_text(void* node, const char* text) {
-    if (!node) return;
-    stock<void(void*, const char*)>(kSetText)(node, text);
-}
-void node_text_color(void* node, u32 argb) {
-    if (!node || *reinterpret_cast<volatile u32*>(node) != kTextLeaf) return;
-    *reinterpret_cast<volatile u32*>(static_cast<unsigned char*>(node) + 0x68) = argb;
-}
-void* find_node(OverlayBase& base, const char* id) {
-    return stock<void*(void*, const char*, u32)>(kFindNode)(&base, id, 1);
 }
 
-bool overlay_init() {
-    if (overlay_loaded) return true;
-    if (overlay_failed) return false;
-    stock<void(OverlayBase*, u32, const char*)>(kBaseCtor)(&overlay_left, 0, "prefs_left_menu.svg");
-    stock<void(OverlayBase*)>(kBaseLoad)(&overlay_left);
-    stock<void(OverlayBase*, u32, const char*)>(kBaseCtor)(&overlay_right, 0, "prefs_generic.svg");
-    stock<void(OverlayBase*)>(kBaseLoad)(&overlay_right);
-    if (!overlay_left.svg || !overlay_right.svg) {
-        overlay_failed = true;
-        return false;
+// User settings pad LEDs: bit 1 marks the selected pad, new role bits tell
+// the extension how to colour the other pads.
+u32 settings_key_state(u32 column, u32 row_up) {
+    u32 value = 0;
+    if (settings_root_cell(column, row_up, value)) {
+        u32 state = 1u | (row_up == 6 ? 512u : 1024u);
+        if (pattern_cc::root_note() == value) state |= 2u;
+        return state;
     }
-    for (u32 i = 0; i < 6; ++i) {
-        char id[8] = "group0";
-        id[5] = static_cast<char>('1' + i);
-        void* group = find_node(overlay_left, id);
-        if (i < 3) {
-            left_groups[i] = group;
-        } else {
-            node_visible(group, false);
-            node_text(group, "");
-        }
+    if (settings_brain_cell(column, row_up)) {
+        u32 state = 1u | 8192u;
+        if (pattern_cc::root_note() == pattern_cc::kRootBrain &&
+            pattern_cc::scale() == pattern_cc::kScaleBrain) state |= 2u;
+        return state;
     }
-    left_cursor = find_node(overlay_left, "cursor");
-    // The left artwork's full-screen background clears the COM screen; the
-    // right artwork's outline overlay is hidden so it cannot cover it.
-    node_visible(find_node(overlay_right, "bg"), false);
-    for (u32 i = 0; i < 9; ++i) {
-        char key_id[8] = "key0";
-        char value_id[10] = "value0";
-        key_id[3] = static_cast<char>('1' + i);
-        value_id[5] = static_cast<char>('1' + i);
-        void* key = find_node(overlay_right, key_id);
-        void* value = find_node(overlay_right, value_id);
-        if (i < 2) {
-            right_keys[i] = key;
-            right_values[i] = value;
-        } else {
-            node_visible(key, false);
-            node_visible(value, false);
-            node_text(key, "");
-            node_text(value, "");
-        }
+    if (settings_scale_cell(column, row_up, value)) {
+        u32 state = 1u | 2048u;
+        if (pattern_cc::scale() == value) state |= 2u;
+        return state;
     }
-    if (!left_cursor || !left_groups[0] || !left_groups[1] || !left_groups[2] ||
-        !right_keys[0] || !right_keys[1] || !right_values[0] || !right_values[1]) {
-        overlay_failed = true;
-        return false;
+    if (settings_quant_cell(column, row_up, value)) {
+        u32 state = 1u | 4096u;
+        if (pattern_cc::quantization() == value) state |= 2u;
+        return state;
     }
-    node_text_color(right_values[0], kBlack);
-    node_text_color(right_values[1], kBlack);
-    right_key_cursor = find_node(overlay_right, "key_cursor");
-    right_value_cursor = find_node(overlay_right, "value_cursor");
-    node_visible(right_key_cursor, true);
-    node_visible(right_value_cursor, true);
-    node_visible(find_node(overlay_right, "value_cursor_bar"), false);
-    node_visible(find_node(overlay_right, "bar_groove"), false);
-    node_visible(find_node(overlay_right, "bar"), false);
-    overlay_loaded = true;
-    return true;
-}
-
-// NOTE: The menu layout needs to be updated in future updates. This restores
-// the earlier uncollapsed menu; the compact layout must not be re-enabled
-// without updating the overlay drawing and docs.
-void draw_menu(void* screen) {
-    pattern_cc::ensure_settings();
-    if (!overlay_init()) {
-        // Fallback if the stock prefs artwork is not available: packed COM rows.
-        using RowRenderer = void(void*, const char*, const char*, const char*, const char*,
-                                 const char*, const char*, const char*, const char*);
-        char labels[4][32] = {};
-        char values[4][24] = {};
-        for (u32 row = 0; row < 4; ++row) {
-            if (row < section_count()) {
-                copy_text(labels[row], section_label(row), sizeof(labels[row]));
-            }
-            append_spaces(labels[row], sizeof(labels[row]), 8);
-            if (direct_section(menu_section) && row == menu_section) {
-                setting_value(direct_setting(menu_section), values[row], sizeof(values[row]));
-            } else if (!direct_section(menu_section) && row < section_setting_count(menu_section)) {
-                const u32 setting = section_setting(menu_section, row);
-                append_text(labels[row], sizeof(labels[row]), setting_label(setting));
-                setting_value(setting, values[row], sizeof(values[row]));
-            }
-        }
-        stock<RowRenderer>(kRowRenderer)(screen, labels[0], values[0], labels[1], values[1],
-                                         labels[2], values[2], labels[3], values[3]);
-        return;
+    if (settings_enable_cell(column, row_up)) {
+        u32 state = 1u | 16384u;
+        if (pattern_cc::enabled()) state |= 2u;
+        return state;
     }
-    for (u32 section = 0; section < kSectionCount; ++section) {
-        node_visible(left_groups[section], true);
-        node_text(left_groups[section], section_label(section));
-    }
-    const u32 rows = section_setting_count(menu_section);
-    if (direct_section(menu_section)) {
-        char value[24] = {};
-        setting_value(direct_setting(menu_section), value, sizeof(value));
-        for (u32 row = 0; row < 2; ++row) {
-            node_visible(right_keys[row], false);
-            node_text(right_keys[row], "");
-            node_visible(right_values[row], row == 0);
-            node_text(right_values[row], row == 0 ? value : "");
-        }
-        node_visible(left_cursor, true);
-        node_visible(right_key_cursor, false);
-        node_visible(right_value_cursor, true);
-        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
-        node_translate(right_value_cursor, 0, 0);
-    } else {
-        for (u32 row = 0; row < 2; ++row) {
-            if (row < rows) {
-                const u32 setting = section_setting(menu_section, row);
-                char value[24] = {};
-                setting_value(setting, value, sizeof(value));
-                node_visible(right_keys[row], true);
-                node_visible(right_values[row], true);
-                node_text(right_keys[row], setting_label(setting));
-                node_text(right_values[row], value);
-            } else {
-                node_visible(right_keys[row], false);
-                node_visible(right_values[row], false);
-                node_text(right_keys[row], "");
-                node_text(right_values[row], "");
-            }
-        }
-        node_visible(left_cursor, true);
-        node_visible(right_key_cursor, true);
-        node_visible(right_value_cursor, true);
-        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
-        node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
-        node_translate(right_value_cursor, 0, static_cast<i32>(menu_row) * 20);
-    }
-    stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_left, 0);
-    stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_right, 0);
+    return 0;
 }
 
 // Slot a four-byte record's stock channel: flag bit 0 selects the selected
@@ -642,8 +390,10 @@ u32 brain_note(u32 track, u32 note, const void* flags) {
 }
 
 u32 note_on(u8* record) {
-    // Launch XY off: MIDI behaves as stock, including notes 11 to 88 on channel 1.
-    if (!pattern_cc::enabled() || !record) return stock_channel(record);
+    // Launch XY off: MIDI behaves as stock, except User settings mode stays
+    // reachable so Launch XY can be turned on again.
+    if (!record) return stock_channel(record);
+    if (!pattern_cc::enabled() && current_mode != kModeSettings) return stock_channel(record);
     // The message record: status at +0, note at +1, velocity at +2, and the
     // note handler's flags at +0x11 (bit 0 uses velocity 0x7f whatever the
     // record holds). Only a channel 1 note on (0x90) can be a pad.
@@ -659,6 +409,10 @@ u32 note_on(u8* record) {
         if (suppress_pad == pad) suppress_pad = kNoPad;
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
         return current_track;
+    }
+    if (current_mode == kModeSettings) {
+        settings_pad(column, row_up);
+        return suppress_note_on(record, pad);
     }
     if (current_mode == kModeKeys) {
         u32 mapped, track = current_track;
@@ -730,7 +484,8 @@ u32 note_on(u8* record) {
 }
 
 u32 note_off(u8* record) {
-    if (!pattern_cc::enabled() || !record) return stock_channel(record);
+    if (!record) return stock_channel(record);
+    if (!pattern_cc::enabled() && current_mode != kModeSettings) return stock_channel(record);
     // Launchpad sends releases as note-on status 0x90 with velocity 0, and
     // stock's note-on handler passes that same record to the release handler.
     const bool release = record[0] == 0x80 || (record[0] == 0x90 && record[2] == 0);
@@ -788,7 +543,9 @@ void set_track_bank(u32 value) {
 u32 mode() { return current_mode; }
 
 void set_mode(u32 value) {
-    if (value < kModes) current_mode = static_cast<u8>(value);
+    if (value >= kModes || value == current_mode) return;
+    release_held_notes();
+    current_mode = static_cast<u8>(value);
 }
 
 u32 selected_track() { return current_track; }
@@ -884,6 +641,7 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
 }
 
 u32 key_state(u32 column, u32 row_up) {
+    if (current_mode == kModeSettings) return settings_key_state(column, row_up);
     KeyFrame frame;
     prepare_key_frame(frame);
     return key_state_for(frame, column, row_up);
@@ -891,6 +649,12 @@ u32 key_state(u32 column, u32 row_up) {
 
 void key_states(u32* states) {
     if (!states) return;
+    if (current_mode == kModeSettings) {
+        for (u32 row_up = 0; row_up < 8; ++row_up)
+            for (u32 column = 0; column < 8; ++column)
+                states[row_up * 8u + column] = settings_key_state(column, row_up);
+        return;
+    }
     KeyFrame frame;
     prepare_key_frame(frame);
     for (u32 row_up = 0; row_up < 8; ++row_up)
@@ -898,155 +662,46 @@ void key_states(u32* states) {
             states[row_up * 8u + column] = key_state_for(frame, column, row_up);
 }
 
-void close_if_not_com() {
-    if (word(kScreen) != kComScreen) {
-        menu_mode = kMenuClosed;
-        menu_swallow_release = false;
-    }
-}
-
-bool menu_intercepts_key(u32 key) {
-    close_if_not_com();
-    if (word(kScreen) != kComScreen) return false;
-    if (menu_mode != kMenuClosed) {
-        // M1 and encoder clicks belong to the menu. Any other key closes it and
-        // goes to stock, so a mode or track key selects that screen and works.
-        if (key == kM1 || (key >= 10u && key <= 13u)) return true;
-        menu_mode = kMenuClosed;
-        menu_swallow_release = false;
-        return false;
-    }
-    if (key == kSettingsKey) return true;
-    if (menu_swallow_release && (key == kM1 || key == kSettingsKey)) return true;
-    return false;
-}
-
-bool menu_intercepts_encoder() {
-    close_if_not_com();
-    return word(kScreen) == kComScreen && menu_mode != kMenuClosed;
-}
-
-u32 event_key(const u32* event) { return event ? event[0] : 0xffffffffu; }
-
-// Fake top controller while the menu is open. Stock key and encoder dispatch
-// still runs its own bookkeeping and held-key lists, but its callbacks land
-// here instead of on the stock COM controller. The key press and shift
-// callbacks receive the key event record (key at word 0); release receives
-// the key number.
-u32 fake_key(void*, const u32* event) {
-    const u32 key = event_key(event);
-    if (word(kScreen) != kComScreen) {
-        menu_mode = kMenuClosed;
-        menu_swallow_release = false;
-        return 1;
-    }
-    if (menu_mode == kMenuClosed) {
-        if (key == kSettingsKey) {
-            pattern_cc::ensure_settings();
-            menu_mode = kMenuOpen;
-            menu_section = kSectionEnable;
-            menu_row = 0;
-            menu_swallow_release = false;
-        }
-        return 1;
-    }
-    // M1 or a second encoder 4 click closes the menu.
-    if (key == kM1 || key == kSettingsKey) {
-        menu_mode = kMenuClosed;
-        menu_swallow_release = true;
-    }
-    return 1;
-}
-u32 fake_shift_key(void* self, const u32* event) { return fake_key(self, event); }
-u32 fake_release(void*, u32 key) {
-    if (word(kScreen) != kComScreen) {
-        menu_mode = kMenuClosed;
-        menu_swallow_release = false;
-        return 1;
-    }
-    if (key == kM1 || key == kSettingsKey) menu_swallow_release = false;
-    return 1;
-}
-u32 fake_turn(void*, u32 encoder, const u32* event) {
-    if (word(kScreen) != kComScreen) {
-        menu_mode = kMenuClosed;
-        menu_swallow_release = false;
-        return 1;
-    }
-    if (menu_mode == kMenuClosed) return 1;
-    pattern_cc::ensure_settings();
-    // Raw encoders: 0 dark grey, 1 mid grey, 2 light grey, 3 white. Shifted
-    // indices 4 to 7 map to the same four encoders.
-    const u32 raw = encoder & 3u;
-    const i32 detents = event ? static_cast<i32>(event[1]) : 0;
-    if (!detents) return 1;
-    const i32 direction = detents > 0 ? 1 : -1;
-    if (raw == 0) {
-        i32 section = static_cast<i32>(menu_section) + direction;
-        if (section < 0) section = static_cast<i32>(section_count()) - 1;
-        if (section >= static_cast<i32>(section_count())) section = 0;
-        menu_section = static_cast<u8>(section);
-        menu_row = 0;
-    } else if (raw == 1) {
-        const u32 count = section_setting_count(menu_section);
-        if (count) {
-            i32 row = static_cast<i32>(menu_row) + direction;
-            if (row < 0) row = static_cast<i32>(count) - 1;
-            if (row >= static_cast<i32>(count)) row = 0;
-            menu_row = static_cast<u8>(row);
-        }
-    } else if (direct_section(menu_section)) {
-        change_setting(direct_setting(menu_section), direction);
-    } else {
-        const u32 count = section_setting_count(menu_section);
-        if (menu_row < count) change_setting(section_setting(menu_section, menu_row), direction);
-    }
-    return 1;
-}
-const struct FakeVtable {
-    void* slots[3];
-    u32 (*key)(void*, const u32*);
-    u32 (*shift_key)(void*, const u32*);
-    u32 (*release)(void*, u32);
-    u32 (*turn)(void*, u32, const u32*);
-} fake_methods = {{nullptr, nullptr, nullptr}, fake_key, fake_shift_key, fake_release, fake_turn};
-struct FakeController { const FakeVtable* methods; };
-FakeController fake_controller = {&fake_methods};
-
 void settings_poll() {
-    close_if_not_com();
-}
-
-void com_screen(void* screen) {
-    if (!screen) return;
-    if (word(kScreen) == kComScreen && menu_mode != kMenuClosed) return;
-    stock<void(void*, u32)>(kBaseDraw)(screen, 0);
-}
-
-void com_rows(void* screen) {
-    if (word(kScreen) == kComScreen && menu_mode != kMenuClosed) {
-        draw_menu(screen);
-        return;
+    pattern_cc::ensure_settings();
+    const u8 action = pending_action;
+    if (!action) return;
+    const u8 value = pending_value;
+    pending_action = kActionNone;
+    char text[48] = {};
+    switch (action) {
+        case kActionRoot:
+            pattern_cc::set_root_note(value);
+            copy_text(text, "root note: ", sizeof(text));
+            if (value < 12) append_text(text, sizeof(text), kRootLabels[value]);
+            break;
+        case kActionScale:
+            pattern_cc::set_scale(value);
+            copy_text(text, "scale: ", sizeof(text));
+            if (value < pattern_cc::kScaleChoices) append_text(text, sizeof(text), kScaleLabels[value]);
+            break;
+        case kActionBrain:
+            pattern_cc::set_root_note(pattern_cc::kRootBrain);
+            pattern_cc::set_scale(pattern_cc::kScaleBrain);
+            copy_text(text, "key/scale: brain", sizeof(text));
+            break;
+        case kActionQuant:
+            pattern_cc::set_quantization(value);
+            copy_text(text, "launch quantization: ", sizeof(text));
+            if (value < pattern_cc::kQuantizationChoices)
+                append_text(text, sizeof(text), kQuantLabels[value]);
+            break;
+        case kActionEnable: {
+            const bool was = pattern_cc::enabled();
+            pattern_cc::set_enabled(value != 0);
+            if (was && !pattern_cc::enabled()) reset_launchpad_state();
+            copy_text(text, pattern_cc::enabled() ? "launch XY: on" : "launch XY: off", sizeof(text));
+            break;
+        }
+        default:
+            return;
     }
-    void* widget = reinterpret_cast<void*>(static_cast<Address>(word(0x84eb3b60)));
-    if (widget) stock<void(void*)>(kRowsDraw)(widget);
-}
-
-void* press_controller(const u32* event) {
-    void* real = stock<void*()>(kTopController)();
-    return menu_intercepts_key(event_key(event)) ? &fake_controller : real;
-}
-void* shift_controller(const u32* event) {
-    void* real = stock<void*()>(kTopController)();
-    return menu_intercepts_key(event_key(event)) ? &fake_controller : real;
-}
-void* release_controller(u32 key) {
-    void* real = stock<void*()>(kTopController)();
-    return menu_intercepts_key(key) ? &fake_controller : real;
-}
-void* encoder_controller(u32, const u32*) {
-    void* real = stock<void*()>(kTopController)();
-    return menu_intercepts_encoder() ? &fake_controller : real;
+    stock<void(const char*, u32, u32, u32)>(kPopup)(text, 1, 0, kPopupSeconds);
 }
 
 }}}
@@ -1069,13 +724,13 @@ opxy::u32 sdk_pattern_notes_note_on(opxy::u8* record) {
 // handler, including the pattern_cc hook inside it.
 void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
     using namespace opxy::platform::pattern_notes;
-    if (opxy::platform::pattern_cc::enabled() && record && record[0] == 0xb0) {
+    if (record && record[0] == 0xb0) {
         const opxy::u32 number = record[1], value = record[2];
         if (value) {
             const opxy::u32 selected = mode_after(number, value, current_mode);
             if (selected != current_mode) {
                 set_mode(selected);
-            } else {
+            } else if (opxy::platform::pattern_cc::enabled() && current_mode != kModeSettings) {
                 opxy::u32 track = 0;
                 if (track_for_cc(number, value, track)) {
                     set_selected_track(track);
@@ -1142,25 +797,4 @@ opxy::u32 sdk_pattern_notes_brain_remap(opxy::u32 track, opxy::u32 note, const v
 
 void sdk_pattern_notes_settings_poll() {
     opxy::platform::pattern_notes::settings_poll();
-}
-
-void sdk_pattern_notes_com_screen(void* screen) {
-    opxy::platform::pattern_notes::com_screen(screen);
-}
-
-void sdk_pattern_notes_com_rows(void* screen) {
-    opxy::platform::pattern_notes::com_rows(screen);
-}
-
-void* sdk_pattern_notes_press_controller(const opxy::u32* event) {
-    return opxy::platform::pattern_notes::press_controller(event);
-}
-void* sdk_pattern_notes_shift_controller(const opxy::u32* event) {
-    return opxy::platform::pattern_notes::shift_controller(event);
-}
-void* sdk_pattern_notes_release_controller(opxy::u32 key) {
-    return opxy::platform::pattern_notes::release_controller(key);
-}
-void* sdk_pattern_notes_encoder_controller(opxy::u32 encoder, const opxy::u32* event) {
-    return opxy::platform::pattern_notes::encoder_controller(encoder, event);
 }
