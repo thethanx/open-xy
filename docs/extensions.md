@@ -473,10 +473,9 @@ and 81 to 88 on the top row, on channel 1.
 
 The top arrows, channel 1 CC 91 (up) and CC 92 (down) with a nonzero value,
 select page 1 (patterns 9 to 16) and page 0 (patterns 1 to 8). Value 0 is the
-button release and keeps the page. The page starts at 0. The capability exports
-`sdk_pattern_notes_page()` and `sdk_pattern_notes_set_page(page)` so an extension
-can show the page and reset it; the Launchpad extension resets it to 0 at
-connect.
+button release and keeps the page. The page starts at 0. `<opxy/pattern_notes.hpp>`
+gives an extension `opxy::pattern_notes::page()` and `set_page(page)` to show
+the page and reset it; the Launchpad extension resets it to 0 at connect.
 
 The note is silenced: stock's note-on handler sees velocity 0, takes its release
 path and finds no held note, so the track plays no regular MIDI note. Messages

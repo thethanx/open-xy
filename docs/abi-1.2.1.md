@@ -1252,7 +1252,8 @@ The control-change site replaces a four-byte relative call with a relative call 
 receives the record pointer in R0. Value 0 is the button release and keeps the page. Stock's handler
 table for CC 91 and CC 92 holds empty returns, and the handler still runs so every control change, the
 `pattern_cc` hook included, sees it unchanged. The page is one byte, 0 at boot; the capability exports
-`sdk_pattern_notes_page` and `sdk_pattern_notes_set_page` for extensions to read and reset it.
+`sdk_pattern_notes_page` and `sdk_pattern_notes_set_page` (declared in `<opxy/pattern_notes.hpp>` as
+`opxy::pattern_notes::page` and `set_page`) for extensions to read and reset it.
 
 
 ## Sample engines
