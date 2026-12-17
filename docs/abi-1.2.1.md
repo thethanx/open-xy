@@ -1299,7 +1299,11 @@ slider pad writes the key's stock signed level byte at `+0x1d` through pad looku
 marks the project changed (`8d585ee8`) and publishes the pad (`8d4d5f18(key)`) as stock's editor
 does; a muted pad stores -30 dB and its live note-on is suppressed while a per-pad hold table
 keeps the press so tapping the bottom slider pad again returns it to 0 dB. `key_state` returns
-bit 5 for a muted drum pad, bit 6 for a slider pad and bit 7 for the current slider position.
+bit 5 for a muted drum pad, bit 6 for a slider pad, bit 7 for the current slider position and
+bit 8 when the pad's pitch is held in stock's per-track note gate map at `86bda258` for the
+selected track. That map is set on every note start, sequenced or live (`8d5b7d54`), and cleared
+on note-off (`8d5b7d2c`), so Keys mode can turn an actively playing pad red and a sounding drum
+pad white without a new hook or audio-side state.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
 receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and

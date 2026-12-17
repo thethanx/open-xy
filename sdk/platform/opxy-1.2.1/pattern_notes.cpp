@@ -14,7 +14,9 @@
 // rightmost column is an 8-step volume slider for the held drum pad (top
 // +6 dB, fourth pad down 0 dB default, bottom off/muted red pad; stock's
 // per-key pad level byte at +0x1d is written and published, and a muted live
-// hit is silenced).
+// hit is silenced). Keys pads report the stock note gate map for the selected
+// track, so the extension can light active notes red and active drum pads
+// white.
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -97,6 +99,14 @@ volatile u8 held_punch[kPads];
 // press is kept here so the volume slider can still act on it while held.
 volatile u8 muted_hold[kPads];
 const u8 kNoPad = 0xff;
+// Stock's per-track 128-pitch note gate map (note_activity.cpp): set at
+// 8d5b7d54 on every note start, sequenced or live, and cleared at 8d5b7d2c on
+// note-off. It is a GUI-side snapshot, not an audio envelope.
+const u32 kNoteMap = 0x86bda258u;
+bool note_active(u32 track, u32 note) {
+    return track < kTracksSelectable && note < 128u &&
+           byte(kNoteMap + track * 128u + note) != 0;
+}
 volatile u8 volume_pad = kNoPad;   // last drum pad pressed, for the slider marker
 volatile u8 suppress_pad = kNoPad; // muted press whose synthetic release stock calls
 const u32 kPadLevel = 0x1d;         // stock's signed per-key level byte, whole dB
@@ -757,6 +767,7 @@ u32 key_state(u32 column, u32 row_up) {
         u32 state = 1u | 8u;
         if (held[pad] || muted_hold[pad]) state |= 4u;
         if (volume_muted(drum_note_level(current_track, note))) state |= 32u;
+        if (note_active(current_track, note)) state |= 256u;
         return state;
     }
     u32 mask = 0;
@@ -766,6 +777,7 @@ u32 key_state(u32 column, u32 row_up) {
     u32 state = 1u;
     if (note % 12u == root) state |= 2u;
     if (held[pad]) state |= 4u;
+    if (note_active(current_track, note)) state |= 256u;
     return state;
 }
 

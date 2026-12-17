@@ -545,7 +545,9 @@ calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
-muted drum pad, bit 6 volume slider pad and bit 7 the current slider position,
+muted drum pad, bit 6 volume slider pad, bit 7 the current slider position and
+bit 8 a note sounding on the selected track (from stock's note gate map, set by
+sequenced and live note starts and cleared on note-off),
 for LED feedback.
 
 ### Launch XY options
@@ -611,7 +613,9 @@ pad dim amber, patterns with notes light blue on tracks 1 to 8 and purple on
 tracks 9 to 16, and empty patterns dim white. In Keys mode root pads are green,
 other notes white, drum pads light blue (red when muted), volume slider pads dim
 purple with the current position bright purple, punch-in FX pads amber, and pads
-outside the grid or MIDI range dark; the active mode button is green and the
+outside the grid or MIDI range dark. A note actively playing on the selected
+track turns its keys pad red; on a drum track the sounding drum pad flashes
+white unless it is muted. The active mode button is green and the
 other dim white. In Pattern view the active page and bank arrows are green and
 the others dim white. The right column shows the selected track green and the
 other seven dim white.

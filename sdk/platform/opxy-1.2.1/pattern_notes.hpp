@@ -266,7 +266,8 @@ void set_mode(u32 value);
 u32 selected_track();
 // Keys pad LED state: bit 0 in range, bit 1 root pitch class, bit 2 held,
 // bit 3 drum pad, bit 4 punch-in FX pad, bit 5 muted drum pad (red),
-// bit 6 volume slider pad, bit 7 current volume slider position.
+// bit 6 volume slider pad, bit 7 current volume slider position, bit 8 a note
+// sounding on the selected track (red on a keys pad, white on a drum pad).
 u32 key_state(u32 column, u32 row_up);
 u32 key_octave();
 bool drum_track();

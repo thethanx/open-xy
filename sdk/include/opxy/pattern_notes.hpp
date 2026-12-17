@@ -35,7 +35,9 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track),
 // bit 4 = punch-in FX pad (top-left 4x3 group on a drum track),
 // bit 5 = muted drum pad (rightmost column is the volume slider; red),
-// bit 6 = volume slider pad, bit 7 = current volume slider position.
+// bit 6 = volume slider pad, bit 7 = current volume slider position,
+// bit 8 = a note is sounding on the selected track (Keys pads turn red, drum
+// pads flash white).
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 
 // Kept for the extension API. Keys on the COM screen are handled by the
