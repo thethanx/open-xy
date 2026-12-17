@@ -515,6 +515,31 @@ the mask at +0xc and sixteen source indices at +0xe. Project identity includes
 the generation at `840a0538`, which stock's pending-project swap (`8d585cdc`)
 increments, so a reused project buffer cannot revive a checkpoint.
 
+The grid and `launch_pattern` action need no separate service. Every
+controller update fills `Context::grid`: the current pattern per track is read
+from the live scene record at project + 0x98 + scene * 33 (99 scenes fit before
+the pattern block at +0xd7c); a track's pattern count is the word after its
+sixteen 0x53f4-byte records, at project + 0xd7c + track * 0x53f44 + 16 *
+0x53f4 (clamped to 16); and a pattern holds notes when its note container count
+at record + 0x457c + 0x786 (signed 16-bit) is positive. Counts and note flags
+cache on project pointer, generation `840a0538` and edit counter `840a0530`;
+current scene bytes are read every update. `Context::transport` combines the
+project's stored tempo through `project_bpm_x10` (`8d584210`), the tick word at
+`86bd0080` and either playing byte at `860c9b39` or `860c9b3a`.
+
+`extension_launch_pattern` refuses a missing or loading project, a scene past
+98, a track or pattern at 16 or over, and a pattern at or past the track
+count. If the live record already holds the pattern it returns true without a
+paste. Otherwise it copies the live 33-byte record, sets the track's byte,
+calls stock's scene paste (`8d585b90`), then the track refresh (`8d587668`) and
+publish (`8d597730(controller, track)`, controller `860c6adc`), as the
+checkpoint restore does. The paste validates the assignment, marks the project
+dirty, advances its edit revision and changes neither the screen nor the
+transport. The paste also carries stock's clipboard and undo behavior; unlike
+checkpoint restore, this path does not clear stale single-track undo
+identities. The action refuses a stale context in the runtime, before the
+version adapter runs.
+
 `checkpoint.cpp` captures up to 32 active/source records; recovery includes their
 union with the current scene's records, at most 64. The checkpoint lives at the
 start of a bounded heap pool allocated on first store. Staging uses the space

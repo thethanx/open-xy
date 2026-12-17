@@ -13,6 +13,9 @@ const u32 action_monitor_input = 1u << 2;
 enum class ActionScope : u32 { claimed_control, motion };
 #endif
 const u32 action_checkpoint = 1u << 3;
+#ifndef OPXY_PLAIN_EXTENSIONS
+const u32 action_launch_pattern = 1u << 4;
+#endif
 
 struct ExtensionEntry {
     const char* id;
@@ -82,6 +85,11 @@ void extensions_host_message(const extensions::HostMessage& message, const exten
 struct TrackPattern { u32 pattern, length, scale; bool editable; };
 TrackPattern extension_pattern(u32 track);
 RecordingContext extension_context(bool& playing);
+// The live grid and transport for Context, and one pattern launch through
+// stock's paste (the version adapter).
+void extension_grid(extensions::Grid& grid);
+Transport extension_transport();
+bool extension_launch_pattern(u32 track, u32 pattern);
 i32 extension_position(u32 track);
 u32 extension_scaled_delta(u32 track, u32 delta);
 i32 extension_collision_radius(u32 track);

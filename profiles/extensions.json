@@ -8,7 +8,8 @@
     "edit_notes": {"requires": "record_double_tap"},
     "notify": {},
     "monitor_input": {"event": "motion", "exclusive": true},
-    "checkpoint": {}
+    "checkpoint": {},
+    "launch_pattern": {"event": "motion"}
   },
   "capabilities": {
     "long_samples": {},

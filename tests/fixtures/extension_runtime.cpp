@@ -6,11 +6,11 @@ namespace {
 RecordingContext stock_context = {1, 2, 0, 7680, 3, 255, true, true};
 bool playing = true;
 u32 writes, notices, observations, order[16], order_count, result, mode, written_track;
-u32 monitor_calls, motion_callbacks;
+u32 monitor_calls, motion_callbacks, launches, launch_track, launch_pattern_index;
 bool monitor_result, monitor_request = true, renew = true;
 extensions::MotionActions saved_motion;
 extensions::Actions saved;
-extensions::Context saved_context;
+extensions::Context saved_context, motion_context;
 const RecordedNote good = {-12, 60, 60, 100};
 void first_note(const extensions::Context&, const extensions::LiveNote& note) {
     order[order_count++] = 1;
@@ -22,6 +22,7 @@ void second_note(const extensions::Context&, const extensions::LiveNote&) { orde
 void observe_motion(const extensions::Motion&, const extensions::InputMonitor&, const extensions::MotionActions& actions) {
     if (actions.monitor_input(true)) __builtin_trap();
 }
+void watch_context(const extensions::Context& c) { motion_context = c; }
 void write_motion(const extensions::Motion& motion, const extensions::InputMonitor&, const extensions::MotionActions& actions) {
     ++motion_callbacks;
     if (motion.x != 100 || motion.time != 500) __builtin_trap();
@@ -30,6 +31,11 @@ void write_motion(const extensions::Motion& motion, const extensions::InputMonit
         monitor_result = actions.monitor_input(monitor_request);
         if (actions.monitor_input(true)) __builtin_trap();
     }
+    const RecordingContext saved_state = stock_context;
+    if (mode == 11) ++stock_context.pattern;
+    const bool launched = actions.launch_pattern(motion_context, 2, 3);
+    stock_context = saved_state;
+    if (mode == 11 && launched) __builtin_trap();  // a stale context is refused
     extensions_motion();  // Reentry must not dispatch again.
 }
 void observe_control(const extensions::Context& context, const extensions::Control&, const extensions::Actions& actions) {
@@ -59,16 +65,17 @@ const extensions::Hooks second = extensions::Hooks().with_recordable_note_on(sec
                                                     .with_queued_control(edit_control);
 // Two claims on different keys. edit_notes needs the first (or any claim once
 // set to 0); notify needs any claim its holder owns.
-const extensions::Hooks motion_owner_hooks;
+const extensions::Hooks motion_owner_hooks = extensions::Hooks().with_context(watch_context);
 const extensions::MotionHooks reader_motion = {observe_motion, nullptr};
 const extensions::MotionHooks writer_motion = {write_motion, nullptr};
-u32 claim_keys[] = {50, 51}, action_claims[] = {1u, 0, 0};
-const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::claimed_control, ActionScope::motion};
+u32 claim_keys[] = {50, 51}, action_claims[] = {1u, 0, 0, 0, 0};
+const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::claimed_control, ActionScope::motion,
+                                     ActionScope::claimed_control, ActionScope::motion};
 const __UINT64_TYPE__ claim_chords[] = {0, 0};
-const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
+const ExtensionRegistry tables = {claim_keys, 2, action_claims, 5, claim_chords, action_scopes};
 ExtensionEntry collection[] = {{"observer", 0, 0, &first, &reader_motion},
                                {"writer", 1u, action_edit_notes | action_notify, &second},
-                               {"motion_writer", 0, action_monitor_input, &motion_owner_hooks, &writer_motion}};
+                               {"motion_writer", 0, action_monitor_input | action_launch_pattern, &motion_owner_hooks, &writer_motion}};
 }
 namespace opxy { namespace platform {
 const ExtensionEntry* extension_collection(u32& count) { count = 3; return collection; }
@@ -78,6 +85,14 @@ TrackPattern extension_pattern(u32 track) {
     return {stock_context.pattern, stock_context.length, stock_context.scale, track < 7};
 }
 RecordingContext extension_context(bool& p) { p = playing; return stock_context; }
+void extension_grid(extensions::Grid& grid) {
+    grid.current[0] = 2; grid.counts[0] = 4; grid.notes[0][2] = 1;
+}
+Transport extension_transport() { return Transport{1200, 384, true}; }
+bool extension_launch_pattern(u32 track, u32 pattern) {
+    ++launches; launch_track = track; launch_pattern_index = pattern;
+    return true;
+}
 i32 extension_position(u32) { return -12; }
 u32 extension_scaled_delta(u32, u32 delta) { return delta << 8; }
 i32 extension_collision_radius(u32) { return 180; }
@@ -155,13 +170,19 @@ int main() {
     control(51, true); CHECK(writes == before + 1);
     control(51, false); CHECK(writes == before + 1);
     const u32 before_notices = notices;
+    const u32 launches_before = launches;
     extensions_motion();
     CHECK(motion_callbacks == 1 && monitor_calls == 1 && monitor_result && notices == before_notices);
-    CHECK(!saved_motion.monitor_input(true));
+    CHECK(motion_context.grid.current[0] == 2 && motion_context.grid.counts[0] == 4 &&
+          motion_context.grid.notes[0][2] == 1 && motion_context.transport.ticks96 == 384);
+    CHECK(launches == launches_before + 1 && launch_track == 2 && launch_pattern_index == 3);
+    CHECK(!saved_motion.monitor_input(true) && !saved_motion.launch_pattern(motion_context, 2, 3));
+    mode = 11; extensions_motion(); mode = 0;
+    CHECK(launches == launches_before + 1);  // A stale context cannot launch.
     renew = false; extensions_motion();
-    CHECK(motion_callbacks == 2 && monitor_calls == 2);  // Missing renewal releases the lease.
+    CHECK(motion_callbacks == 3 && monitor_calls == 3);  // Missing renewal releases the lease.
     initialized = false; collection[0].actions = action_monitor_input;
-    extensions_motion(); CHECK(motion_callbacks == 2);  // Exclusive at runtime too.
+    extensions_motion(); CHECK(motion_callbacks == 3);  // Exclusive at runtime too.
     initialized = false; collection[0].actions = 0;
     // An action whose claim its holder lacks disables the collection.
     initialized = false; entries = nullptr; action_claims[0] = 1u;

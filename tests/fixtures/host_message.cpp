@@ -67,6 +67,9 @@ const ExtensionEntry* extension_collection(u32& count) { count = 2; return colle
 const ExtensionRegistry& extension_registry() { return tables; }
 TrackPattern extension_pattern(u32) { return {0, 0, 0, false}; }
 RecordingContext extension_context(bool& playing) { playing = false; return {}; }
+void extension_grid(extensions::Grid&) {}
+Transport extension_transport() { return Transport{}; }
+bool extension_launch_pattern(u32, u32) { return false; }
 i32 extension_position(u32) { return 0; }
 u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 0; }

@@ -1,5 +1,6 @@
 #pragma once
 #include <opxy/types.hpp>
+#include <opxy/transport.hpp>
 #include <opxy/usb_host.hpp>
 
 namespace opxy { namespace extensions {
@@ -21,7 +22,18 @@ struct RecordingContext {
             recordable == other.recordable;
     }
 };
-struct Context { RecordingContext recording; bool playing; };
+// The live grid: the current scene's pattern on each track, and the shape of
+// every track's patterns. The current bytes are read from the project on each
+// update; counts and note flags refresh when the project's edit counter moves.
+struct Grid {
+    // The current scene's pattern index per track (0 to 15).
+    u8 current[16];
+    // How many patterns each track holds (0 to 16).
+    u8 counts[16];
+    // 1 when the pattern holds notes, 0 when it is empty or the track does not hold it.
+    u8 notes[16][16];
+};
+struct Context { RecordingContext recording; bool playing; Grid grid; Transport transport; };
 struct Note { i32 position; u32 length; u8 pitch, velocity; };
 struct LiveNote { u32 track, pitch, velocity; i32 position; u32 collision_radius; };
 struct NoteOff { u32 track, pitch; };
@@ -210,6 +222,11 @@ struct Motion { i16 x, y, z; Time time; bool valid; };
 struct InputMonitor { bool active, owned, available; };
 struct MotionActions {
     bool (*monitor_input)(bool enabled);
+    // Play one existing pattern on a track (0-15) at once through stock's paste.
+    // Refused when the project is loading, the track does not hold the pattern,
+    // or the context is stale. Needs launch_pattern and works only in the motion
+    // callback. The screen and transport do not change.
+    bool (*launch_pattern)(const Context&, u32 track, u32 pattern);
 };
 using OnMotion = void (*)(const Motion&, const InputMonitor&, const MotionActions&);
 struct InputMonitorText {

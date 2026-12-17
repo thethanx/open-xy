@@ -72,7 +72,7 @@ filters to that track for it.
 | Kind | What | Here |
 | --- | --- | --- |
 | Events | Something happened | The `Hooks` callbacks |
-| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input` |
+| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input`, `MotionActions::launch_pattern` |
 | Surfaces | Add to the screen | None for extensions yet: menu rows, pages, overlays |
 | Saved state | Data kept with a project | None for extensions yet |
 
@@ -90,7 +90,7 @@ only for the callback. The SDK does not sandbox native code.
 
 | Event | Delivers | Sites |
 | --- | --- | --- |
-| `context` | Project, pattern, selected track, length, scale, quantization and play state, and whether its pattern is `editable` and its live notes `recordable` (not while the recorder is in a step or sample workflow); before every other event | Controller update, Stop |
+| `context` | Project, pattern, selected track, length, scale, quantization and play state, and whether its pattern is `editable` and its live notes `recordable` (not while the recorder is in a step or sample workflow). Also the live `grid`: the current scene's pattern per track, each track's pattern count and which patterns hold notes. Also `transport`: advisory tempo, 96-per-quarter ticks and play state. Before every other event | Controller update, Stop |
 | `recordable_note_on` | A live onset stock accepted for recording, on the selected recordable instrument track, while playing; with stock's pickup position and collision radius | Live onset, accepted-note bookkeeping |
 | `selected_note_off` | A live release on the selected track, playing or not; may have no preceding onset | Live release |
 | `recording_tick` | The selected track's scaled Q8 recording time, while playing and recordable; a discontinuity asks the subscriber to discard timing | Recorder tick |
@@ -187,7 +187,32 @@ microseconds, and a validity flag. Motion alone selects no audio processor or
 monitor hooks. A motion observer can ignore the monitor status and actions.
 An extension that declares the exclusive `monitor_input` action can supply
 its monitor text as the second member of `MotionHooks`. The motion action table
-has no note-edit or popup actions.
+has no note-edit or popup actions. Its other action is `launch_pattern`.
+
+### Pattern launch
+
+`launch_pattern` declares `event: "motion"` and is not exclusive. It lets a
+motion extension launch an existing pattern like a session clip:
+
+```cpp
+bool ok = actions.launch_pattern(context, track, pattern);
+```
+
+It follows the same rules as the MIDI CC pattern grid:
+
+- The track must hold the pattern. The action refuses a pattern at or past
+  `Context::grid.counts[track]`; it never creates a pattern.
+- The launch changes the current scene's pattern on that track. The screen does
+  not move and transport does not stop or restart. Stock's paste releases the
+  old notes and plays the new pattern from the current clock position.
+- The project must be loaded, and the context must still be current. Calls
+  outside a motion callback, or with an old `Context`, return false.
+- A pattern already assigned to the track returns true and changes nothing.
+
+The SDK does not schedule launches. Extensions read `Context::transport`:
+`ticks96` advances 96 per quarter note while `playing`, so one 4/4 bar is 384
+ticks. Wait for the next bar line, or launch at once while stopped. The action
+calls stock's pattern paste, then refreshes and publishes that one track.
 
 ## Claims and actions
 
