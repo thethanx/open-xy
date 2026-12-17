@@ -12,6 +12,9 @@
  * 8d58e452 replaces stock's note release handler's channel call (8d58e2fa).
  * C++ maps the pad note back to the MIDI note it started and returns the
  * channel/track in R0, then the stock release handler continues.
+ *
+ * 8d595c26 and 8d58c4fc replace stock's Brain note map calls with a C++ wrapper
+ * that keeps drum-track sample notes chromatic while Launch XY is on.
  */
 .section .text
 .include "sdk/platform/opxy-1.2.1/hook.inc"
@@ -24,6 +27,8 @@
 .extern sdk_pattern_notes_shift_controller
 .extern sdk_pattern_notes_release_controller
 .extern sdk_pattern_notes_encoder_controller
+.extern sdk_pattern_notes_brain_start
+.extern sdk_pattern_notes_brain_remap
 
 .global sdk_pattern_notes_note_on_hook
 .type sdk_pattern_notes_note_on_hook, STT_FUNC
@@ -81,6 +86,31 @@ sdk_pattern_notes_com_rows_hook:
     HOOK_RESTORE;
     RTS;
 .size sdk_pattern_notes_com_rows_hook, .-sdk_pattern_notes_com_rows_hook
+
+/* 8d595c26 and 8d58c4fc: stock's two calls of its Brain note map
+ * (8d58c250(track, pitch, flags)). The stubs replace each call with the C++
+ * wrapper, which returns the pitch unchanged on a drum track while Launch XY
+ * is on and otherwise calls stock's map. R0 is the track, R1 the pitch and R2
+ * the flags pointer; the mapped pitch returns in R0. */
+.global sdk_pattern_notes_brain_start_hook
+.type sdk_pattern_notes_brain_start_hook, STT_FUNC
+sdk_pattern_notes_brain_start_hook:
+    HOOK_SAVE;
+    CALL sdk_pattern_notes_brain_start;
+    HOOK_RESULT R0;
+    HOOK_RESTORE;
+    RTS;
+.size sdk_pattern_notes_brain_start_hook, .-sdk_pattern_notes_brain_start_hook
+
+.global sdk_pattern_notes_brain_remap_hook
+.type sdk_pattern_notes_brain_remap_hook, STT_FUNC
+sdk_pattern_notes_brain_remap_hook:
+    HOOK_SAVE;
+    CALL sdk_pattern_notes_brain_remap;
+    HOOK_RESULT R0;
+    HOOK_RESTORE;
+    RTS;
+.size sdk_pattern_notes_brain_remap_hook, .-sdk_pattern_notes_brain_remap_hook
 
 /* 8c0b5b30, 8c0b5b8c, 8c0b5bc8 and 8c0b5c64: the four GUI input-dispatch calls
  * to the top-controller getter (8c0944b0). Each stub returns the stock

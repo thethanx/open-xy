@@ -22,12 +22,15 @@
 // On the COM screen (kScreen 13), encoder 4 click opens the stock-style Launch
 // XY menu: the stock prefs_left_menu.svg outline selects the section and the
 // stock prefs_generic.svg key and value boxes select the setting and value.
-// The dark grey encoder scrolls the sections (Enable, Quantize, Keys mode), the
-// mid grey encoder scrolls the settings, and the light grey or white encoder
-// changes the selected setting's value. M1 or encoder 4 click closes the menu;
-// any other key closes it and reaches stock, so a track or mode key works and
-// the menu disappears. While open, encoder turns and menu clicks go to a fake
-// top controller so stock COM actions and values are never changed.
+// The dark grey encoder scrolls the sections (enable, quantize, keys mode).
+// Enable and quantize change their value directly with the light grey or white
+// encoder; keys mode uses the mid grey encoder to select root note or scale and
+// the light grey or white encoder to change that value. Turning enable off
+// releases held notes, resets page, mode and octave, and the extension blanks
+// the Launchpad LEDs. M1 or encoder 4 click closes the menu; any other key
+// closes it and reaches stock, so a track or mode key works and the menu
+// disappears. While open, encoder turns and menu clicks go to a fake top
+// controller so stock COM actions and values are never changed.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -51,6 +54,13 @@ void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 void sdk_pattern_notes_com_screen(void* screen) __asm__("sdk_pattern_notes_com_screen");
 void sdk_pattern_notes_com_rows(void* screen) __asm__("sdk_pattern_notes_com_rows");
+opxy::u32 sdk_pattern_notes_enabled() __asm__("sdk_pattern_notes_enabled");
+opxy::u32 sdk_pattern_notes_brain_start(opxy::u32 track, opxy::u32 note,
+                                         const void* flags)
+    __asm__("sdk_pattern_notes_brain_start");
+opxy::u32 sdk_pattern_notes_brain_remap(opxy::u32 track, opxy::u32 note,
+                                         const void* flags)
+    __asm__("sdk_pattern_notes_brain_remap");
 void* sdk_pattern_notes_press_controller(const opxy::u32* event)
     __asm__("sdk_pattern_notes_press_controller");
 void* sdk_pattern_notes_shift_controller(const opxy::u32* event)
@@ -62,6 +72,7 @@ void* sdk_pattern_notes_encoder_controller(opxy::u32 encoder, const opxy::u32* e
 }
 
 namespace opxy { namespace platform { namespace pattern_notes {
+void release_held_notes();
 namespace {
 // Written by the MIDI task on a button press and by the extension at connect;
 // one byte each, so a read never sees a half-written value.
@@ -104,6 +115,7 @@ const u32 kTopController = 0x8c0944b0;
 const u32 kBaseCtor = 0x8d520844, kBaseLoad = 0x8d520ce0, kBaseDraw = 0x8d51fe1c;
 const u32 kRowsDraw = 0x8d56abcc;
 const u32 kFindNode = 0x8d520308, kSetMatrix = 0x8d5f06a6, kSetText = 0x8d6011f0;
+const u32 kTextLeaf = 0x840c5158, kBlack = 0xff000000u;
 struct OverlayBase {
     const void* vtable;
     const char* asset;
@@ -128,7 +140,7 @@ volatile u8 menu_mode, menu_section, menu_row;
 volatile bool menu_swallow_release;
 enum MenuSection { kSectionEnable = 0, kSectionQuantize, kSectionKeys, kSectionCount };
 enum MenuSetting { kSettingEnable = 0, kSettingQuant, kSettingRoot, kSettingScale };
-const char* const kSectionLabels[kSectionCount] = {"Enable", "Quantize", "Keys mode"};
+const char* const kSectionLabels[kSectionCount] = {"enable", "quantize", "keys mode"};
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
     "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
 };
@@ -215,20 +227,23 @@ u32 section_count() { return kSectionCount; }
 const char* section_label(u32 section) {
     return section < kSectionCount ? kSectionLabels[section] : kSectionLabels[0];
 }
+bool direct_section(u32 section) {
+    return section == kSectionEnable || section == kSectionQuantize;
+}
+u32 direct_setting(u32 section) {
+    return section == kSectionEnable ? kSettingEnable : kSettingQuant;
+}
 u32 section_setting_count(u32 section) {
     if (section == kSectionKeys) return 2;
-    if (section == kSectionEnable || section == kSectionQuantize) return 1;
     return 0;
 }
 u32 section_setting(u32 section, u32 row) {
-    if (section == kSectionEnable) return kSettingEnable;
-    if (section == kSectionQuantize) return kSettingQuant;
     if (section == kSectionKeys) return row == 0 ? kSettingRoot : kSettingScale;
-    return kSettingEnable;
+    return direct_setting(section);
 }
 const char* setting_label(u32 setting) {
-    if (setting == kSettingEnable) return "Enable";
-    if (setting == kSettingQuant) return "Quantize";
+    if (setting == kSettingEnable) return "enable";
+    if (setting == kSettingQuant) return "quantize";
     if (setting == kSettingRoot) return "root note";
     return "scale";
 }
@@ -247,13 +262,23 @@ void setting_value(u32 setting, char* out, u32 size) {
     }
     scale_value(out, size);
 }
+void reset_launchpad() {
+    release_held_notes();
+    current_page = 0;
+    current_mode = 0;
+    key_octave_value = 0;
+    const u32 track = byte(0x840a0534);
+    if (track < kTracksSelectable) current_track = static_cast<u8>(track);
+}
 void change_setting(u32 setting, i32 direction) {
     if (setting == kSettingEnable) {
-        const i32 value = pattern_cc::enabled() ? 1 : 0;
+        const bool was = pattern_cc::enabled();
+        const i32 value = was ? 1 : 0;
         i32 next = value + direction;
         if (next < 0) next = 1;
         if (next > 1) next = 0;
         pattern_cc::set_enabled(next != 0);
+        if (was && !pattern_cc::enabled()) reset_launchpad();
         return;
     }
     u32 count = pattern_cc::kQuantizationChoices;
@@ -295,6 +320,10 @@ void node_translate(void* node, i32 x, i32 y) {
 void node_text(void* node, const char* text) {
     if (!node) return;
     stock<void(void*, const char*)>(kSetText)(node, text);
+}
+void node_text_color(void* node, u32 argb) {
+    if (!node || *reinterpret_cast<volatile u32*>(node) != kTextLeaf) return;
+    *reinterpret_cast<volatile u32*>(static_cast<unsigned char*>(node) + 0x68) = argb;
 }
 void* find_node(OverlayBase& base, const char* id) {
     return stock<void*(void*, const char*, u32)>(kFindNode)(&base, id, 1);
@@ -343,6 +372,8 @@ bool overlay_init() {
         overlay_failed = true;
         return false;
     }
+    node_text_color(right_values[0], kBlack);
+    node_text_color(right_values[1], kBlack);
     right_key_cursor = find_node(overlay_right, "key_cursor");
     right_value_cursor = find_node(overlay_right, "value_cursor");
     node_visible(right_key_cursor, true);
@@ -367,7 +398,9 @@ void draw_menu(void* screen) {
                 copy_text(labels[row], section_label(row), sizeof(labels[row]));
             }
             append_spaces(labels[row], sizeof(labels[row]), 8);
-            if (row < section_setting_count(menu_section)) {
+            if (direct_section(menu_section) && row == menu_section) {
+                setting_value(direct_setting(menu_section), values[row], sizeof(values[row]));
+            } else if (!direct_section(menu_section) && row < section_setting_count(menu_section)) {
                 const u32 setting = section_setting(menu_section, row);
                 append_text(labels[row], sizeof(labels[row]), setting_label(setting));
                 setting_value(setting, values[row], sizeof(values[row]));
@@ -382,28 +415,44 @@ void draw_menu(void* screen) {
         node_text(left_groups[section], section_label(section));
     }
     const u32 rows = section_setting_count(menu_section);
-    for (u32 row = 0; row < 2; ++row) {
-        if (row < rows) {
-            const u32 setting = section_setting(menu_section, row);
-            char value[24] = {};
-            setting_value(setting, value, sizeof(value));
-            node_visible(right_keys[row], true);
-            node_visible(right_values[row], true);
-            node_text(right_keys[row], setting_label(setting));
-            node_text(right_values[row], value);
-        } else {
+    if (direct_section(menu_section)) {
+        char value[24] = {};
+        setting_value(direct_setting(menu_section), value, sizeof(value));
+        for (u32 row = 0; row < 2; ++row) {
             node_visible(right_keys[row], false);
-            node_visible(right_values[row], false);
             node_text(right_keys[row], "");
-            node_text(right_values[row], "");
+            node_visible(right_values[row], row == 0);
+            node_text(right_values[row], row == 0 ? value : "");
         }
+        node_visible(left_cursor, true);
+        node_visible(right_key_cursor, false);
+        node_visible(right_value_cursor, true);
+        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
+        node_translate(right_value_cursor, 0, 0);
+    } else {
+        for (u32 row = 0; row < 2; ++row) {
+            if (row < rows) {
+                const u32 setting = section_setting(menu_section, row);
+                char value[24] = {};
+                setting_value(setting, value, sizeof(value));
+                node_visible(right_keys[row], true);
+                node_visible(right_values[row], true);
+                node_text(right_keys[row], setting_label(setting));
+                node_text(right_values[row], value);
+            } else {
+                node_visible(right_keys[row], false);
+                node_visible(right_values[row], false);
+                node_text(right_keys[row], "");
+                node_text(right_values[row], "");
+            }
+        }
+        node_visible(left_cursor, true);
+        node_visible(right_key_cursor, true);
+        node_visible(right_value_cursor, true);
+        node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
+        node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
+        node_translate(right_value_cursor, 0, static_cast<i32>(menu_row) * 20);
     }
-    node_visible(left_cursor, true);
-    node_visible(right_key_cursor, true);
-    node_visible(right_value_cursor, true);
-    node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
-    node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
-    node_translate(right_value_cursor, 0, static_cast<i32>(menu_row) * 20);
     stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_left, 0);
     stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_right, 0);
 }
@@ -424,6 +473,19 @@ bool drum_track() {
     // Drumline/drum synth (4) engine IDs.
     const u32 engine = track_engine(current_track);
     return stock<u32(u32)>(0x8d5b79f0)(engine) != 0;
+}
+
+bool enabled() { return pattern_cc::enabled(); }
+
+u32 brain_note(u32 track, u32 note, const void* flags) {
+    // Stock's Brain map (8d58c250) snaps live notes to the Brain scale. Drum
+    // tracks play non-tonal sample notes, so with Launch XY on the drum sample
+    // notes stay chromatic; every other note takes stock's map unchanged.
+    if (pattern_cc::enabled() && track < pattern_cc::kTracks) {
+        const u32 engine = stock<u32(u32)>(0x8d58781c)(track);
+        if (stock<u32(u32)>(0x8d5b79f0)(engine) != 0) return note & 0xffu;
+    }
+    return stock<u32(u32, u32, const void*)>(0x8d58c250)(track, note, flags);
 }
 
 u32 note_on(u8* record) {
@@ -688,6 +750,8 @@ u32 fake_turn(void*, u32 encoder, const u32* event) {
             if (row >= static_cast<i32>(count)) row = 0;
             menu_row = static_cast<u8>(row);
         }
+    } else if (direct_section(menu_section)) {
+        change_setting(direct_setting(menu_section), direction);
     } else {
         const u32 count = section_setting_count(menu_section);
         if (menu_row < count) change_setting(section_setting(menu_section, menu_row), direction);
@@ -808,6 +872,18 @@ opxy::u32 sdk_pattern_notes_selected_track() {
 
 opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up) {
     return opxy::platform::pattern_notes::key_state(column, row_up);
+}
+
+opxy::u32 sdk_pattern_notes_enabled() {
+    return opxy::platform::pattern_notes::enabled() ? 1u : 0u;
+}
+
+opxy::u32 sdk_pattern_notes_brain_start(opxy::u32 track, opxy::u32 note, const void* flags) {
+    return opxy::platform::pattern_notes::brain_note(track, note, flags);
+}
+
+opxy::u32 sdk_pattern_notes_brain_remap(opxy::u32 track, opxy::u32 note, const void* flags) {
+    return opxy::platform::pattern_notes::brain_note(track, note, flags);
 }
 
 void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed) {

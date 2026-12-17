@@ -3036,6 +3036,28 @@
     },
     {
       "kind": "hook",
+      "name": "Brain note map on note start: drum-track sample notes stay chromatic",
+      "address": "0x8d595c26",
+      "file_offset": "0x1cce82",
+      "length": 4,
+      "before": "ffe315b3",
+      "symbol": "sdk_pattern_notes_brain_start_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "Brain held-note remap: drum-track sample notes stay chromatic",
+      "address": "0x8d58c4fc",
+      "file_offset": "0x1c3758",
+      "length": 4,
+      "before": "ffe3aafe",
+      "symbol": "sdk_pattern_notes_brain_remap_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
       "name": "Master EQ audio call: selected stereo processor",
       "address": "0x8d511b80",
       "file_offset": "0x148ddc",

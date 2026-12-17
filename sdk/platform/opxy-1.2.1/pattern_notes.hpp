@@ -208,6 +208,8 @@ u32 selected_track();
 u32 key_state(u32 column, u32 row_up);
 u32 key_octave();
 bool drum_track();
+bool enabled();
+u32 brain_note(u32 track, u32 note, const void* flags);
 
 // The COM-screen inline menu state and controls (called by the extension and
 // the stock hooks): dark grey (encoder 0) scrolls sections, mid grey

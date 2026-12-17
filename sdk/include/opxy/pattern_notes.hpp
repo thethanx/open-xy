@@ -9,6 +9,9 @@
 // pad state, and drive the inline Launch XY options menu on the COM screen.
 namespace opxy { namespace pattern_notes {
 
+// Launch XY on or off (the enable setting). Off, the extension blanks LEDs.
+u32 enabled() __asm__("sdk_pattern_notes_enabled");
+
 u32 page() __asm__("sdk_pattern_notes_page");
 void set_page(u32 value) __asm__("sdk_pattern_notes_set_page");
 

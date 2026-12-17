@@ -1233,7 +1233,7 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds nine sites, of eight and four bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds eleven sites, of eight and four bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
@@ -1241,11 +1241,13 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
 | `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
 | `8d52ac8e` | COM screen frame `8d52ac50`, replacing its screen draw `R0 = R7; R1 = 0; CALL 8d51fe1c` | `sdk_pattern_notes_com_screen_hook`: skips the COM screen draw while the Launch XY menu is open, otherwise calls stock's `8d51fe1c(screen, 0)` |
-| `8d52ac96` | COM screen frame `8d52ac50`, replacing its row-widget draw `R0 = [P4+0x70]; CALL 8d56abcc` | `sdk_pattern_notes_com_rows_hook`: while the Launch XY menu is open, skips the COM row widget and draws two private page-zero prefs objects: `prefs_left_menu.svg` (`cursor`, `group1`..`group3` with `Enable`, `Quantize`, `Keys mode`) and `prefs_generic.svg` (`key1`/`key2`, `value1`/`value2`, `key_cursor`, `value_cursor`), hiding all unused rows, placeholders and bars; otherwise calls stock's `8d56abcc(widget)` |
+| `8d52ac96` | COM screen frame `8d52ac50`, replacing its row-widget draw `R0 = [P4+0x70]; CALL 8d56abcc` | `sdk_pattern_notes_com_rows_hook`: while the Launch XY menu is open, skips the COM row widget and draws two private page-zero prefs objects: `prefs_left_menu.svg` (`cursor`, `group1`..`group3` with `enable`, `quantize`, `keys mode`) and `prefs_generic.svg` (`key1`/`key2`, `value1`/`value2`, `key_cursor`, `value_cursor`), hiding all unused rows, placeholders and bars. Enable and quantize show only their value box in black text; keys mode shows `root note` and `scale` rows; otherwise calls stock's `8d56abcc(widget)` |
 | `8c0b5b30` | GUI key press dispatch `8c0b5b10`, replacing its call of the top-controller getter `8c0944b0` (`R7` is the key event record, key number at word 0) | `sdk_pattern_notes_press_controller_hook`: returns the stock top controller, or the fake menu controller while the Launch XY menu is open on the COM screen (or for key 13 to open it). While open, M1 and encoder clicks 10..13 stay with the menu; any other key closes it and returns the stock controller so a track or mode key works |
 | `8c0b5b8c` | GUI shifted key press dispatch `8c0b5b80`, replacing its call of `8c0944b0` | `sdk_pattern_notes_shift_controller_hook`: as the key press hook; the fake shift callback closes on M1 or opens on key 13, and other keys close and reach stock |
 | `8c0b5bc8` | GUI key release dispatch, replacing its call of `8c0944b0` (`R7` is the key number) | `sdk_pattern_notes_release_controller_hook`: as the key press hook; the fake release callback only clears a swallowed M1 or encoder 4 release and ignores every other key |
-| `8c0b5c64` | GUI encoder turn dispatch, replacing its call of `8c0944b0` (`R7` is the shifted encoder 0..7, `R6` the event) | `sdk_pattern_notes_encoder_controller_hook`: while the menu is open on COM, returns the fake controller. The fake turn maps the shifted encoder to raw 0..3 and uses `event[1]` signed detents: 0 scrolls sections, 1 scrolls settings and 2 or 3 change the selected setting's value. Every turn is consumed so stock values cannot change |
+| `8c0b5c64` | GUI encoder turn dispatch, replacing its call of `8c0944b0` (`R7` is the shifted encoder 0..7, `R6` the event) | `sdk_pattern_notes_encoder_controller_hook`: while the menu is open on COM, returns the fake controller. The fake turn maps the shifted encoder to raw 0..3 and uses `event[1]` signed detents: 0 scrolls sections, 1 scrolls the keys mode rows and 2 or 3 change the selected value directly for enable and quantize (or the selected keys mode row). Every turn is consumed so stock values cannot change |
+| `8d595c26` | note-start path's call of stock's Brain note map `8d58c250(track, pitch, flags)` (`R0` track, `R1` pitch, `R2` flags) | `sdk_pattern_notes_brain_start_hook`: calls `sdk_pattern_notes_brain_start`, which returns the pitch unchanged when Launch XY is on and the track's engine passes stock's drum predicate `8d5b79f0`; every other note calls stock's `8d58c250` |
+| `8d58c4fc` | per-tick held-note remap's call of stock's Brain note map `8d58c250(track, pitch, flags)` | `sdk_pattern_notes_brain_remap_hook`: as the note-start hook, so held drum sample notes stay chromatic while Launch XY is on |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
@@ -1299,8 +1301,8 @@ Session (95) and Keys (97) select modes 0 and 1. The right column CC 19 to 89 se
 CC 91/92 select the page in Pattern view or shift the Keys octave. Stock's handler table for CC 91 to
 97 holds empty returns, and the handler still runs so every control change, the `pattern_cc` hook
 included, sees it unchanged. The page, mode and track are one byte each; the capability exports
-`sdk_pattern_notes_page`, `set_page`, `mode`, `set_mode`, `selected_track` and `key_state` (declared in
-`<opxy/pattern_notes.hpp>`) for extensions.
+`sdk_pattern_notes_enabled`, `page`, `set_page`, `mode`, `set_mode`, `selected_track` and `key_state`
+(declared in `<opxy/pattern_notes.hpp>`) for extensions.
 
 Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 2:
 version byte, Launch XY, quantization, root, scale and a checksum; version 1 files are read and migrated
@@ -1315,13 +1317,15 @@ mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc
 the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
 click (key 13) opens the stock-style Launch XY menu with `prefs_left_menu.svg` and `prefs_generic.svg`.
-The left column has `Enable`, `Quantize` and `Keys mode` (dark grey encoder, 0), the middle column has
-the selected section's setting (mid grey encoder, 1), and the third column its value (light grey or white
-encoder, 2 or 3). Stock's outline cursor, dark key box and light value box mark the selection; there are
-no asterisks and unused SVG placeholders are blanked and hidden. M1 or a second encoder 4 click closes
-the menu; another key closes it and reaches stock so track and mode keys work. The public
-`sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` remain; when the menu is closed
-the stock COM and System menus keep stock behavior.
+The left column has `enable`, `quantize` and `keys mode` (dark grey encoder, 0). Enable and quantize
+change their value directly with the light grey or white encoder (2 or 3) and show only the value box in
+black text. Keys mode uses the mid grey encoder (1) to select `root note` or `scale` and the light grey
+or white encoder to change its value. Stock's outline cursor, dark key box and light value box mark the
+selection; there are no asterisks and unused SVG placeholders are blanked and hidden. Turning enable off
+releases held notes, resets page, mode and octave, and the extension blanks every Launchpad LED. M1 or a
+second encoder 4 click closes the menu; another key closes it and reaches stock so track and mode keys
+work. The public `sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` remain; when the
+menu is closed the stock COM and System menus keep stock behavior.
 
 
 ## Sample engines

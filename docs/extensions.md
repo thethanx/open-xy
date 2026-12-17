@@ -530,7 +530,10 @@ scale), root falls back to C and scale to chromatic. On a drum track (stock's dr
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
 4-column by 3-row group for the first 12 percussion punch-in FX (MIDI notes 53
 to 64 on the punch-in FX track, track 9). All other grid cells on a drum track
-are dark and play nothing. `key_state(column, row_up)` returns bit 0 in range,
+are dark and play nothing. While Launch XY is on, the two stock Brain note map
+calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
+the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
+are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad and bit 4 punch-in FX pad
 for LED feedback.
 
@@ -539,15 +542,16 @@ for LED feedback.
 On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens a Launch
 XY menu built like the stock System and Devices menus:
 
-- **Column 1, sections** (dark grey encoder, encoder 0): `Enable`, `Quantize`
-  and `Keys mode`, selected by the outline cursor of stock's
+- **Column 1, sections** (dark grey encoder, encoder 0): `enable`, `quantize`
+  and `keys mode`, selected by the outline cursor of stock's
   `prefs_left_menu.svg`.
-- **Column 2, settings** (mid grey encoder, encoder 1): under `Enable`,
-  `Enable`; under `Quantize`, `Quantize`; under `Keys mode`, `root note` then
-  `scale`. The dark key box of stock's `prefs_generic.svg` marks the row.
-- **Column 3, values** (light grey or white encoder, encoders 2 and 3): the
-  selected setting's value, marked by the light value box. Turn right for the
-  next value and left for the previous value.
+- **Enable and quantize**: no submenu; the light grey or white encoder (encoders
+  2 and 3) changes the value directly. The value box of stock's
+  `prefs_generic.svg` shows the value in black text.
+- **Keys mode settings** (mid grey encoder, encoder 1): `root note` then
+  `scale`, marked by the dark key box. The light grey or white encoder changes
+  the selected value, shown in black text in the light value box. Turn right
+  for the next value and left for the previous value.
 
 There are no asterisks: the stock left outline box, right dark key box and
 right light value box show the selection. Unused rows and SVG placeholders are
@@ -555,10 +559,12 @@ hidden and blanked, so no extra `key` or `value` text appears.
 
 The values are:
 
-- **Enable**: Launch XY on or off. On (the default), pad notes, the top
+- **enable**: Launch XY on or off. On (the default), pad notes, the top
   controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
-  notes reach the instrument and those controls change nothing.
-- **Quantize**: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
+  notes reach the instrument and those controls change nothing. Turning it off
+  releases held notes, resets page, mode and octave, and blanks the Launchpad
+  LEDs.
+- **quantize**: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
   `pat end` (default `1/32`). `off` turns launch quantization off entirely and
   starts launches immediately, stopped or playing.
 - **root note**: `C` to `B` and `brain` (default `C`).
