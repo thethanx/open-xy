@@ -138,6 +138,20 @@ int main() {
         require(!pn::drum_cell(6, 0, note) && !pn::drum_cell(0, 4, note),
                 "a cell outside the drum box was taken");
     }
+    // Punch-in FX pads are MIDI 53 to 64 in a 4-column by 3-row group at the
+    // top left, row by row from the top.
+    for (u32 row = 0; row < pn::kPunchRows; ++row)
+        for (u32 column = 0; column < pn::kPunchColumns; ++column) {
+            u32 note = 0;
+            require(pn::punch_cell(column, 7 - row, note) && note == 53 + row * 4 + column,
+                    "a punch-in cell named the wrong note");
+        }
+    {
+        u32 note = 0;
+        require(!pn::punch_cell(4, 7, note) && !pn::punch_cell(0, 4, note) &&
+                !pn::punch_cell(0, 8, note),
+                "a cell outside the punch-in group was taken");
+    }
     require(pn::key_note(8, 0, 0, pn::kChromatic) == 0xffffffffu, "a column outside was taken");
     require(pn::key_note(0, 0, 12, pn::kChromatic) == 0xffffffffu, "root brain is not a pitch class");
     require(pn::key_note(0, 0, 0, 3) == 0xffffffffu, "a scale outside was taken");

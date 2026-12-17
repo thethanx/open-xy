@@ -23,7 +23,8 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 
 // Keys mode LED state for a pad at column 0..7 and row_up 0..7 (0 bottom):
 // bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
-// bit 3 = drum pad (bottom-left 6x4 box on a drum track).
+// bit 3 = drum pad (bottom-left 6x4 box on a drum track),
+// bit 4 = punch-in FX pad (top-left 4x3 group on a drum track).
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 
 // Call from queued_control with every queued key: on the COM screen, encoder 4

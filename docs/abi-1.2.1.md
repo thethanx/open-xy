@@ -1276,7 +1276,13 @@ press (clamped to MIDI 0 to 127). Root `brain` and scale `brain` read the Brain'
 (`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and +8) exactly as `live_input_menu.cpp`
 does; if unavailable they fall back to C and chromatic. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
-bottom-left 6-column by 4-row box to MIDI notes 53 to 76 and silences other cells.
+bottom-left 6-column by 4-row box to MIDI notes 53 to 76 and silences other cells, except its
+top-left 4-column by 3-row group, which maps to the first 12 percussion punch-in FX (MIDI 53 to
+64, row by row from the top) and returns track 9 (the punch-in FX track) from the note-on hook so
+stock's note handler takes its non-selected path to `8d594278` with track 9, as MIDI channel 10
+does. The release hook returns track 9 for those pads and clears flag bit 0; the per-pad held
+table also records which held notes are punch-in notes, so `release_held_notes` releases them on
+track 9 when the track changes. `key_state` sets bit 4 for a punch-in FX pad.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
 receives the record pointer in R0. Value 0 is the button release and keeps the mode, page and track.

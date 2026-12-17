@@ -521,9 +521,11 @@ first word is the root pitch class and the third is the scale family (0 major,
 scale to chromatic. On a drum track (stock's drum predicate
 `8d5b79f0` is true for the selected track's engine from `track_engine`; engine
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
-6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76. All other grid
-cells on a drum track are dark and play nothing. `key_state(column, row_up)`
-returns bit 0 in range, bit 1 root pitch class, bit 2 held and bit 3 drum pad
+6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
+4-column by 3-row group for the first 12 percussion punch-in FX (MIDI notes 53
+to 64 on the punch-in FX track, track 9). All other grid cells on a drum track
+are dark and play nothing. `key_state(column, row_up)` returns bit 0 in range,
+bit 1 root pitch class, bit 2 held, bit 3 drum pad and bit 4 punch-in FX pad
 for LED feedback.
 
 ### Launch XY options

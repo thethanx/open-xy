@@ -122,6 +122,17 @@ inline bool drum_cell(u32 column, u32 row_up, u32& note) {
     return true;
 }
 
+// The first 12 percussion punch-in FX are MIDI 53 to 64 on the punch-in FX
+// track (track 9, 0-based). On a drum track they sit in a 4-column by 3-row
+// group at the top-left of the grid, row by row from the top.
+const u32 kPunchInTrack = 9, kPunchFirstNote = 53, kPunchNotes = 12,
+          kPunchColumns = 4, kPunchRows = 3;
+inline bool punch_cell(u32 column, u32 row_up, u32& note) {
+    if (column >= kPunchColumns || row_up < 8 - kPunchRows || row_up >= 8) return false;
+    note = kPunchFirstNote + (8 - 1 - row_up) * kPunchColumns + column;
+    return true;
+}
+
 // Stock's scene flag byte marks a muted track with this bit; stock's own mute
 // setter writes exactly 2 when muted and 0 when unmuted.
 const u32 kMuteFlag = 0x02;
@@ -133,14 +144,16 @@ inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
 // pattern it toggles the track's mute, if it is the create pad it creates and
 // launches the next pattern, otherwise it queues a launch on the current page.
 // In Keys mode the grid note is mapped to its key note (or drum note on a drum
-// track) and passed to stock's normal note path on the selected track. Any
-// other message is left as it came. Returns the stock channel/track to use.
+// track) and passed to stock's normal note path on the selected track. A drum
+// track's top-left 4x3 group maps to the first 12 punch-in FX (MIDI 53 to 64)
+// on the punch-in FX track (track 9). Any other message is left as it came.
+// Returns the stock channel/track to use.
 u32 note_on(u8* record);
 u32 note_off(u8* record);
 
 // The current pad page (0 or 1), view mode (0 Pattern view, 1 Keys mode), the
 // selected track (0..7), and the Keys pad LED state: bit 0 in range, bit 1
-// root pitch class, bit 2 held, bit 3 drum pad.
+// root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad.
 u32 page();
 void set_page(u32 value);
 u32 mode();

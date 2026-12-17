@@ -8,7 +8,8 @@
 // notes by octaves. The right column (CC 19..89) selects track 1 to 8, the top
 // button (89) being track 1. Session selects Pattern view and Keys selects Keys
 // mode, an isomorphic 8x8 note grid; on a drum track the bottom-left 6x4 box
-// plays the 24 drum sample notes.
+// plays the 24 drum sample notes and the top-left 4x3 group triggers the first
+// 12 percussion punch-in FX on the punch-in FX track (track 9).
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -59,8 +60,10 @@ volatile u8 current_page;
 volatile u8 current_mode;
 volatile u8 current_track;
 volatile i8 key_octave_value;
-// Mapped MIDI note held by each pad (index row_up * 8 + column), 0 when none.
+// Mapped MIDI note held by each pad (index row_up * 8 + column), 0 when none,
+// and whether it is a punch-in FX note on the punch-in FX track.
 volatile u8 held[kPads];
+volatile u8 held_punch[kPads];
 const u32 kProject = 0x840a0524;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6, kFlagsOffset = 16;
 const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
@@ -78,6 +81,7 @@ const u32 kBrainResolved = 0x860bf520;
 // the old track before a track change, while the old track is still selected.
 const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
+volatile u8 releasing_track;
 
 // The inline menu uses stock's COM four-row renderer and row selector.
 const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
@@ -267,9 +271,13 @@ u32 note_on(u8* record) {
         return current_track;
     }
     if (current_mode == kModeKeys) {
-        u32 mapped;
+        u32 mapped, track = current_track;
+        bool punch = false;
         if (drum_track()) {
-            if (!drum_cell(column, row_up, mapped)) {
+            if (punch_cell(column, row_up, mapped)) {
+                punch = true;
+                track = kPunchInTrack;
+            } else if (!drum_cell(column, row_up, mapped)) {
                 record[2] = 0;
                 record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
                 return current_track;
@@ -284,7 +292,8 @@ u32 note_on(u8* record) {
         }
         record[1] = static_cast<u8>(mapped);
         held[pad] = static_cast<u8>(mapped);
-        return current_track;
+        held_punch[pad] = punch ? 1u : 0u;
+        return track;
     }
     // Pattern view: silence the pad note.
     record[2] = 0;
@@ -318,14 +327,22 @@ u32 note_off(u8* record) {
     // stock's note-on handler passes that same record to the release handler.
     const bool release = record[0] == 0x80 || (record[0] == 0x90 && record[2] == 0);
     if (!release) return stock_channel(record);
-    if (releasing_held) return current_track;
+    if (releasing_held) return releasing_track;
     u32 column, row_up;
     if (!grid_cell(record[1], column, row_up)) return stock_channel(record);
     const u32 pad = pad_index(column, row_up);
     const u8 mapped = held[pad];
+    bool punch = false;
     if (mapped) {
         record[1] = mapped;
+        punch = held_punch[pad] != 0;
         held[pad] = 0;
+        held_punch[pad] = 0;
+    }
+    if (punch) {
+        // Release a punch-in FX note on the punch-in FX track (track 9).
+        record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+        return kPunchInTrack;
     }
     // Keep the selected-track path so the stub sets P1 to 840a0534, as
     // stock's 8d58e2fa does for a track-routed record.
@@ -350,13 +367,16 @@ u32 selected_track() { return current_track; }
 void release_held_notes() {
     u8 record[0x14] = {};
     record[0] = 0x80;
-    record[0x11] = 1;
     releasing_held = true;
     for (u32 i = 0; i < kPads; ++i) {
         const u8 mapped = held[i];
         if (!mapped) continue;
+        const bool punch = held_punch[i] != 0;
         held[i] = 0;
+        held_punch[i] = 0;
         record[1] = mapped;
+        record[0x11] = punch ? 0 : 1;
+        releasing_track = punch ? kPunchInTrack : current_track;
         stock<void(u8*)>(kNoteOffHandler)(record);
     }
     releasing_held = false;
@@ -376,6 +396,11 @@ u32 key_state(u32 column, u32 row_up) {
     const u32 pad = pad_index(column, row_up);
     if (drum_track()) {
         u32 note;
+        if (punch_cell(column, row_up, note)) {
+            u32 state = 1u | 16u;
+            if (held[pad]) state |= 4u;
+            return state;
+        }
         if (!drum_cell(column, row_up, note)) return 0;
         u32 state = 1u | 8u;
         if (held[pad]) state |= 4u;
