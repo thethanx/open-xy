@@ -21,6 +21,7 @@ void sdk_extensions_live_note_on(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opx
     __asm__("sdk_extensions_live_note_on");
 void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32,
     const void*) __asm__("sdk_extensions_live_note_off");
+opxy::u32 sdk_pattern_cc_queued(opxy::u32 track) __asm__("sdk_pattern_cc_queued");
 }
 
 namespace opxy { namespace platform {
@@ -113,6 +114,7 @@ void clear_grid(extensions::Grid& grid) {
         grid.current[t] = 0;
         grid.muted[t] = 0;
         grid.counts[t] = 0;
+        grid.queued[t] = 0;
         for (u32 p = 0; p < 16; ++p) grid.notes[t][p] = 0;
     }
 }
@@ -131,6 +133,7 @@ void extension_grid(extensions::Grid& grid) {
     for (u32 t = 0; t < 16; ++t) {
         grid.current[t] = static_cast<u8>(byte(live + t));
         grid.muted[t] = (byte(live + kFlagsOffset + t) & 0x02) ? 1 : 0;
+        grid.queued[t] = static_cast<u8>(sdk_pattern_cc_queued(t));
     }
     const u32 generation = word(kGeneration);
     const u32 change = word(kChange);

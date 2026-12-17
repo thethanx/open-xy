@@ -1514,6 +1514,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['aux'] = dict.fromkeys(('sdk_aux_startup', 'sdk_aux_machine_menu', 'sdk_aux_machine_turn'), 'kit_absent')
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
+        # The extension grid asks pattern_cc for queued launches: none without it.
+        fallbacks['pattern_cc'] = {'sdk_pattern_cc_queued': 'kit_absent'}
     if 'extensions' in services or 'aux_menu' in services:
         fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',
                                                 'sdk_live_input_rendered', 'sdk_live_input_turn',

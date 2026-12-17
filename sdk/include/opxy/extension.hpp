@@ -35,6 +35,8 @@ struct Grid {
     u8 counts[16];
     // 1 when the pattern holds notes, 0 when it is empty or the track does not hold it.
     u8 notes[16][16];
+    // The pattern queued for the track as index + 1, or 0 when none waits.
+    u8 queued[16];
 };
 struct Context { RecordingContext recording; bool playing; Grid grid; Transport transport; };
 struct Note { i32 position; u32 length; u8 pitch, velocity; };

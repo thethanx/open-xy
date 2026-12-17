@@ -371,7 +371,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or toggles the current pattern's mute, and is not played by the track ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or toggles the current pattern's mute, and is not played by the track; Launch XY options select the mode and launch quantization ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -472,10 +472,11 @@ value `page * 8 + r` (0 to 15). The grid notes are 11 to 18 on the bottom row
 and 81 to 88 on the top row, on channel 1.
 
 The top arrows, channel 1 CC 91 (up) and CC 92 (down) with a nonzero value,
-select page 1 (patterns 9 to 16) and page 0 (patterns 1 to 8). Value 0 is the
-button release and keeps the page. The page starts at 0. `<opxy/pattern_notes.hpp>`
-gives an extension `opxy::pattern_notes::page()` and `set_page(page)` to show
-the page and reset it; the Launchpad extension resets it to 0 at connect.
+select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16): up is patterns
+1 to 8 and down is 9 to 16. Value 0 is the button release and keeps the page.
+The page starts at 0. `<opxy/pattern_notes.hpp>` gives an extension
+`opxy::pattern_notes::page()` and `set_page(page)` to show the page and reset
+it; the Launchpad extension resets it to 0 at connect.
 
 The note is silenced: stock's note-on handler sees velocity 0, takes its release
 path and finds no held note, so the track plays no regular MIDI note. Messages
@@ -491,7 +492,36 @@ unmuted). The capability calls stock's mute setter `8d5934fc`, the same call
 stock's CC 9 handler makes, which writes the flag (`8d585394`) and publishes the
 mute state to the audio side (`8d4dc8d2`). Press the same pad again to unmute.
 The screen and transport do not move. `Context::grid.muted[track]` is 1 while
-the track is muted in the current scene.
+the track is muted in the current scene. When a new pattern launches on that
+track, the same setter clears its mute (`0`) after the paste.
+
+### Launch XY options
+
+On the COM screen (`kScreen` 13), an encoder 4 click opens a stock selector
+titled "launch xy" with two rows:
+
+- **launch xy: on/off** toggles Launch XY. On (the default), pad notes, the top
+  arrows and CC 108 to 123 use the Launch XY mode. Off, MIDI behaves as stock:
+  pad notes reach the instrument and arrows and CC 108 to 123 change nothing.
+- **launch quant** opens the launch quantization choices: `1/32`, `1/16`,
+  `1/8`, `1/4`, `1/2`, `1 bar` and `pattern end` (default `1/32`).
+
+The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 1). A
+launch follows the selected quantization. For a note division (`1/32` to `1 bar`)
+the switch waits for the next boundary of that division in the 96-per-quarter
+transport clock, so `1/4` launches on the next quarter note. `pattern end`
+waits for the track's current pattern to wrap and play in full before the new
+pattern starts. A launch pressed while stopped starts at once. Each track keeps
+its own queued pattern; pressing another pattern on the same track replaces it.
+`Context::grid.queued[track]` is the queued pattern index plus 1, or 0 when
+none waits. `<opxy/pattern_notes.hpp>` exports `settings_key(key, pressed)` for
+a `queued_control` callback and `settings_poll()` for the update callback that
+reopens the selector after a choice. Stock's modal selector owns the screen; it
+needs a free browser and is not available on the browser screen (`kScreen` 9).
+
+The Launchpad LEDs show a playing pattern solid green (`status 0x90`), a queued
+pattern pulsing green (`status 0x92`), a muted current pattern red, patterns with
+notes light blue and empty patterns dim white.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:
@@ -503,12 +533,13 @@ extension turns on both:
  "motion": true}
 ```
 
-Every MIDI input that delivers a channel 1 note-on in the grid range is taken,
-and any channel 1 CC 91 or CC 92 with a nonzero value changes the page, not only
-the Launchpad: while the capability is on, a keyboard on channel 1 cannot play
-notes 11 to 88. Off, its two sites keep stock's bytes and its units
-(`pattern_notes`, `pattern_notes_hooks`) are not linked. The sites, and why they
-are where they are, are in [the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).
+While Launch XY is on, every MIDI input that delivers a channel 1 note-on in the
+grid range is taken, and any channel 1 CC 91 or CC 92 with a nonzero value changes
+the page, not only the Launchpad: a keyboard on channel 1 cannot play notes 11
+to 88. With Launch XY off, notes and arrows behave as stock. Off, its two sites
+keep stock's bytes and its units (`pattern_notes`, `pattern_notes_hooks`) are not
+linked. The sites, and why they are where they are, are in
+[the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).
 OS 1.2.1 only.
 
 ## Master processor

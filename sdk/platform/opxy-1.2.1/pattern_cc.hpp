@@ -2,8 +2,8 @@
 #include <opxy/types.hpp>
 
 // The pattern_cc capability: CC 108 to 123 play pattern 1 to 16 on track 1 to 16.
-// Stock's control-change handler queues one request on the MIDI task, and the
-// controller update pastes it. A value above the track's pattern count is
+// Stock's control-change handler queues requests on the MIDI task, and the
+// controller update pastes them. A value above the track's pattern count is
 // ignored, because stock's paste would clamp it to the last pattern instead.
 namespace opxy { namespace platform { namespace pattern_cc {
 
@@ -11,7 +11,32 @@ namespace opxy { namespace platform { namespace pattern_cc {
 // pattern 16. Stock acts on no CC above 107, so it leaves these alone.
 const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;
 
-// What a message asks for: a track from 0 to 15 and a pattern from 0 to 15.
+// Launch XY settings, stored in user/launchpad.cfg. Launch quantization is in
+// 96-per-quarter transport ticks, except pattern end, which waits for the
+// track's current pattern to finish.
+enum Quantization {
+    kQuant32 = 0, kQuant16, kQuant8, kQuant4, kQuant2, kQuantBar, kQuantPatternEnd,
+    kQuantizationChoices
+};
+inline u32 quantum_ticks(u32 quantization) {
+    switch (quantization) {
+        case kQuant32: return 12;
+        case kQuant16: return 24;
+        case kQuant8: return 48;
+        case kQuant4: return 96;
+        case kQuant2: return 192;
+        case kQuantBar: return 384;
+        default: return 0;
+    }
+}
+inline bool valid_quantization(u32 quantization) { return quantization < kQuantizationChoices; }
+// The next grid line after a tick (strictly after it), or 0 for pattern end.
+inline u32 next_tick(u32 tick, u32 quantum) {
+    if (!quantum) return 0;
+    return (tick / quantum + 1u) * quantum;
+}
+
+// What a message or pad asks for: a track from 0 to 15 and a pattern from 0 to 15.
 struct Request {
     u32 track, index;
 };
@@ -30,10 +55,21 @@ inline bool request_for(u32 number, u32 value, Request& out) {
 // paste would not refuse it, it would clamp to the last pattern.
 inline bool holds(u32 index, u32 count) { return index < count; }
 
+// Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
+// selected division. Off, MIDI behaves as stock. Default on, 1/32 note.
+bool enabled();
+void set_enabled(bool on);
+u32 quantization();
+void set_quantization(u32 value);
+
+// The pattern queued for a track as index + 1, or 0 when none waits.
+u32 queued(u32 track);
+
 // A control change arrived (MIDI task). Queues a launch and returns at once.
 void control_change(u32 number, u32 value);
 
-// One controller update (controller path). Pastes a queued launch, if any.
+// One controller update (controller path). Schedules and pastes launches whose
+// quantization boundary arrived.
 void controller_update(u32 controller);
 
 }}}

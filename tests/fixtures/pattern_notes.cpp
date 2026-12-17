@@ -51,10 +51,11 @@ int main() {
         require(!pn::request_for(81, page, track, pattern), "an invalid page was taken");
         require(track == 0x1234 && pattern == 0x5678, "an invalid page wrote an output");
     }
-    // Arrows: up selects page 1 and down page 0 on a press; a release (value
-    // 0) and every other control keep the page.
-    require(pn::page_after(pn::kArrowUp, 127, 0) == 1, "up arrow did not select page 1");
-    require(pn::page_after(pn::kArrowDown, 127, 1) == 0, "down arrow did not select page 0");
+    // Arrows: up selects page 0 (patterns 1 to 8) and down page 1 (patterns 9
+    // to 16) on a press; a release (value 0) and every other control keep the
+    // page.
+    require(pn::page_after(pn::kArrowUp, 127, 1) == 0, "up arrow did not select page 0");
+    require(pn::page_after(pn::kArrowDown, 127, 0) == 1, "down arrow did not select page 1");
     require(pn::page_after(pn::kArrowUp, 0, 0) == 0, "up arrow release changed the page");
     require(pn::page_after(pn::kArrowDown, 0, 1) == 1, "down arrow release changed the page");
     require(pn::page_after(93, 127, 0) == 0, "left arrow changed the page");

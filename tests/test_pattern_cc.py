@@ -95,8 +95,11 @@ class Profile(unittest.TestCase):
         source = (PLATFORM / 'pattern_cc.cpp').read_text(encoding='utf-8')
         # The MIDI task only queues; the paste runs on the controller path.
         self.assertIn('if (!request_for(number, value, request)) return;', source)
-        self.assertIn('if (!holds(pending_index, count(project, pending_track))) return;', source)
+        self.assertIn('if (!launch_enabled) return;', source)
+        self.assertIn('if (!holds(request.index, count(project, request.track))) continue;', source)
         self.assertIn('stock<void(const void*)>(kPaste)(record);', source)
+        # A new pattern clears that track's mute in the scene.
+        self.assertIn('if (muted) stock<void(u32, u32, u32)>(kMute)(controller, track, 0);', source)
 
 
 class OffUnlessAsked(unittest.TestCase):

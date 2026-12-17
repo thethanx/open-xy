@@ -6,6 +6,7 @@
 #include <extension_stock.cpp>
 #include <input_monitor_stock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
+extern "C" opxy::u32 sdk_pattern_cc_queued(opxy::u32) { return 0; }
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 

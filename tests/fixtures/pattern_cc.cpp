@@ -51,6 +51,23 @@ int main() {
     require(!pc::holds(3, 3), "a pattern above three was taken");
     require(!pc::holds(15, 3), "a pattern far above the count was taken");
     require(!pc::holds(0, 0), "a pattern on an empty track was taken");
+    // Launch quantization divisions in 96-per-quarter ticks, and the next
+    // grid line strictly after a tick.
+    require(pc::kQuantizationChoices == 7, "the quantization choices moved");
+    require(pc::quantum_ticks(pc::kQuant32) == 12, "1/32 is not 12 ticks");
+    require(pc::quantum_ticks(pc::kQuant16) == 24, "1/16 is not 24 ticks");
+    require(pc::quantum_ticks(pc::kQuant8) == 48, "1/8 is not 48 ticks");
+    require(pc::quantum_ticks(pc::kQuant4) == 96, "1/4 is not 96 ticks");
+    require(pc::quantum_ticks(pc::kQuant2) == 192, "1/2 is not 192 ticks");
+    require(pc::quantum_ticks(pc::kQuantBar) == 384, "1 bar is not 384 ticks");
+    require(pc::quantum_ticks(pc::kQuantPatternEnd) == 0, "pattern end is not special");
+    require(pc::valid_quantization(pc::kQuantPatternEnd), "pattern end was refused");
+    require(!pc::valid_quantization(pc::kQuantizationChoices), "a choice above the range was taken");
+    require(pc::next_tick(0, 12) == 12, "tick 0 did not wait for the next 1/32");
+    require(pc::next_tick(95, 96) == 96, "tick 95 did not wait for 1/4 at 96");
+    require(pc::next_tick(96, 96) == 192, "tick 96 did not wait for the next 1/4");
+    require(pc::next_tick(383, 384) == 384, "tick 383 did not wait for the next bar");
+    require(pc::next_tick(100, 0) == 0, "pattern end made a tick target");
     std::printf("ok\n");
     return 0;
 }

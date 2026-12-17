@@ -6,10 +6,11 @@
 // pad note names one track and one pattern, like a pattern_cc control change:
 // column c (0 to 7) is track c + 1, row r (0 to 7, top row first) is pattern
 // r + 1 on the current page. The top arrows (CC 91 up, CC 92 down) select page
-// 0 (patterns 1 to 8) or page 1 (patterns 9 to 16). The note itself is
-// silenced, so the track does not play it. A pad for the pattern already
-// current on its track toggles that track's mute in the current scene instead
-// of launching; pressing it again unmutes.
+// 0 (patterns 1 to 8) or page 1 (patterns 9 to 16): up is 1 to 8, down is 9 to
+// 16. The note itself is silenced, so the track does not play it. A pad for the
+// pattern already current on its track toggles that track's mute in the current
+// scene instead of launching; pressing it again unmutes. When Launch XY is off
+// in the options, notes and arrows pass through to stock unchanged.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -31,11 +32,12 @@ inline bool request_for(u32 note, u32 page, u32& track, u32& pattern) {
 }
 
 // The page an arrow control change selects. Value 0 is the button release and
-// keeps the page; the up arrow selects page 1 and the down arrow page 0.
+// keeps the page; the up arrow selects page 0 (patterns 1 to 8) and the down
+// arrow page 1 (patterns 9 to 16).
 inline u32 page_after(u32 number, u32 value, u32 current) {
     if (!value) return current;
-    if (number == kArrowUp) return 1;
-    if (number == kArrowDown) return 0;
+    if (number == kArrowUp) return 0;
+    if (number == kArrowDown) return 1;
     return current;
 }
 

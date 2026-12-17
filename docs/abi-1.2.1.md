@@ -1238,7 +1238,7 @@ bytes:
 | Site | Stock function | SDK |
 | --- | --- | --- |
 | `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, otherwise it queues a `pattern_cc` request on the current page |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 CC 91 (up) and CC 92 (down) with a nonzero value select page 1 (patterns 9 to 16) and page 0 (patterns 1 to 8), then calls stock's control-change handler with the same record |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 CC 91 (up) and CC 92 (down) with a nonzero value select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), then calls stock's control-change handler with the same record |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
@@ -1260,6 +1260,20 @@ table for CC 91 and CC 92 holds empty returns, and the handler still runs so eve
 `pattern_cc` hook included, sees it unchanged. The page is one byte, 0 at boot; the capability exports
 `sdk_pattern_notes_page` and `sdk_pattern_notes_set_page` (declared in `<opxy/pattern_notes.hpp>` as
 `opxy::pattern_notes::page` and `set_page`) for extensions to read and reset it.
+
+Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 1,
+bytes for Launch XY and quantization and a checksum) through stock's file API (`8fed0348`, `8fed0780`,
+`8fed05bc`, `8fed00ae`). Launch XY defaults on and Launch quantization defaults to `1/32` (12 ticks);
+the choices are 12, 24, 48, 96, 192, 384 ticks and `pattern end`. Off, `pattern_notes` leaves every
+record unchanged and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot
+ring; the controller update drains it, schedules one pending launch per track against `86bd0080` ticks
+(or the track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the
+track's mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)`
+returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
+`kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
+click (key 13) opens the stock selector from `pattern_notes.cpp`; the public `sdk_pattern_notes_settings_key`
+and `sdk_pattern_notes_settings_poll` (declared as `opxy::pattern_notes::settings_key` and
+`settings_poll`) drive it from a `queued_control` and update callback.
 
 
 ## Sample engines

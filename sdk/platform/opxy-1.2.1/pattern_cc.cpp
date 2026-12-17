@@ -2,13 +2,15 @@
 // control change selects a pattern on a track, so any controller that can send a
 // CC can call any existing pattern.
 //
-// The hook runs on the MIDI task, and stock's paste is a project edit, so the hook
-// only leaves one request behind and the paste runs from the controller update,
-// where stock runs the same paste.
+// The hook runs on the MIDI task, and stock's paste is a project edit, so the
+// hook only leaves a request in a bounded ring and the paste runs from the
+// controller update, where stock runs the same paste. The controller update also
+// holds the Launch XY settings and waits for the selected launch quantization
+// boundary (or for the track's current pattern to end for "pattern end").
 //
 // The paste is one 33-byte scene record: byte `track` is that track's pattern. On
 // the device the record changes, stock's current pattern follows it, and the
-// screen does not move.
+// screen does not move. A new pattern clears that track's mute in the scene.
 #include "pattern_cc.hpp"
 #include "stock.hpp"
 
@@ -18,6 +20,7 @@ void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value)
     __asm__("sdk_pattern_cc_control_change");
 void sdk_pattern_cc_controller_update(opxy::u32 controller)
     __asm__("sdk_pattern_cc_controller_update");
+opxy::u32 sdk_pattern_cc_queued(opxy::u32 track) __asm__("sdk_pattern_cc_queued");
 }
 
 namespace opxy { namespace platform { namespace pattern_cc {
@@ -25,51 +28,235 @@ namespace {
 const u32 kProject = 0x840a0524;
 const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6;
+const u32 kFlagsOffset = 16, kMuteFlag = 0x02;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
+const u32 kMute = 0x8d5934fc;
+const u32 kPatternLength = 0x8d586800, kPosition = 0x8d592a94;
+const u32 kTicks96 = 0x86bd0080, kPlaying = 0x860c9b39;
 
-// One request is enough: a controller repeats a press, and a second request
-// would only paste the same pattern twice. The MIDI task sets this flag last and
-// the controller path clears it first, so a request is never read half written.
-volatile bool waiting;
-u32 pending_track, pending_index;
+// Stock's own preference file API, as the input monitor uses it.
+const u32 kOpen = 0x8fed0348, kRead = 0x8fed05bc, kWrite = 0x8fed0780, kClose = 0x8fed00ae;
+const char kSettingsPath[] = "user/launchpad.cfg";
+
+// The MIDI task is the only producer of the ring and the controller path the
+// only consumer. Each slot is written fully before the head moves.
+const u32 kQueueSize = 32;
+struct Queued {
+    u8 track, index, playing, quantization;
+    u32 tick;
+};
+volatile Queued queue[kQueueSize];
+volatile u8 queue_head, queue_tail;
+
+// Controller-only scheduler state, one pending launch per track.
+struct Pending {
+    u8 active, index, mode, armed;
+    u32 target;
+    i32 last_position;
+};
+enum PendingMode { kImmediate = 0, kTimed = 1, kPatternEnd = 2 };
+Pending pending[kTracks];
+u32 pending_project;
+
+volatile bool settings_loaded;
+volatile u8 launch_enabled = 1;       // default: Launch XY on
+volatile u8 launch_quantization = 0;  // default: 1/32 note
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
 u32 count(u32 project, u32 track) { return word(block(project, track) + kPatterns * kPatternBytes); }
+bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
+
+void load_settings() {
+    if (settings_loaded) return;
+    settings_loaded = true;
+    u8 bytes[8];
+    void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
+    if (!file) return;
+    const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
+    stock<int(void*)>(kClose)(file);
+    if (got != sizeof(bytes)) return;
+    if (bytes[0] != 'O' || bytes[1] != 'X' || bytes[2] != 'L' || bytes[3] != 'P' || bytes[4] != 1) return;
+    if (bytes[5] > 1 || !valid_quantization(bytes[6])) return;
+    const u8 check = static_cast<u8>(bytes[5] ^ (bytes[6] * 17u) ^ 0x5au);
+    if (bytes[7] != check) return;
+    launch_enabled = bytes[5];
+    launch_quantization = bytes[6];
+}
+
+void save_settings() {
+    u8 bytes[8] = {'O', 'X', 'L', 'P', 1, launch_enabled, launch_quantization, 0};
+    bytes[7] = static_cast<u8>(bytes[5] ^ (bytes[6] * 17u) ^ 0x5au);
+    void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
+    if (!file) return;
+    stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
+    stock<int(void*)>(kClose)(file);
+}
+
+void clear_pending() {
+    for (u32 i = 0; i < kTracks; ++i) pending[i].active = 0;
+    pending_project = 0;
+}
 
 void launch(u32 controller, u32 project, u32 track, u32 index) {
     const u32 live = project + kSceneOffset + byte(project + kSceneByte) * kSceneBytes;
     if (byte(live + track) == index) return;  // already playing: no paste, no re-trigger
+    const bool muted = (byte(live + kFlagsOffset + track) & kMuteFlag) != 0;
     u8 record[kSceneBytes];
     for (u32 i = 0; i < kSceneBytes; ++i) record[i] = byte(live + i);
     record[track] = static_cast<u8>(index);
     stock<void(const void*)>(kPaste)(record);
+    // A new pattern on the track turns its mute off, as selecting the pattern
+    // itself does. Use stock's mute setter so the audio side follows at once.
+    if (muted) stock<void(u32, u32, u32)>(kMute)(controller, track, 0);
     stock<void(u32)>(kRefresh)(track);
     // The same refresh stock runs after pasting a pattern: publish sound, sample
     // assignments and sequencer iterators at the current clock time.
     stock<void(u32, u32)>(kPublish)(controller, track);
 }
+
+void schedule(const Queued& request) {
+    Pending& p = pending[request.track];
+    p.index = request.index;
+    p.armed = 0;
+    p.last_position = 0;
+    p.target = 0;
+    if (!request.playing) {
+        p.mode = kImmediate;
+    } else if (request.quantization == kQuantPatternEnd) {
+        p.mode = kPatternEnd;
+    } else {
+        const u32 quantum = quantum_ticks(request.quantization);
+        if (!quantum) {
+            p.mode = kImmediate;
+        } else {
+            p.mode = kTimed;
+            p.target = next_tick(request.tick, quantum);
+        }
+    }
+    p.active = 1;
+}
+
+void drain(u32 project) {
+    while (queue_tail != queue_head) {
+        const u8 tail = queue_tail;
+        Queued request;
+        request.track = queue[tail].track;
+        request.index = queue[tail].index;
+        request.playing = queue[tail].playing;
+        request.quantization = queue[tail].quantization;
+        request.tick = queue[tail].tick;
+        queue_tail = static_cast<u8>((tail + 1u) % kQueueSize);
+        if (request.track >= kTracks || request.index >= kPatterns) continue;
+        if (!holds(request.index, count(project, request.track))) continue;
+        schedule(request);
+    }
+}
+
+void process(u32 controller, u32 project) {
+    const bool playing = playing_now();
+    for (u32 track = 0; track < kTracks; ++track) {
+        Pending& p = pending[track];
+        if (!p.active) continue;
+        if (!holds(p.index, count(project, track))) {
+            p.active = 0;
+            continue;
+        }
+        bool due = false;
+        if (!playing || p.mode == kImmediate) {
+            due = true;
+        } else if (p.mode == kTimed) {
+            due = static_cast<i32>(word(kTicks96) - p.target) >= 0;
+        } else {
+            const u32 length = stock<u32(u32)>(kPatternLength)(track);
+            if (!length) {
+                due = true;
+            } else {
+                const i32 position = stock<i32(u32, u32)>(kPosition)(controller, track);
+                if (!p.armed) {
+                    p.last_position = position;
+                    p.armed = 1;
+                } else if (position < p.last_position) {
+                    due = true;
+                } else {
+                    p.last_position = position;
+                }
+            }
+        }
+        if (!due) continue;
+        const u32 live = project + kSceneOffset + byte(project + kSceneByte) * kSceneBytes;
+        if (byte(live + track) == p.index) {
+            p.active = 0;
+            continue;
+        }
+        launch(controller, project, track, p.index);
+        p.active = 0;
+    }
+}
+}
+
+bool enabled() { return launch_enabled != 0; }
+
+void set_enabled(bool on) {
+    load_settings();
+    const u8 value = on ? 1 : 0;
+    if (launch_enabled == value) return;
+    launch_enabled = value;
+    if (!value) {
+        clear_pending();
+        queue_head = queue_tail = 0;
+    }
+    save_settings();
+}
+
+u32 quantization() { return launch_quantization < kQuantizationChoices ? launch_quantization : 0; }
+
+void set_quantization(u32 value) {
+    load_settings();
+    if (!valid_quantization(value)) return;
+    launch_quantization = static_cast<u8>(value);
+    save_settings();
+}
+
+u32 queued(u32 track) {
+    if (!launch_enabled || track >= kTracks || !pending[track].active) return 0;
+    return static_cast<u32>(pending[track].index) + 1u;
 }
 
 void control_change(u32 number, u32 value) {
+    if (!launch_enabled) return;
     Request request;
     if (!request_for(number, value, request)) return;
-    if (waiting) return;
-    pending_track = request.track;
-    pending_index = request.index;
-    waiting = true;
+    const u8 head = queue_head;
+    const u8 next = static_cast<u8>((head + 1u) % kQueueSize);
+    if (next == queue_tail) return;  // full: drop this request
+    queue[head].track = static_cast<u8>(request.track);
+    queue[head].index = static_cast<u8>(request.index);
+    queue[head].playing = playing_now() ? 1 : 0;
+    queue[head].quantization = launch_quantization;
+    queue[head].tick = word(kTicks96);
+    queue_head = next;
 }
 
 void controller_update(u32 controller) {
-    if (!waiting) return;
-    waiting = false;
+    load_settings();
     const u32 project = word(kProject);
-    // No project, or one still loading: the record the paste writes is not there.
-    if (!project || word(kProject + 4)) return;
-    // A pattern the track does not hold is ignored. The paste would not refuse it:
-    // it clamps to the last pattern, which would play the wrong one.
-    if (!holds(pending_index, count(project, pending_track))) return;
-    launch(controller, project, pending_track, pending_index);
+    if (!launch_enabled) {
+        clear_pending();
+        queue_head = queue_tail = 0;
+        return;
+    }
+    if (!project || word(kProject + 4)) {
+        clear_pending();
+        queue_head = queue_tail = 0;
+        return;
+    }
+    if (project != pending_project) {
+        clear_pending();
+        pending_project = project;
+    }
+    drain(project);
+    process(controller, project);
 }
 
 }}}
@@ -79,7 +266,12 @@ void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value) {
     opxy::platform::pattern_cc::control_change(number, value);
 }
 
-// 8d5986c0, stock's controller update: one paste a frame, if a launch waits.
+// 8d5986c0, stock's controller update: paste the launches whose time came.
 void sdk_pattern_cc_controller_update(opxy::u32 controller) {
     opxy::platform::pattern_cc::controller_update(controller);
+}
+
+// The extension grid reads the queued pattern of a track for its LEDs.
+opxy::u32 sdk_pattern_cc_queued(opxy::u32 track) {
+    return opxy::platform::pattern_cc::queued(track);
 }
