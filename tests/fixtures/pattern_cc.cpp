@@ -53,7 +53,8 @@ int main() {
     require(!pc::holds(0, 0), "a pattern on an empty track was taken");
     // Launch quantization divisions in 96-per-quarter ticks, and the next
     // grid line strictly after a tick.
-    require(pc::kQuantizationChoices == 7, "the quantization choices moved");
+    require(pc::kQuantizationChoices == 8, "the quantization choices moved");
+    require(pc::quantum_ticks(pc::kQuantOff) == 0, "off is not immediate");
     require(pc::quantum_ticks(pc::kQuant32) == 12, "1/32 is not 12 ticks");
     require(pc::quantum_ticks(pc::kQuant16) == 24, "1/16 is not 24 ticks");
     require(pc::quantum_ticks(pc::kQuant8) == 48, "1/8 is not 48 ticks");
@@ -63,6 +64,13 @@ int main() {
     require(pc::quantum_ticks(pc::kQuantPatternEnd) == 0, "pattern end is not special");
     require(pc::valid_quantization(pc::kQuantPatternEnd), "pattern end was refused");
     require(!pc::valid_quantization(pc::kQuantizationChoices), "a choice above the range was taken");
+    require(pc::valid_quantization(pc::kQuantOff), "off was refused");
+    require(pc::kRootChoices == 13 && pc::valid_root(11) && pc::valid_root(pc::kRootBrain),
+            "root choices moved");
+    require(!pc::valid_root(13), "a root above B and brain was taken");
+    require(pc::kScaleChoices == 4 && pc::valid_scale(pc::kScaleBrain),
+            "scale choices moved");
+    require(!pc::valid_scale(pc::kScaleChoices), "a scale above the range was taken");
     require(pc::next_tick(0, 12) == 12, "tick 0 did not wait for the next 1/32");
     require(pc::next_tick(95, 96) == 96, "tick 95 did not wait for 1/4 at 96");
     require(pc::next_tick(96, 96) == 192, "tick 96 did not wait for the next 1/4");

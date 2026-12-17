@@ -12,6 +12,7 @@
 // the device the record changes, stock's current pattern follows it, and the
 // screen does not move. A new pattern clears that track's mute in the scene.
 #include "pattern_cc.hpp"
+#include "note_container.hpp"
 #include "stock.hpp"
 
 // The hooks the assembly stubs call (pattern_cc_hooks.s).
@@ -29,7 +30,9 @@ const u32 kProject = 0x840a0524;
 const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6;
 const u32 kFlagsOffset = 16, kMuteFlag = 0x02;
+const u32 kNotesOffset = 0x457c, kEditedFlag = 0x14, kEditedBit = 8;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
+const u32 kDirty = 0x8d585ee8;
 const u32 kMute = 0x8d5934fc;
 const u32 kPatternLength = 0x8d586800, kPosition = 0x8d592a94;
 const u32 kTicks96 = 0x86bd0080, kPlaying = 0x860c9b39;
@@ -39,7 +42,8 @@ const u32 kOpen = 0x8fed0348, kRead = 0x8fed05bc, kWrite = 0x8fed0780, kClose = 
 const char kSettingsPath[] = "user/launchpad.cfg";
 
 // The MIDI task is the only producer of the ring and the controller path the
-// only consumer. Each slot is written fully before the head moves.
+// only consumer. Each slot is written fully before the head moves. A request
+// whose index is kPatterns asks to create the next pattern instead of launching.
 const u32 kQueueSize = 32;
 struct Queued {
     u8 track, index, playing, quantization;
@@ -60,33 +64,48 @@ u32 pending_project;
 
 volatile bool settings_loaded;
 volatile u8 launch_enabled = 1;       // default: Launch XY on
-volatile u8 launch_quantization = 0;  // default: 1/32 note
+volatile u8 launch_quantization = kQuant32;  // default: 1/32 note
+volatile u8 launch_root = 0;          // default: C
+volatile u8 launch_scale = kScaleChromatic;
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
 u32 count(u32 project, u32 track) { return word(block(project, track) + kPatterns * kPatternBytes); }
 bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
 
+u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale) {
+    return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^ (scale * 43u) ^ 0x5au);
+}
+
 void load_settings() {
     if (settings_loaded) return;
     settings_loaded = true;
-    u8 bytes[8];
+    u8 bytes[10];
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
     if (!file) return;
     const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
     stock<int(void*)>(kClose)(file);
-    if (got != sizeof(bytes)) return;
-    if (bytes[0] != 'O' || bytes[1] != 'X' || bytes[2] != 'L' || bytes[3] != 'P' || bytes[4] != 1) return;
-    if (bytes[5] > 1 || !valid_quantization(bytes[6])) return;
-    const u8 check = static_cast<u8>(bytes[5] ^ (bytes[6] * 17u) ^ 0x5au);
-    if (bytes[7] != check) return;
+    if (got < 8 || bytes[0] != 'O' || bytes[1] != 'X' || bytes[2] != 'L' || bytes[3] != 'P') return;
+    if (bytes[4] == 1 && got >= 8 && bytes[5] <= 1 && bytes[6] < 7) {
+        const u8 check = static_cast<u8>(bytes[5] ^ (bytes[6] * 17u) ^ 0x5au);
+        if (bytes[7] != check) return;
+        launch_enabled = bytes[5];
+        launch_quantization = static_cast<u8>(bytes[6] + 1u);
+        return;
+    }
+    if (bytes[4] != 2 || got < 10 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
+        !valid_root(bytes[7]) || !valid_scale(bytes[8])) return;
+    if (bytes[9] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8])) return;
     launch_enabled = bytes[5];
     launch_quantization = bytes[6];
+    launch_root = bytes[7];
+    launch_scale = bytes[8];
 }
 
 void save_settings() {
-    u8 bytes[8] = {'O', 'X', 'L', 'P', 1, launch_enabled, launch_quantization, 0};
-    bytes[7] = static_cast<u8>(bytes[5] ^ (bytes[6] * 17u) ^ 0x5au);
+    u8 bytes[10] = {'O', 'X', 'L', 'P', 2, launch_enabled, launch_quantization,
+                    launch_root, launch_scale, 0};
+    bytes[9] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8]);
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
     if (!file) return;
     stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
@@ -115,24 +134,38 @@ void launch(u32 controller, u32 project, u32 track, u32 index) {
     stock<void(u32, u32)>(kPublish)(controller, track);
 }
 
+// Copy the last pattern into the next slot, clear its notes, raise the count and
+// mark the project changed. The source and target records are stock's own.
+bool create_pattern(u32 project, u32 track, u32 stored) {
+    if (stored < 1 || stored >= kPatterns) return false;
+    const u32 base = block(project, track);
+    const u32 source = base + (stored - 1) * kPatternBytes;
+    const u32 target = base + stored * kPatternBytes;
+    if (!notes::clearable(*at<const notes::Container>(source + kNotesOffset))) return false;
+    auto* from = at<const u8>(source);
+    auto* to = at<u8>(target);
+    for (u32 i = 0; i < kPatternBytes; ++i) to[i] = from[i];
+    auto& list = *at<notes::Container>(target + kNotesOffset);
+    if (!notes::clear(list)) return false;
+    *at<u8>(target + kEditedFlag) &= static_cast<u8>(~kEditedBit);
+    *at<u32>(base + kPatterns * kPatternBytes) = stored + 1;
+    stock<void()>(kDirty)();
+    return true;
+}
+
 void schedule(const Queued& request) {
     Pending& p = pending[request.track];
     p.index = request.index;
     p.armed = 0;
     p.last_position = 0;
     p.target = 0;
-    if (!request.playing) {
+    if (!request.playing || request.quantization == kQuantOff) {
         p.mode = kImmediate;
     } else if (request.quantization == kQuantPatternEnd) {
         p.mode = kPatternEnd;
     } else {
-        const u32 quantum = quantum_ticks(request.quantization);
-        if (!quantum) {
-            p.mode = kImmediate;
-        } else {
-            p.mode = kTimed;
-            p.target = next_tick(request.tick, quantum);
-        }
+        p.mode = kTimed;
+        p.target = next_tick(request.tick, quantum_ticks(request.quantization));
     }
     p.active = 1;
 }
@@ -147,7 +180,13 @@ void drain(u32 project) {
         request.quantization = queue[tail].quantization;
         request.tick = queue[tail].tick;
         queue_tail = static_cast<u8>((tail + 1u) % kQueueSize);
-        if (request.track >= kTracks || request.index >= kPatterns) continue;
+        if (request.track >= kTracks) continue;
+        if (request.index == kPatterns) {
+            const u32 stored = count(project, request.track);
+            if (!create_pattern(project, request.track, stored)) continue;
+            request.index = static_cast<u8>(stored);
+        }
+        if (request.index >= kPatterns) continue;
         if (!holds(request.index, count(project, request.track))) continue;
         schedule(request);
     }
@@ -193,6 +232,18 @@ void process(u32 controller, u32 project) {
         p.active = 0;
     }
 }
+
+void enqueue(u8 track, u8 index) {
+    const u8 head = queue_head;
+    const u8 next = static_cast<u8>((head + 1u) % kQueueSize);
+    if (next == queue_tail) return;  // full: drop this request
+    queue[head].track = track;
+    queue[head].index = index;
+    queue[head].playing = playing_now() ? 1 : 0;
+    queue[head].quantization = launch_quantization;
+    queue[head].tick = word(kTicks96);
+    queue_head = next;
+}
 }
 
 bool enabled() { return launch_enabled != 0; }
@@ -209,13 +260,45 @@ void set_enabled(bool on) {
     save_settings();
 }
 
-u32 quantization() { return launch_quantization < kQuantizationChoices ? launch_quantization : 0; }
+u32 quantization() { return launch_quantization < kQuantizationChoices ? launch_quantization : kQuant32; }
 
 void set_quantization(u32 value) {
     load_settings();
     if (!valid_quantization(value)) return;
+    if (launch_quantization == value) return;
     launch_quantization = static_cast<u8>(value);
     save_settings();
+}
+
+u32 root_note() {
+    return launch_root < kRootChoices ? launch_root : 0;
+}
+
+void set_root_note(u32 value) {
+    load_settings();
+    if (!valid_root(value)) return;
+    if (launch_root == value) return;
+    launch_root = static_cast<u8>(value);
+    save_settings();
+}
+
+u32 scale() {
+    return launch_scale < kScaleChoices ? launch_scale : kScaleChromatic;
+}
+
+void set_scale(u32 value) {
+    load_settings();
+    if (!valid_scale(value)) return;
+    if (launch_scale == value) return;
+    launch_scale = static_cast<u8>(value);
+    save_settings();
+}
+
+u32 pattern_count(u32 track) {
+    const u32 project = word(kProject);
+    if (!project || word(kProject + 4) || track >= kTracks) return 0;
+    const u32 stored = count(project, track);
+    return stored > kPatterns ? kPatterns : stored;
 }
 
 u32 queued(u32 track) {
@@ -223,19 +306,16 @@ u32 queued(u32 track) {
     return static_cast<u32>(pending[track].index) + 1u;
 }
 
+void queue_create(u32 track) {
+    if (!launch_enabled || track >= kTracks) return;
+    enqueue(static_cast<u8>(track), static_cast<u8>(kPatterns));
+}
+
 void control_change(u32 number, u32 value) {
     if (!launch_enabled) return;
     Request request;
     if (!request_for(number, value, request)) return;
-    const u8 head = queue_head;
-    const u8 next = static_cast<u8>((head + 1u) % kQueueSize);
-    if (next == queue_tail) return;  // full: drop this request
-    queue[head].track = static_cast<u8>(request.track);
-    queue[head].index = static_cast<u8>(request.index);
-    queue[head].playing = playing_now() ? 1 : 0;
-    queue[head].quantization = launch_quantization;
-    queue[head].tick = word(kTicks96);
-    queue_head = next;
+    enqueue(static_cast<u8>(request.track), static_cast<u8>(request.index));
 }
 
 void controller_update(u32 controller) {

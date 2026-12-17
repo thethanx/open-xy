@@ -2,18 +2,24 @@
 // Launchpad pad note launches the pattern its grid cell names, through the
 // pattern_cc queue and paste, and the note does not reach the instrument. A pad
 // for the pattern already current on its track toggles that track's mute in the
-// current scene instead. The top arrows select one of two pages of eight
-// patterns (up: 1 to 8, down: 9 to 16).
+// current scene instead. A pad just below the track's last pattern creates and
+// launches the next pattern. The top arrows select one of two pages of eight
+// patterns (up: 1 to 8, down: 9 to 16). Session selects Pattern view and Keys
+// selects Keys mode, an isomorphic 8x8 note grid.
 //
-// The note hook runs on the MIDI task. A launch only queues: stock's paste and
+// The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
 // follow the Launch XY settings in user/launchpad.cfg. A mute toggle calls
 // stock's mute setter directly, as stock's CC 9 handler does on the same task.
+// Keys mode rewrites the channel 1 pad note to its mapped MIDI note and lets
+// stock's ordinary live note path play and record it; the release hook maps the
+// release back to the same note.
 //
 // On the COM screen (kScreen 13), encoder 4 click opens the Launch XY options
-// through the stock selector: Launch XY on/off and Launch quantization (1/32 to
-// pattern end). The extension polls settings_poll so the selector reopens with
-// the changed value after a choice.
+// through the stock selector: Launch XY on/off, quantize (off to pattern end),
+// root note (C..B or brain) and scale (chromatic, major, minor or brain). The
+// extension polls settings_poll so the selector reopens with the changed value
+// after a choice.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -23,11 +29,15 @@
 // (pattern_notes_hooks.s, pattern_notes.cpp).
 extern "C" {
 void sdk_pattern_notes_note_on(opxy::u8* record) __asm__("sdk_pattern_notes_note_on");
+void sdk_pattern_notes_note_off(opxy::u8* record) __asm__("sdk_pattern_notes_note_off");
 void sdk_pattern_notes_control_change_hook(opxy::u8* record)
     __asm__("sdk_pattern_notes_control_change_hook");
 opxy::u32 sdk_pattern_notes_page() __asm__("sdk_pattern_notes_page");
 void sdk_pattern_notes_set_page(opxy::u32 value) __asm__("sdk_pattern_notes_set_page");
-opxy::u32 sdk_pattern_notes_screen() __asm__("sdk_pattern_notes_screen");
+opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
+void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_mode");
+opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
+    __asm__("sdk_pattern_notes_key_state");
 void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
     __asm__("sdk_pattern_notes_settings_key");
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
@@ -35,9 +45,12 @@ void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll"
 
 namespace opxy { namespace platform { namespace pattern_notes {
 namespace {
-// Written by the MIDI task on an arrow press and by the extension at connect;
-// one byte, so a read never sees a half-written value.
+// Written by the MIDI task on a button press and by the extension at connect;
+// one byte each, so a read never sees a half-written value.
 volatile u8 current_page;
+volatile u8 current_mode;
+// Mapped MIDI note held by each pad (index row_up * 8 + column), 0 when none.
+volatile u8 held[kPads];
 const u32 kProject = 0x840a0524;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6, kFlagsOffset = 16;
 const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
@@ -45,14 +58,22 @@ const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
 // writes the scene flag (8d585394) and publishes it to the audio side (8d4dc8d2).
 // It ignores R0; pass stock's controller object as the handler does.
 const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
+// The Brain's manual and resolved scale triples, as live_input_menu reads them.
+const u32 kBrainManual = 0x84eb5584, kBrainResolved = 0x860bf520;
 
 // The options menu uses stock's modal selector from the COM screen.
 const u32 kComScreen = 13, kSettingsKey = 13;
-enum Wanted { kNone = 0, kMain, kQuantization };
+enum Wanted { kNone = 0, kMain, kQuantization, kRoot, kScale };
 u8 wanted;
-stock_browser::StockSelector<7> selector;
-const char* const kQuantLabels[7] = {
-    "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pattern end"
+stock_browser::StockSelector<13> selector;
+const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
+    "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
+};
+const char* const kRootLabels[pattern_cc::kRootChoices] = {
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B", "brain"
+};
+const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
+    "chromatic", "major", "minor", "brain"
 };
 
 void confirm_main(void*, u32 index) {
@@ -61,30 +82,84 @@ void confirm_main(void*, u32 index) {
         wanted = kMain;
     } else if (index == 1) {
         wanted = kQuantization;
+    } else if (index == 2) {
+        wanted = kRoot;
+    } else if (index == 3) {
+        wanted = kScale;
     }
 }
 void confirm_quantization(void*, u32 index) {
     pattern_cc::set_quantization(index);
     wanted = kMain;
 }
+void confirm_root(void*, u32 index) {
+    pattern_cc::set_root_note(index);
+    wanted = kMain;
+}
+void confirm_scale(void*, u32 index) {
+    pattern_cc::set_scale(index);
+    wanted = kMain;
+}
 void cancel_menu(void*) { wanted = kNone; }
 
 bool open_menu(u8 which) {
     if (which == kMain) {
-        const char* const labels[2] = {
-            pattern_cc::enabled() ? "launch xy: on" : "launch xy: off",
-            "launch quant"
+        const char* const labels[4] = {
+            pattern_cc::enabled() ? "launch on" : "launch off",
+            "quantize", "root note", "scale"
         };
         const stock_browser::Callbacks callbacks = {nullptr, confirm_main, cancel_menu, nullptr};
-        return selector.open("launch xy", labels, 2, 0, callbacks);
+        return selector.open("launch xy", labels, 4, 0, callbacks);
     }
     if (which == kQuantization) {
         const stock_browser::Callbacks callbacks = {nullptr, confirm_quantization, cancel_menu, nullptr};
-        return selector.open("launch quant", kQuantLabels, pattern_cc::kQuantizationChoices,
+        return selector.open("quantize", kQuantLabels, pattern_cc::kQuantizationChoices,
                              pattern_cc::quantization(), callbacks);
+    }
+    if (which == kRoot) {
+        const stock_browser::Callbacks callbacks = {nullptr, confirm_root, cancel_menu, nullptr};
+        return selector.open("root note", kRootLabels, pattern_cc::kRootChoices,
+                             pattern_cc::root_note(), callbacks);
+    }
+    if (which == kScale) {
+        const stock_browser::Callbacks callbacks = {nullptr, confirm_scale, cancel_menu, nullptr};
+        return selector.open("scale", kScaleLabels, pattern_cc::kScaleChoices,
+                             pattern_cc::scale(), callbacks);
     }
     return false;
 }
+
+// The Brain's resolved root pitch class and scale family (0 major, 1 minor).
+bool brain_state(u32& root, u32& family) {
+    if (!word(kProject) || word(kProject + 4)) return false;
+    const bool follows_brain = byte(kBrainManual) || byte(kBrainManual + 8);
+    const u32 source = follows_brain
+        ? kBrainResolved + (byte(kBrainResolved) ? 0x0c : byte(kBrainResolved + 8) ? 0x40 : 0x74)
+        : kBrainManual + 0x74;
+    const u32 base = word(source), fam = word(source + 8);
+    if (base >= 12 || fam >= 2) return false;
+    root = base;
+    family = fam;
+    return true;
+}
+
+u32 resolved_root() {
+    const u32 setting = pattern_cc::root_note();
+    if (setting < 12) return setting;
+    u32 root = 0, family = 0;
+    return brain_state(root, family) ? root : 0;
+}
+
+u32 resolved_scale() {
+    const u32 setting = pattern_cc::scale();
+    if (setting == pattern_cc::kScaleChromatic || setting == pattern_cc::kScaleMajor ||
+        setting == pattern_cc::kScaleMinor) return setting;
+    u32 root = 0, family = 0;
+    if (!brain_state(root, family)) return kChromatic;
+    return family ? kMinor : kMajor;
+}
+
+u32 pad_index(u32 column, u32 row_up) { return row_up * 8u + column; }
 }
 
 void note_on(u8* record) {
@@ -94,34 +169,99 @@ void note_on(u8* record) {
     // note handler's flags at +0x11 (bit 0 uses velocity 0x7f whatever the
     // record holds). Only a channel 1 note on (0x90) can be a pad.
     if (!record || record[0] != 0x90) return;
-    u32 track, pattern;
-    if (!request_for(record[1], current_page, track, pattern)) return;
+    u32 column, row_up;
+    if (!grid_cell(record[1], column, row_up)) return;
+    const u32 pad = pad_index(column, row_up);
     const u8 velocity = record[2];
-    // Stock's note-on handler reads this velocity next: 0 sends the message to
-    // the release path, which finds no held note. Clear bit 0 of the flags so
-    // stock reads the velocity byte instead of 0x7f.
+    if (current_mode == kModeKeys) {
+        if (!velocity) {
+            record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+            const u8 mapped = held[pad];
+            if (mapped) {
+                record[1] = mapped;
+                held[pad] = 0;
+            }
+            return;
+        }
+        const u32 mapped = key_note(column, row_up, resolved_root(), resolved_scale());
+        if (mapped > 127u) {
+            record[2] = 0;
+            record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+            return;
+        }
+        record[1] = static_cast<u8>(mapped);
+        held[pad] = static_cast<u8>(mapped);
+        return;
+    }
+    // Pattern view: silence the pad note.
     record[2] = 0;
     record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-    if (!velocity) return;
+    if (!velocity) {
+        // A Keys pad released after switching to Pattern view: restore its
+        // mapped note so stock releases the right held note.
+        const u8 mapped = held[pad];
+        if (mapped) {
+            record[1] = mapped;
+            held[pad] = 0;
+        }
+        return;
+    }
     const u32 project = word(kProject);
-    if (project && !word(kProject + 4)) {
-        const u32 scene = byte(project + kSceneByte);
-        if (scene < kScenes) {
-            const u32 live = project + kSceneOffset + scene * kSceneBytes;
-            if (byte(live + track) == pattern) {
-                const u32 flags = byte(live + kFlagsOffset + track);
-                stock<void(u32, u32, u32)>(kMute)(kController, track, mute_after(flags));
-                return;
-            }
+    if (!project || word(kProject + 4)) return;
+    const u32 track = column;
+    const u32 pattern = current_page * kRowsPerPage + (7u - row_up);
+    const u32 count = pattern_cc::pattern_count(track);
+    if (pattern > count) return;  // a pattern the track does not hold: ignore
+    if (pattern == count) {       // the dim red create pad below the last pattern
+        pattern_cc::queue_create(track);
+        return;
+    }
+    const u32 scene = byte(project + kSceneByte);
+    if (scene < kScenes) {
+        const u32 live = project + kSceneOffset + scene * kSceneBytes;
+        if (byte(live + track) == pattern) {
+            const u32 flags = byte(live + kFlagsOffset + track);
+            stock<void(u32, u32, u32)>(kMute)(kController, track, mute_after(flags));
+            return;
         }
     }
     pattern_cc::control_change(pattern_cc::kFirstCc + track, pattern + 1);
+}
+
+void note_off(u8* record) {
+    if (!pattern_cc::enabled()) return;
+    if (!record || record[0] != 0x80) return;
+    u32 column, row_up;
+    if (!grid_cell(record[1], column, row_up)) return;
+    const u32 pad = pad_index(column, row_up);
+    const u8 mapped = held[pad];
+    if (mapped) {
+        record[1] = mapped;
+        held[pad] = 0;
+    }
 }
 
 u32 page() { return current_page; }
 
 void set_page(u32 value) {
     if (value < kPages) current_page = static_cast<u8>(value);
+}
+
+u32 mode() { return current_mode; }
+
+void set_mode(u32 value) {
+    if (value < kModes) current_mode = static_cast<u8>(value);
+}
+
+u32 key_state(u32 column, u32 row_up) {
+    if (column >= 8 || row_up >= 8) return 0;
+    const u32 root = resolved_root();
+    const u32 note = key_note(column, row_up, root, resolved_scale());
+    if (note > 127u) return 0;
+    u32 state = 1u;
+    if (note % 12u == root) state |= 2u;
+    if (held[pad_index(column, row_up)]) state |= 4u;
+    return state;
 }
 
 void settings_poll();
@@ -142,17 +282,31 @@ void settings_poll() {
 }}}
 
 // 8d58ec90, stock's dispatcher call of its control-change handler (8d58e708):
-// the record pointer is in R0. The arrows select a page when Launch XY is on;
-// every CC still reaches stock's handler, including the pattern_cc hook inside it.
+// the record pointer is in R0. Session and Keys select the view, and the arrows
+// select a page in Pattern view when Launch XY is on; every CC still reaches
+// stock's handler, including the pattern_cc hook inside it.
 void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
     using namespace opxy::platform::pattern_notes;
-    if (opxy::platform::pattern_cc::enabled() && record && record[0] == 0xb0)
-        set_page(page_after(record[1], record[2], current_page));
+    if (opxy::platform::pattern_cc::enabled() && record && record[0] == 0xb0) {
+        const opxy::u32 value = record[2];
+        if (value) {
+            const opxy::u32 selected = mode_after(record[1], value, current_mode);
+            if (selected != current_mode) {
+                set_mode(selected);
+            } else if (current_mode == kModePatterns) {
+                set_page(page_after(record[1], value, current_page));
+            }
+        }
+    }
     opxy::platform::stock<void(const void*)>(0x8d58e708)(record);
 }
 
 void sdk_pattern_notes_note_on(opxy::u8* record) {
     opxy::platform::pattern_notes::note_on(record);
+}
+
+void sdk_pattern_notes_note_off(opxy::u8* record) {
+    opxy::platform::pattern_notes::note_off(record);
 }
 
 opxy::u32 sdk_pattern_notes_page() {
@@ -163,8 +317,16 @@ void sdk_pattern_notes_set_page(opxy::u32 value) {
     opxy::platform::pattern_notes::set_page(value);
 }
 
-opxy::u32 sdk_pattern_notes_screen() {
-    return opxy::platform::word(opxy::platform::kScreen);
+opxy::u32 sdk_pattern_notes_mode() {
+    return opxy::platform::pattern_notes::mode();
+}
+
+void sdk_pattern_notes_set_mode(opxy::u32 value) {
+    opxy::platform::pattern_notes::set_mode(value);
+}
+
+opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up) {
+    return opxy::platform::pattern_notes::key_state(column, row_up);
 }
 
 void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed) {

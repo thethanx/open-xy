@@ -1232,48 +1232,66 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds two sites, eight bytes and four
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds three sites, eight, four and four
 bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
-| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, otherwise it queues a `pattern_cc` request on the current page |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 CC 91 (up) and CC 92 (down) with a nonzero value select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), then calls stock's control-change handler with the same record |
+| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note for stock's live note path |
+| `8d58e462` | note-off handler `8d58e44a`, at the note byte load `R1 = B[P0 + 1]` | `sdk_pattern_notes_note_off`: in Keys mode maps the pad note release back to the MIDI note it started |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; CC 91 (up) and CC 92 (down) select pattern pages in Pattern view; then calls stock's control-change handler with the same record |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
-note (11 to 18, 21 to 28, ... 81 to 88), C++ maps the note to track `(note % 10) - 1` and pattern
-`page * 8 + 8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] = 0` and clears bit 0 of
+note (11 to 18, 21 to 28, ... 81 to 88), in Pattern view C++ maps the note to track `(note % 10) - 1` and
+pattern `page * 8 + 8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] = 0` and clears bit 0 of
 `[P0 + 0x11]`. On a press (velocity above 0), if the project is loaded (word `840a0524`, not loading
-when `+4` is 0) and the current scene's pattern byte at `+0x98 + scene*33 + track` equals the pad's
-pattern, C++ reads the track's flag byte at `+16+track` and calls stock's mute setter
-`8d5934fc(0x860c6adc, track, 2 or 0)`, the same call stock's CC 9 handler makes at `8d58e7d2`:
-`8d585394` writes the scene flag and marks the project changed, and `8d4dc8d2` publishes the mute
-flags to the audio side. That path runs on the MIDI task, as CC 9 does. Otherwise the press calls
-the `pattern_cc` queue with CC `108 + track` and value `pattern + 1`; the pattern_cc controller
-update pastes and publishes it. Stock continues with velocity 0 and releases a note that was never
-started. Every other record is unchanged.
+when `+4` is 0), a pattern above the track's count is ignored, a pad at the count (the dim red create
+pad) queues a create request, and a pad on the current scene's pattern byte at
+`+0x98 + scene*33 + track` calls stock's mute setter `8d5934fc(0x860c6adc, track, 2 or 0)`, the same call
+stock's CC 9 handler makes at `8d58e7d2`: `8d585394` writes the scene flag and marks the project
+changed, and `8d4dc8d2` publishes the mute flags to the audio side. That path runs on the MIDI task,
+as CC 9 does. Otherwise the press calls the `pattern_cc` queue with CC `108 + track` and value
+`pattern + 1`; the pattern_cc controller update pastes and publishes it. Stock continues with velocity
+0 and releases a note that was never started. The create request is a queue entry with index
+`kPatterns` (16); on the controller path `pattern_cc` copies the track's last pattern record into the
+next slot, clears its note container with `notes::clear`, clears bit 3 of byte `+0x14`, raises the count
+at track `+0x53f40` and calls `8d585ee8` (mark project changed), then schedules the new pattern for
+launch.
+
+In Keys mode the same note-on site rewrites `[P0 + 1]` to the mapped MIDI note (48 + root + layout
+offset) and leaves velocity and flags for stock. The release site's stub calls C++ with P0 (the record)
+and every register kept, then redoes `R1 = B[P0 + 1]`. For a status `0x80` grid note, C++ writes back
+the mapped note saved by the note-on (a per-pad table) so stock releases the right held note. A
+velocity-0 status `0x90` release is mapped the same way by `note_on` before stock takes its release
+path. Keys layouts: chromatic offset `column + 5*row_up`; major/minor offset `12*(degree/7) +
+intervals[degree%7]` with `degree = column + 4*row_up`. Root `brain` and scale `brain` read the Brain's
+manual or resolved triple exactly as `live_input_menu.cpp` does; if unavailable they fall back to C and
+chromatic.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
-receives the record pointer in R0. Value 0 is the button release and keeps the page. Stock's handler
-table for CC 91 and CC 92 holds empty returns, and the handler still runs so every control change, the
-`pattern_cc` hook included, sees it unchanged. The page is one byte, 0 at boot; the capability exports
-`sdk_pattern_notes_page` and `sdk_pattern_notes_set_page` (declared in `<opxy/pattern_notes.hpp>` as
-`opxy::pattern_notes::page` and `set_page`) for extensions to read and reset it.
+receives the record pointer in R0. Value 0 is the button release and keeps the mode and page. Session
+(95) and Keys (97) select modes 0 and 1. Stock's handler table for CC 91 to 97 holds empty returns, and
+the handler still runs so every control change, the `pattern_cc` hook included, sees it unchanged. The
+page and mode are one byte each; the capability exports `sdk_pattern_notes_page`, `set_page`, `mode`,
+`set_mode` and `key_state` (declared in `<opxy/pattern_notes.hpp>`) for extensions.
 
-Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 1,
-bytes for Launch XY and quantization and a checksum) through stock's file API (`8fed0348`, `8fed0780`,
-`8fed05bc`, `8fed00ae`). Launch XY defaults on and Launch quantization defaults to `1/32` (12 ticks);
-the choices are 12, 24, 48, 96, 192, 384 ticks and `pattern end`. Off, `pattern_notes` leaves every
-record unchanged and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot
-ring; the controller update drains it, schedules one pending launch per track against `86bd0080` ticks
-(or the track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the
-track's mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)`
-returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
+Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 2:
+version byte, Launch XY, quantization, root, scale and a checksum; version 1 files are read and migrated
+to `1/32`) through stock's file API (`8fed0348`, `8fed0780`, `8fed05bc`, `8fed00ae`). Launch XY defaults
+on, quantization defaults to `1/32` (12 ticks), root C and scale chromatic. Quantization choices are
+`off` (immediate), 12, 24, 48, 96, 192, 384 ticks and `pattern end`; root choices C to B plus `brain`;
+scale choices chromatic, major, minor plus `brain`. Off, `pattern_notes` leaves every record unchanged
+and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot ring; the
+controller update drains it, schedules one pending launch per track against `86bd0080` ticks (or the
+track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the track's
+mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)` returns
+the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
-click (key 13) opens the stock selector from `pattern_notes.cpp`; the public `sdk_pattern_notes_settings_key`
-and `sdk_pattern_notes_settings_poll` (declared as `opxy::pattern_notes::settings_key` and
-`settings_poll`) drive it from a `queued_control` and update callback.
+click (key 13) opens the stock selector from `pattern_notes.cpp` with short titles and labels (<=10
+characters) and the four rows `launch on/off`, `quantize`, `root note` and `scale`; the public
+`sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` drive it from a `queued_control`
+and update callback.
 
 
 ## Sample engines

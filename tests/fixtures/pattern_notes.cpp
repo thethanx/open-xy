@@ -61,6 +61,49 @@ int main() {
     require(pn::page_after(93, 127, 0) == 0, "left arrow changed the page");
     require(pn::page_after(94, 127, 1) == 1, "right arrow changed the page");
     require(pn::page_after(95, 127, 0) == 0, "Session button changed the page");
+    // Grid cells: column from units, row_up from tens (0 is the bottom row).
+    for (u32 row = 0; row < 8; ++row)
+        for (u32 column = 0; column < 8; ++column) {
+            u32 c = 0xffffffff, r = 0xffffffff;
+            require(pn::grid_cell((7 - row) * 10 + column + 11, c, r) && c == column && r == 7 - row,
+                    "a grid cell named the wrong pad");
+        }
+    {
+        u32 c = 1, r = 1;
+        require(!pn::grid_cell(10, c, r) && !pn::grid_cell(89, c, r),
+                "a note outside the grid was taken");
+    }
+    // Mode buttons: Session selects Pattern view and Keys selects Keys mode;
+    // releases and every other control keep the mode.
+    require(pn::mode_after(95, 127, pn::kModeKeys) == pn::kModePatterns,
+            "Session did not select Pattern view");
+    require(pn::mode_after(97, 127, pn::kModePatterns) == pn::kModeKeys,
+            "Keys did not select Keys mode");
+    require(pn::mode_after(95, 0, pn::kModeKeys) == pn::kModeKeys,
+            "Session release changed the mode");
+    require(pn::mode_after(97, 0, pn::kModePatterns) == pn::kModePatterns,
+            "Keys release changed the mode");
+    require(pn::mode_after(91, 127, pn::kModePatterns) == pn::kModePatterns,
+            "an arrow changed the mode");
+    // Keys mode chromatic layout: root bottom-left, +1 semitone right, +5 up.
+    require(pn::key_note(0, 0, 0, pn::kChromatic) == 48, "bottom-left is not root C");
+    require(pn::key_note(1, 0, 0, pn::kChromatic) == 49, "right of root is not C#");
+    require(pn::key_note(0, 1, 0, pn::kChromatic) == 53, "the row above is not a fourth");
+    require(pn::key_note(7, 0, 0, pn::kChromatic) == 55, "the row end is not G");
+    require(pn::key_note(0, 0, 11, pn::kChromatic) == 59, "root B is not 59");
+    require(pn::key_note(7, 7, 11, pn::kChromatic) == 101, "top-right chromatic note moved");
+    // Major and minor layouts move by scale degrees: +1 degree right, +4 up.
+    require(pn::key_note(0, 0, 0, pn::kMajor) == 48, "major root is not C");
+    require(pn::key_note(1, 0, 0, pn::kMajor) == 50, "major next degree is not D");
+    require(pn::key_note(7, 0, 0, pn::kMajor) == 60, "major octave is not C");
+    require(pn::key_note(0, 1, 0, pn::kMajor) == 55, "major fourth is not G");
+    require(pn::key_note(1, 0, 0, pn::kMinor) == 50, "minor second is not D");
+    require(pn::key_note(2, 0, 0, pn::kMinor) == 51, "minor third is not Eb");
+    require(pn::key_note(0, 1, 0, pn::kMinor) == 55, "minor fourth is not G");
+    require(pn::key_note(7, 7, 11, pn::kMinor) == 119, "top-right minor note moved");
+    require(pn::key_note(8, 0, 0, pn::kChromatic) == 0xffffffffu, "a column outside was taken");
+    require(pn::key_note(0, 0, 12, pn::kChromatic) == 0xffffffffu, "root brain is not a pitch class");
+    require(pn::key_note(0, 0, 0, 3) == 0xffffffffu, "a scale outside was taken");
     // Mute: bit 0x02 marks a muted track; toggling writes 2 or 0 as stock does.
     require(pn::is_muted(2) && pn::is_muted(3), "the mute bit was not read");
     require(!pn::is_muted(0) && !pn::is_muted(1), "a clear mute bit was read as muted");

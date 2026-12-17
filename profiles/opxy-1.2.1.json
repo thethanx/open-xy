@@ -2948,6 +2948,17 @@
     },
     {
       "kind": "hook",
+      "name": "A MIDI note release arrives: Keys mode maps the pad note back",
+      "address": "0x8d58e462",
+      "file_offset": "0x1c56be",
+      "length": 4,
+      "before": "81e40100",
+      "symbol": "sdk_pattern_notes_note_off_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
       "name": "A control change arrives: the Launchpad arrows select patterns 9 to 16 or 1 to 8",
       "address": "0x8d58ec90",
       "file_offset": "0x1c5eec",

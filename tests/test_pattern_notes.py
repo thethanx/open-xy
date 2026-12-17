@@ -22,6 +22,9 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 SITE = ('0x8d58e4b6', 'sdk_pattern_notes_note_on_hook', '81e411000ac63902',
         ['HOOK_SAVE;', 'R0 = P0;', 'CALL sdk_pattern_notes_note_on;', 'HOOK_RESTORE;',
          'R1 = B [P0 + 0x11] (Z);', 'R1 = EXTRACT (R1, R7.L) (Z);', 'RTS;'])
+OFF_SITE = ('0x8d58e462', 'sdk_pattern_notes_note_off_hook', '81e40100',
+            ['HOOK_SAVE;', 'R0 = P0;', 'CALL sdk_pattern_notes_note_off;', 'HOOK_RESTORE;',
+             'R1 = B [P0 + 0x1] (Z);', 'RTS;'])
 CC_SITE = ('0x8d58ec90', 'sdk_pattern_notes_control_change_hook', 'ffe33cfd')
 UNITS = ('pattern_cc', 'pattern_cc_hooks', 'pattern_notes', 'pattern_notes_hooks')
 CC_SITES = ('0x8d58e712', '0x8d5986c0')
@@ -68,14 +71,17 @@ class Profile(unittest.TestCase):
     def test_the_sites_are_stock_instructions_the_hooks_redo(self):
         profile = config()
         found = {p['address']: p for p in edits(profile, 'pattern_notes')}
-        self.assertEqual(len(found), 2)
-        address, symbol, before, lines_expected = SITE
-        patch = found[address]
+        self.assertEqual(len(found), 3)
         hooks = (PLATFORM / 'pattern_notes_hooks.s').read_text(encoding='utf-8')
-        self.assertEqual((patch['address'], patch['kind'], patch['length'], patch['call'], patch['symbol']),
-                         (address, 'hook', 8, True, symbol))
-        self.assertEqual(patch['before'], before)
-        self.assertNotIn('symbols', patch)
+        for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4)):
+            patch = found[address]
+            self.assertEqual((patch['address'], patch['kind'], patch['length'], patch['call'],
+                              patch['symbol']), (address, 'hook', size, True, symbol))
+            self.assertEqual(patch['before'], before)
+            self.assertNotIn('symbols', patch)
+            lines = body(hooks, symbol)
+            self.assertIsNotNone(lines, symbol)
+            self.assertEqual(lines, lines_expected)
         cc_address, cc_symbol, cc_before = CC_SITE
         cc_patch = found[cc_address]
         self.assertEqual((cc_patch['address'], cc_patch['kind'], cc_patch['length'], cc_patch['call'],
@@ -83,14 +89,11 @@ class Profile(unittest.TestCase):
                          (cc_address, 'hook', 4, True, cc_symbol, cc_before))
         self.assertNotIn('symbols', cc_patch)
         self.assertIn(cc_symbol + '(', (PLATFORM / 'pattern_notes.cpp').read_text(encoding='utf-8'))
-        # Both sites are in the app segment, the same address-to-file delta as the pattern_cc sites.
+        # All sites are in the app segment, the same address-to-file delta as the pattern_cc sites.
         cc = edits(profile, 'pattern_cc')
         self.assertEqual(sorted(p['address'] for p in cc), sorted(CC_SITES))
         deltas = {int(p['address'], 16) - int(p['file_offset'], 16) for p in cc + list(found.values())}
         self.assertEqual(len(deltas), 1)
-        lines = body(hooks, symbol)
-        self.assertIsNotNone(lines, symbol)
-        self.assertEqual(lines, lines_expected)
 
 
 class OffUnlessAsked(unittest.TestCase):
@@ -111,7 +114,7 @@ class OffUnlessAsked(unittest.TestCase):
         for profiling in (False, True):
             active = sorted(p['address'] for p in profile['patches']
                             if p.get('service') in ('pattern_cc', 'pattern_notes') and patch_active(p, services, profiling))
-            self.assertEqual(active, sorted(CC_SITES + (SITE[0], CC_SITE[0])))
+            self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0])))
         steps = [step for _n, _m, step in native.plan(selection)]
         self.assertEqual([s for s in steps if s in UNITS], list(UNITS))
         bare = [step for _n, _m, step in native.plan(Machines())]

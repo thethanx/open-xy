@@ -12,10 +12,10 @@ namespace opxy { namespace platform { namespace pattern_cc {
 const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;
 
 // Launch XY settings, stored in user/launchpad.cfg. Launch quantization is in
-// 96-per-quarter transport ticks, except pattern end, which waits for the
-// track's current pattern to finish.
+// 96-per-quarter transport ticks, except off (start at once) and pattern end,
+// which waits for the track's current pattern to finish.
 enum Quantization {
-    kQuant32 = 0, kQuant16, kQuant8, kQuant4, kQuant2, kQuantBar, kQuantPatternEnd,
+    kQuantOff = 0, kQuant32, kQuant16, kQuant8, kQuant4, kQuant2, kQuantBar, kQuantPatternEnd,
     kQuantizationChoices
 };
 inline u32 quantum_ticks(u32 quantization) {
@@ -30,11 +30,18 @@ inline u32 quantum_ticks(u32 quantization) {
     }
 }
 inline bool valid_quantization(u32 quantization) { return quantization < kQuantizationChoices; }
-// The next grid line after a tick (strictly after it), or 0 for pattern end.
+// The next grid line after a tick (strictly after it), or 0 for off or pattern end.
 inline u32 next_tick(u32 tick, u32 quantum) {
     if (!quantum) return 0;
     return (tick / quantum + 1u) * quantum;
 }
+
+// Keys mode: root pitch class 0..11 (C..B), or brain (12). Scale: chromatic,
+// major, minor, or brain (3).
+enum Root { kRootBrain = 12, kRootChoices = 13 };
+enum Scale { kScaleChromatic = 0, kScaleMajor = 1, kScaleMinor = 2, kScaleBrain = 3, kScaleChoices = 4 };
+inline bool valid_root(u32 root) { return root < kRootChoices; }
+inline bool valid_scale(u32 scale) { return scale < kScaleChoices; }
 
 // What a message or pad asks for: a track from 0 to 15 and a pattern from 0 to 15.
 struct Request {
@@ -61,9 +68,19 @@ bool enabled();
 void set_enabled(bool on);
 u32 quantization();
 void set_quantization(u32 value);
+u32 root_note();
+void set_root_note(u32 value);
+u32 scale();
+void set_scale(u32 value);
+
+// The track's pattern count, or 0 without a loaded project.
+u32 pattern_count(u32 track);
 
 // The pattern queued for a track as index + 1, or 0 when none waits.
 u32 queued(u32 track);
+
+// Queue creating the next pattern on a track and launching it (MIDI task).
+void queue_create(u32 track);
 
 // A control change arrived (MIDI task). Queues a launch and returns at once.
 void control_change(u32 number, u32 value);
