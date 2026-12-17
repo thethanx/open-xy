@@ -90,6 +90,63 @@ inline i32 octave_after(u32 number, u32 value, i32 current) {
 
 // Keys mode scale layouts: chromatic, major, or minor (the resolved scale).
 enum KeyScale { kChromatic = 0, kMajor = 1, kMinor = 2 };
+// The 12-bit pitch-class sets of stock's two Brain families. A triad-family
+// scale can be rotated to any member note; Brain stores the parent root and
+// the key as two words, so the seven notes come from the family set.
+const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
+const u32 kMajorMask = 0x0ab5u, kMinorMask = 0x05adu;
+
+// Decode stock's Brain triple (parent root, key, parent family 0/1) into the
+// key pitch class, the seven pitch classes relative to that key, and the
+// stock mode index (0 major .. 6 locrian). False for an unavailable or
+// malformed triple.
+inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mask, u32& mode) {
+    if (parent_root >= 12 || key >= 12 || family >= 2) return false;
+    static const u8 major_intervals[7] = {0, 2, 4, 5, 7, 9, 11};
+    static const u8 minor_intervals[7] = {0, 2, 4, 5, 8, 9, 11};
+    const u8* intervals = family ? minor_intervals : major_intervals;
+    const u32 delta = (key + 12u - parent_root) % 12u;
+    mode = 7;
+    for (u32 i = 0; i < 7; ++i)
+        if (intervals[i] == delta) { mode = i; break; }
+    if (mode >= 7) return false;
+    const u32 parent = family ? kBrainMinorMask : kBrainMajorMask;
+    mask = delta ? ((parent >> delta) | (parent << (12u - delta))) & 0x0fffu : parent;
+    root = key;
+    return true;
+}
+
+// Rotate a seven-note pitch-class mask to a new root.
+inline u32 rotate_mask(u32 mask, u32 semitones) {
+    semitones %= 12u;
+    if (!semitones) return mask & 0x0fffu;
+    return ((mask >> semitones) | (mask << (12u - semitones))) & 0x0fffu;
+}
+
+// The MIDI note on a Keys pad with an arbitrary seven-note scale mask relative
+// to root (bit 0 is the root). Chromatic uses the semitone layout. The root
+// starts at MIDI 48 + root pitch class and octave shifts it by 12 semitones;
+// a scale moves one scale degree right and three scale degrees up, so each row
+// above starts on the fourth scale degree above the root. The mask 0 selects
+// chromatic. Returns 0xffffffff for invalid arguments or a note outside MIDI.
+inline u32 key_note_mask(u32 column, u32 row_up, u32 root, u32 mask, i32 octave = 0) {
+    if (column >= 8 || row_up >= 8 || root >= 12) return 0xffffffffu;
+    if (octave < kOctaveMin || octave > kOctaveMax) return 0xffffffffu;
+    u32 offset;
+    if (!mask) {
+        offset = column + 5u * row_up;
+    } else {
+        u8 steps[7];
+        u32 count = 0;
+        for (u32 i = 0; i < 12; ++i)
+            if ((mask & (1u << i)) && count < 7) steps[count++] = static_cast<u8>(i);
+        if (count != 7 || steps[0] != 0) return 0xffffffffu;
+        const u32 degree = column + 3u * row_up;
+        offset = (degree / 7u) * 12u + steps[degree % 7u];
+    }
+    const i32 note = 48 + static_cast<i32>(root) + static_cast<i32>(offset) + 12 * octave;
+    return note >= 0 && note <= 127 ? static_cast<u32>(note) : 0xffffffffu;
+}
 
 // The MIDI note on a Keys pad. The root starts at MIDI 48 + root pitch class
 // and octave shifts it by 12 semitones. Chromatic moves one semitone right and
@@ -97,20 +154,9 @@ enum KeyScale { kChromatic = 0, kMajor = 1, kMinor = 2 };
 // degrees up, so each row above starts on the fourth scale degree above the
 // root. Returns 0xffffffff for invalid arguments or a note outside MIDI range.
 inline u32 key_note(u32 column, u32 row_up, u32 root, u32 scale, i32 octave = 0) {
-    if (column >= 8 || row_up >= 8 || root >= 12 || scale > kMinor) return 0xffffffffu;
-    if (octave < kOctaveMin || octave > kOctaveMax) return 0xffffffffu;
-    u32 offset;
-    if (scale == kChromatic) {
-        offset = column + 5u * row_up;
-    } else {
-        static const u8 major[7] = {0, 2, 4, 5, 7, 9, 11};
-        static const u8 minor[7] = {0, 2, 3, 5, 7, 8, 10};
-        const u8* steps = scale == kMajor ? major : minor;
-        const u32 degree = column + 3u * row_up;
-        offset = (degree / 7u) * 12u + steps[degree % 7u];
-    }
-    const i32 note = 48 + static_cast<i32>(root) + static_cast<i32>(offset) + 12 * octave;
-    return note >= 0 && note <= 127 ? static_cast<u32>(note) : 0xffffffffu;
+    if (scale > kMinor) return 0xffffffffu;
+    if (scale == kChromatic) return key_note_mask(column, row_up, root, 0, octave);
+    return key_note_mask(column, row_up, root, scale == kMajor ? kMajorMask : kMinorMask, octave);
 }
 
 // The 24 drum sample notes are MIDI 53 to 76. On a drum track they sit in a
@@ -164,8 +210,10 @@ u32 key_octave();
 bool drum_track();
 
 // The COM-screen inline menu state and controls (called by the extension and
-// the stock hooks): dark grey (encoder 0) scrolls rows and submenu choices;
-// light grey (encoder 2) opens a submenu, confirms a choice, or goes back.
+// the stock hooks): dark grey (encoder 0) scrolls sections, mid grey
+// (encoder 1) scrolls settings, and light grey or white (encoders 2 and 3)
+// changes the selected value. M1 or encoder 4 click closes; other keys close
+// and reach stock.
 void settings_key(u32 key, bool pressed);
 void settings_poll();
 void com_frame(void* screen, u32 selected);

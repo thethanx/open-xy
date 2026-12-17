@@ -19,14 +19,15 @@
 // stock's ordinary live note path play and record it on the selected track; the
 // release hook maps the release back to the same note.
 //
-// On the COM screen (kScreen 13), encoder 4 click opens a three-column Launch
-// XY menu in the stock system-menu style: section, setting and value. The dark
-// grey encoder scrolls the sections, the mid grey encoder scrolls the settings,
-// and the light grey or white encoder changes the selected setting's value.
-// M1 closes the menu and is the only M key used. While the menu is open a fake
-// top controller receives every key and encoder turn, so stock COM actions and
-// values are never changed; when closed the stock COM and System menus work as
-// stock.
+// On the COM screen (kScreen 13), encoder 4 click opens the stock-style Launch
+// XY menu: the stock prefs_left_menu.svg outline selects the section and the
+// stock prefs_generic.svg key and value boxes select the setting and value.
+// The dark grey encoder scrolls the sections (Enable, Quantize, Keys mode), the
+// mid grey encoder scrolls the settings, and the light grey or white encoder
+// changes the selected setting's value. M1 or encoder 4 click closes the menu;
+// any other key closes it and reaches stock, so a track or mode key works and
+// the menu disappears. While open, encoder turns and menu clicks go to a fake
+// top controller so stock COM actions and values are never changed.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -81,8 +82,10 @@ const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
 const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
 // Stock's resolved Brain triple at 860bf520. Stock's getter 8d58b324 reads
 // flags at +0 and +8 and copies a four-word triple's first three words from
-// +0x0c, +0x40 or +0x74; the first word is the root pitch class (-1 when
-// unavailable) and the third is the scale family (0 major, 1 minor).
+// +0x0c, +0x40 or +0x74. The words are the parent scale root, the song key
+// (the note stock's Brain display shows) and the parent family (0/1). The
+// parent root and family select the seven pitch classes stock's Brain uses
+// (8d5ab190); the key chooses the mode name (8d5aafcc, 8d5aaeb8).
 const u32 kBrainResolved = 0x860bf520;
 
 // Stock's note-off handler (8d58e44a), called to release held Keys notes on
@@ -91,8 +94,9 @@ const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
 volatile u8 releasing_track;
 
-// The menu draws a three-column overlay in the stock System settings style,
-// using stock's prefs_generic.svg artwork on a private page-zero screen object.
+// The menu draws the stock System/Devices two-object layout: the left
+// prefs_left_menu.svg outline cursor and group list, and the right
+// prefs_generic.svg key/value rows with the dark key box and light value box.
 // Input is routed to a fake top controller while open.
 const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
 const u32 kRowRenderer = 0x8d52a808;
@@ -111,23 +115,29 @@ struct OverlayBase {
     void* titles[4];
     u32 stock56[5];
 };
-OverlayBase overlay;
-enum OverlayNode { kCol1Row0, kCol1Row1, kCol2Row0, kCol2Row1, kCol3Row0, kCol3Row1, kOverlayNodes };
-void* overlay_nodes[kOverlayNodes];
+OverlayBase overlay_left, overlay_right;
+void* left_groups[6];
+void* left_cursor;
+void* right_keys[9];
+void* right_values[9];
+void* right_key_cursor;
+void* right_value_cursor;
 bool overlay_loaded, overlay_failed;
 enum MenuMode { kMenuClosed = 0, kMenuOpen };
 volatile u8 menu_mode, menu_section, menu_row;
 volatile bool menu_swallow_release;
-enum MenuSection { kSectionLaunch = 0, kSectionKeys, kSectionCount };
-enum MenuSetting { kSettingLaunch = 0, kSettingQuant, kSettingRoot, kSettingScale };
+enum MenuSection { kSectionEnable = 0, kSectionQuantize, kSectionKeys, kSectionCount };
+enum MenuSetting { kSettingEnable = 0, kSettingQuant, kSettingRoot, kSettingScale };
+const char* const kSectionLabels[kSectionCount] = {"Enable", "Quantize", "Keys mode"};
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
     "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
 };
-const char* const kRootLabels[pattern_cc::kRootChoices] = {
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B", "brain"
+const char* const kRootLabels[12] = {
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
 };
-const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
-    "chromatic", "major", "minor", "brain"
+const char* const kScaleLabels[3] = {"chromatic", "major", "minor"};
+const char* const kModeLabels[7] = {
+    "major", "dorian", "phrygian", "lydian", "mixo", "minor", "locrian"
 };
 
 void copy_text(char* out, const char* text, u32 size) {
@@ -136,32 +146,35 @@ void copy_text(char* out, const char* text, u32 size) {
     out[i] = 0;
 }
 
-// The Brain's resolved root pitch class and scale family (0 major, 1 minor).
-bool brain_state(u32& root, u32& family) {
+// The Brain's stored key, seven-note pitch-class mask relative to that key,
+// and stock mode index (0 major .. 6 locrian).
+bool brain_state(u32& root, u32& mask, u32& mode) {
     if (!word(kProject) || word(kProject + 4)) return false;
     const u32 source = kBrainResolved +
         (byte(kBrainResolved) ? 0x0c : byte(kBrainResolved + 8) ? 0x40 : 0x74);
-    const u32 base = word(source), fam = word(source + 8);
-    if (base >= 12 || fam >= 2) return false;
-    root = base;
-    family = fam;
-    return true;
+    const u32 parent_root = word(source), key = word(source + 4), family = word(source + 8);
+    return brain_mode(parent_root, key, family, root, mask, mode);
 }
 
-u32 resolved_root() {
-    const u32 setting = pattern_cc::root_note();
-    if (setting < 12) return setting;
-    u32 root = 0, family = 0;
-    return brain_state(root, family) ? root : 0;
-}
-
-u32 resolved_scale() {
-    const u32 setting = pattern_cc::scale();
-    if (setting == pattern_cc::kScaleChromatic || setting == pattern_cc::kScaleMajor ||
-        setting == pattern_cc::kScaleMinor) return setting;
-    u32 root = 0, family = 0;
-    if (!brain_state(root, family)) return kChromatic;
-    return family ? kMinor : kMajor;
+// The resolved root and scale mask used by Keys mode. Mask 0 is chromatic.
+u32 resolved_root(u32& mask) {
+    const u32 root_setting = pattern_cc::root_note();
+    const u32 scale_setting = pattern_cc::scale();
+    u32 brain_root = 0, brain_mask = 0, brain_scale = 0;
+    const bool brain = brain_state(brain_root, brain_mask, brain_scale);
+    const u32 root = root_setting < 12 ? root_setting : brain ? brain_root : 0;
+    if (scale_setting == pattern_cc::kScaleChromatic) {
+        mask = 0;
+    } else if (scale_setting == pattern_cc::kScaleMajor) {
+        mask = kMajorMask;
+    } else if (scale_setting == pattern_cc::kScaleMinor) {
+        mask = kMinorMask;
+    } else if (brain) {
+        mask = rotate_mask(brain_mask, (root + 12u - brain_root) % 12u);
+    } else {
+        mask = 0;
+    }
+    return root;
 }
 
 void root_value(char* out, u32 size) {
@@ -170,8 +183,8 @@ void root_value(char* out, u32 size) {
         copy_text(out, kRootLabels[setting], size);
         return;
     }
-    u32 root = 0, family = 0;
-    if (brain_state(root, family)) {
+    u32 root = 0, mask = 0, mode = 0;
+    if (brain_state(root, mask, mode)) {
         copy_text(out, "brain ", size);
         u32 n = 0;
         while (out[n]) ++n;
@@ -187,12 +200,12 @@ void scale_value(char* out, u32 size) {
         copy_text(out, kScaleLabels[setting], size);
         return;
     }
-    u32 root = 0, family = 0;
-    if (brain_state(root, family)) {
+    u32 root = 0, mask = 0, mode = 0;
+    if (brain_state(root, mask, mode)) {
         copy_text(out, "brain ", size);
         u32 n = 0;
         while (out[n]) ++n;
-        copy_text(out + n, kScaleLabels[family ? 2 : 1], size - n);
+        copy_text(out + n, kModeLabels[mode], size - n);
     } else {
         copy_text(out, "brain", size);
     }
@@ -200,25 +213,27 @@ void scale_value(char* out, u32 size) {
 
 u32 section_count() { return kSectionCount; }
 const char* section_label(u32 section) {
-    return section == kSectionKeys ? "keys" : "launch";
+    return section < kSectionCount ? kSectionLabels[section] : kSectionLabels[0];
 }
 u32 section_setting_count(u32 section) {
-    if (section == kSectionLaunch || section == kSectionKeys) return 2;
+    if (section == kSectionKeys) return 2;
+    if (section == kSectionEnable || section == kSectionQuantize) return 1;
     return 0;
 }
 u32 section_setting(u32 section, u32 row) {
-    if (section == kSectionLaunch) return row == 0 ? kSettingLaunch : kSettingQuant;
+    if (section == kSectionEnable) return kSettingEnable;
+    if (section == kSectionQuantize) return kSettingQuant;
     if (section == kSectionKeys) return row == 0 ? kSettingRoot : kSettingScale;
-    return kSettingLaunch;
+    return kSettingEnable;
 }
 const char* setting_label(u32 setting) {
-    if (setting == kSettingLaunch) return "xy on/off";
-    if (setting == kSettingQuant) return "quantize";
+    if (setting == kSettingEnable) return "Enable";
+    if (setting == kSettingQuant) return "Quantize";
     if (setting == kSettingRoot) return "root note";
     return "scale";
 }
 void setting_value(u32 setting, char* out, u32 size) {
-    if (setting == kSettingLaunch) {
+    if (setting == kSettingEnable) {
         copy_text(out, pattern_cc::enabled() ? "on" : "off", size);
         return;
     }
@@ -233,7 +248,7 @@ void setting_value(u32 setting, char* out, u32 size) {
     scale_value(out, size);
 }
 void change_setting(u32 setting, i32 direction) {
-    if (setting == kSettingLaunch) {
+    if (setting == kSettingEnable) {
         const i32 value = pattern_cc::enabled() ? 1 : 0;
         i32 next = value + direction;
         if (next < 0) next = 1;
@@ -272,69 +287,69 @@ void append_spaces(char* out, u32 size, u32 count) {
     while (count-- && n + 1 < size) out[n++] = ' ';
     if (n < size) out[n] = 0;
 }
-void node_place(void* node, i32 x, i32 y) {
+void node_translate(void* node, i32 x, i32 y) {
     if (!node) return;
-    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x, y, 1024};
+    const i32 matrix[9] = {1024, 0, 0, 0, 1024, 0, x * 1024, y * 1024, 1024};
     stock<void(void*, const i32*)>(kSetMatrix)(node, matrix);
 }
 void node_text(void* node, const char* text) {
     if (!node) return;
     stock<void(void*, const char*)>(kSetText)(node, text);
 }
+void* find_node(OverlayBase& base, const char* id) {
+    return stock<void*(void*, const char*, u32)>(kFindNode)(&base, id, 1);
+}
 
 bool overlay_init() {
     if (overlay_loaded) return true;
     if (overlay_failed) return false;
-    stock<void(OverlayBase*, u32, const char*)>(kBaseCtor)(&overlay, 0, "prefs_generic.svg");
-    stock<void(OverlayBase*)>(kBaseLoad)(&overlay);
-    if (!overlay.svg) {
+    stock<void(OverlayBase*, u32, const char*)>(kBaseCtor)(&overlay_left, 0, "prefs_left_menu.svg");
+    stock<void(OverlayBase*)>(kBaseLoad)(&overlay_left);
+    stock<void(OverlayBase*, u32, const char*)>(kBaseCtor)(&overlay_right, 0, "prefs_generic.svg");
+    stock<void(OverlayBase*)>(kBaseLoad)(&overlay_right);
+    if (!overlay_left.svg || !overlay_right.svg) {
         overlay_failed = true;
         return false;
     }
-    const char* const used_ids[kOverlayNodes] = {
-        "key3", "key4", "key5", "key6", "value3", "value4"
-    };
-    const char* const key_ids[9] = {"key1", "key2", "key3", "key4", "key5", "key6", "key7", "key8", "key9"};
-    const char* const value_ids[9] = {"value1", "value2", "value3", "value4", "value5", "value6", "value7", "value8", "value9"};
-    for (u32 i = 0; i < kOverlayNodes; ++i) {
-        overlay_nodes[i] = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, used_ids[i], 1);
-        if (!overlay_nodes[i]) {
-            overlay_failed = true;
-            return false;
-        }
-    }
-    for (u32 i = 0; i < 9; ++i) {
-        void* key = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, key_ids[i], 1);
-        void* val = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, value_ids[i], 1);
-        bool used = false;
-        for (u32 j = 0; j < kOverlayNodes; ++j)
-            if (key == overlay_nodes[j] || val == overlay_nodes[j]) used = true;
-        if (!used) {
-            node_visible(key, false);
-            node_visible(val, false);
-        }
-    }
-    const char* const hidden_paths[6] = {
-        "value_cursor", "value_cursor_bar", "key_cursor",
-        "key_cursor_00000170989276404183871120000016449820475330534029_",
-        "bar_groove", "bar"
-    };
     for (u32 i = 0; i < 6; ++i) {
-        void* path = stock<void*(void*, const char*, u32)>(kFindNode)(&overlay, hidden_paths[i], 1);
-        node_visible(path, false);
+        char id[8] = "group0";
+        id[5] = static_cast<char>('1' + i);
+        left_groups[i] = find_node(overlay_left, id);
+        if (i >= 3 || !left_groups[i]) {
+            node_visible(left_groups[i], false);
+            node_text(left_groups[i], "");
+        }
     }
-    node_visible(overlay_nodes[kCol1Row0], true);
-    node_visible(overlay_nodes[kCol1Row1], true);
-    node_visible(overlay_nodes[kCol2Row0], true);
-    node_visible(overlay_nodes[kCol2Row1], true);
-    node_visible(overlay_nodes[kCol3Row0], true);
-    node_visible(overlay_nodes[kCol3Row1], true);
-    node_place(overlay_nodes[kCol1Row0], 5 * 1024, 25 * 1024);
-    node_place(overlay_nodes[kCol1Row1], 5 * 1024, 45 * 1024);
-    node_place(overlay_nodes[kCol2Row0], 120 * 1024, 25 * 1024);
-    node_place(overlay_nodes[kCol2Row1], 120 * 1024, 45 * 1024);
-    node_place(overlay_nodes[kCol3Row0], 298 * 1024 + 512, 25 * 1024);
-    node_place(overlay_nodes[kCol3Row1], 298 * 1024 + 512, 45 * 1024);
+    left_cursor = find_node(overlay_left, "cursor");
+    // The left artwork's full-screen background clears the COM screen; the
+    // right artwork's outline overlay is hidden so it cannot cover it.
+    node_visible(find_node(overlay_right, "bg"), false);
+    for (u32 i = 0; i < 9; ++i) {
+        char key_id[8] = "key0";
+        char value_id[10] = "value0";
+        key_id[3] = static_cast<char>('1' + i);
+        value_id[5] = static_cast<char>('1' + i);
+        right_keys[i] = find_node(overlay_right, key_id);
+        right_values[i] = find_node(overlay_right, value_id);
+        if (i >= 2) {
+            node_visible(right_keys[i], false);
+            node_visible(right_values[i], false);
+            node_text(right_keys[i], "");
+            node_text(right_values[i], "");
+        }
+    }
+    if (!left_cursor || !left_groups[0] || !left_groups[1] || !left_groups[2] ||
+        !right_keys[0] || !right_keys[1] || !right_values[0] || !right_values[1]) {
+        overlay_failed = true;
+        return false;
+    }
+    right_key_cursor = find_node(overlay_right, "key_cursor");
+    right_value_cursor = find_node(overlay_right, "value_cursor");
+    node_visible(right_key_cursor, true);
+    node_visible(right_value_cursor, true);
+    node_visible(find_node(overlay_right, "value_cursor_bar"), false);
+    node_visible(find_node(overlay_right, "bar_groove"), false);
+    node_visible(find_node(overlay_right, "bar"), false);
     overlay_loaded = true;
     return true;
 }
@@ -349,13 +364,11 @@ void draw_menu(void* screen) {
         char values[4][24] = {};
         for (u32 row = 0; row < 4; ++row) {
             if (row < section_count()) {
-                append_text(labels[row], sizeof(labels[row]), row == menu_section ? "*" : " ");
-                append_text(labels[row], sizeof(labels[row]), section_label(row));
+                copy_text(labels[row], section_label(row), sizeof(labels[row]));
             }
             append_spaces(labels[row], sizeof(labels[row]), 8);
             if (row < section_setting_count(menu_section)) {
                 const u32 setting = section_setting(menu_section, row);
-                append_text(labels[row], sizeof(labels[row]), row == menu_row ? "*" : " ");
                 append_text(labels[row], sizeof(labels[row]), setting_label(setting));
                 setting_value(setting, values[row], sizeof(values[row]));
             }
@@ -364,27 +377,35 @@ void draw_menu(void* screen) {
                                          labels[2], values[2], labels[3], values[3]);
         return;
     }
-    char texts[kOverlayNodes][24] = {};
-    for (u32 section = 0; section < section_count(); ++section) {
-        const u32 slot = section == kSectionLaunch ? kCol1Row0 : kCol1Row1;
-        copy_text(texts[slot], section == menu_section ? "*" : " ", sizeof(texts[slot]));
-        u32 n = 0;
-        while (texts[slot][n]) ++n;
-        copy_text(texts[slot] + n, section_label(section), sizeof(texts[slot]) - n);
+    for (u32 section = 0; section < kSectionCount; ++section) {
+        node_visible(left_groups[section], true);
+        node_text(left_groups[section], section_label(section));
     }
     const u32 rows = section_setting_count(menu_section);
-    for (u32 row = 0; row < rows && row < 2; ++row) {
-        const u32 setting = section_setting(menu_section, row);
-        const u32 slot = row == 0 ? kCol2Row0 : kCol2Row1;
-        copy_text(texts[slot], row == menu_row ? "*" : " ", sizeof(texts[slot]));
-        u32 n = 0;
-        while (texts[slot][n]) ++n;
-        copy_text(texts[slot] + n, setting_label(setting), sizeof(texts[slot]) - n);
-        setting_value(setting, texts[slot + 2], sizeof(texts[slot + 2]));
+    for (u32 row = 0; row < 2; ++row) {
+        if (row < rows) {
+            const u32 setting = section_setting(menu_section, row);
+            char value[24] = {};
+            setting_value(setting, value, sizeof(value));
+            node_visible(right_keys[row], true);
+            node_visible(right_values[row], true);
+            node_text(right_keys[row], setting_label(setting));
+            node_text(right_values[row], value);
+        } else {
+            node_visible(right_keys[row], false);
+            node_visible(right_values[row], false);
+            node_text(right_keys[row], "");
+            node_text(right_values[row], "");
+        }
     }
-    for (u32 i = 0; i < kOverlayNodes; ++i)
-        node_text(overlay_nodes[i], texts[i]);
-    stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay, 0);
+    node_visible(left_cursor, true);
+    node_visible(right_key_cursor, true);
+    node_visible(right_value_cursor, true);
+    node_translate(left_cursor, 0, static_cast<i32>(menu_section) * 20);
+    node_translate(right_key_cursor, 0, static_cast<i32>(menu_row) * 20);
+    node_translate(right_value_cursor, 0, static_cast<i32>(menu_row) * 20);
+    stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_left, 0);
+    stock<void(OverlayBase*, u32)>(kBaseDraw)(&overlay_right, 0);
 }
 
 // Slot a four-byte record's stock channel: flag bit 0 selects the selected
@@ -435,7 +456,9 @@ u32 note_on(u8* record) {
                 return current_track;
             }
         } else {
-            mapped = key_note(column, row_up, resolved_root(), resolved_scale(), key_octave_value);
+            u32 mask = 0;
+            const u32 root = resolved_root(mask);
+            mapped = key_note_mask(column, row_up, root, mask, key_octave_value);
             if (mapped > 127u) {
                 record[2] = 0;
                 record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
@@ -558,8 +581,9 @@ u32 key_state(u32 column, u32 row_up) {
         if (held[pad]) state |= 4u;
         return state;
     }
-    const u32 root = resolved_root();
-    const u32 note = key_note(column, row_up, root, resolved_scale(), key_octave_value);
+    u32 mask = 0;
+    const u32 root = resolved_root(mask);
+    const u32 note = key_note_mask(column, row_up, root, mask, key_octave_value);
     if (note > 127u) return 0;
     u32 state = 1u;
     if (note % 12u == root) state |= 2u;
@@ -577,9 +601,16 @@ void close_if_not_com() {
 bool menu_intercepts_key(u32 key) {
     close_if_not_com();
     if (word(kScreen) != kComScreen) return false;
-    if (menu_mode != kMenuClosed) return true;
+    if (menu_mode != kMenuClosed) {
+        // M1 and encoder clicks belong to the menu. Any other key closes it and
+        // goes to stock, so a mode or track key selects that screen and works.
+        if (key == kM1 || (key >= 10u && key <= 13u)) return true;
+        menu_mode = kMenuClosed;
+        menu_swallow_release = false;
+        return false;
+    }
     if (key == kSettingsKey) return true;
-    if (menu_swallow_release && key == kM1) return true;
+    if (menu_swallow_release && (key == kM1 || key == kSettingsKey)) return true;
     return false;
 }
 
@@ -606,14 +637,14 @@ u32 fake_key(void*, const u32* event) {
         if (key == kSettingsKey) {
             pattern_cc::ensure_settings();
             menu_mode = kMenuOpen;
-            menu_section = kSectionLaunch;
+            menu_section = kSectionEnable;
             menu_row = 0;
             menu_swallow_release = false;
         }
         return 1;
     }
-    // M1 closes the menu. M2 to M4 and every other key are ignored.
-    if (key == kM1) {
+    // M1 or a second encoder 4 click closes the menu.
+    if (key == kM1 || key == kSettingsKey) {
         menu_mode = kMenuClosed;
         menu_swallow_release = true;
     }
@@ -626,7 +657,7 @@ u32 fake_release(void*, u32 key) {
         menu_swallow_release = false;
         return 1;
     }
-    if (key == kM1) menu_swallow_release = false;
+    if (key == kM1 || key == kSettingsKey) menu_swallow_release = false;
     return 1;
 }
 u32 fake_turn(void*, u32 encoder, const u32* event) {

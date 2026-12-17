@@ -28,9 +28,10 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 
 // Kept for the extension API. Keys on the COM screen are handled by the
-// pattern_notes controller hooks: encoder 4 click (key 13) opens the three-
-// column Launch XY menu, M1 closes it, and the encoders drive sections,
-// settings and values. This function does nothing.
+// pattern_notes controller hooks: encoder 4 click (key 13) opens the stock-
+// style Launch XY menu; M1 or another encoder 4 click closes it; another key
+// closes it and reaches stock. The encoders drive sections, settings and
+// values. This function does nothing.
 void settings_key(u32 key, bool pressed) __asm__("sdk_pattern_notes_settings_key");
 // Call once per update (for example from motion); closes the menu when the COM
 // screen is no longer active.

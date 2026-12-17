@@ -512,13 +512,19 @@ root pitch class and the arrows shift the octave by 12 semitones per press
 (clamped to MIDI 0 to 127 and octave limits -4 to +6). Chromatic moves one
 semitone right and five semitones up each row; `major` and `minor` move one
 scale degree right and three scale degrees up, so each row starts on the 4th
-scale degree above the root. The root setting is C to B or `brain`; the scale
-setting is `chromatic`, `major`, `minor` or `brain`. Brain reads stock's
+scale degree above the root. The root setting is C to B or `brain`; the scale setting is `chromatic`, `major`, `minor` or `brain`. Brain reads stock's
 resolved Brain triple (`860bf520`, selecting the +0x0c, +0x40 or +0x74 triple
 by the bytes at +0 and +8, the same choice as stock's getter `8d58b324`): the
-first word is the root pitch class and the third is the scale family (0 major,
-1 minor). If unavailable (base -1 or out of range), root falls back to C and
-scale to chromatic. On a drum track (stock's drum predicate
+words are the parent scale root, the song key and the parent family (0 major,
+1 minor). Stock's Brain note set is the parent root plus that family's seven
+pitch classes (major mask `0xab5`, minor-family mask `0xb35`, as at
+`840aa1f8` and `8d5ab190`); the key word chooses the mode (`major`, `dorian`,
+`phrygian`, `lydian`, `mixo`, `minor`, `locrian` as at `8d5aafcc` and
+`8d5aaeb8`). Keys mode rotates those exact seven pitch classes to the Brain
+key and uses the same isomorphic scale-degree layout as its major/minor modes,
+so every Keys pad plays the same notes as stock's Brain. If the triple is
+unavailable (parent or key -1/out of range, or the key outside the parent
+scale), root falls back to C and scale to chromatic. On a drum track (stock's drum predicate
 `8d5b79f0` is true for the selected track's engine from `track_engine`; engine
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
@@ -530,40 +536,43 @@ for LED feedback.
 
 ### Launch XY options
 
-On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens a
-three-column Launch XY menu in the stock System settings style:
+On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens a Launch
+XY menu built like the stock System and Devices menus:
 
-- **Column 1, sections** (dark grey encoder, encoder 0): `launch` and `keys`.
-- **Column 2, settings** (mid grey encoder, encoder 1): under `launch`,
-  `xy on/off` then `quantize`; under `keys`, `root note` then `scale`.
+- **Column 1, sections** (dark grey encoder, encoder 0): `Enable`, `Quantize`
+  and `Keys mode`, selected by the outline cursor of stock's
+  `prefs_left_menu.svg`.
+- **Column 2, settings** (mid grey encoder, encoder 1): under `Enable`,
+  `Enable`; under `Quantize`, `Quantize`; under `Keys mode`, `root note` then
+  `scale`. The dark key box of stock's `prefs_generic.svg` marks the row.
 - **Column 3, values** (light grey or white encoder, encoders 2 and 3): the
-  selected setting's value. Turn right for the next value and left for the
-  previous value.
+  selected setting's value, marked by the light value box. Turn right for the
+  next value and left for the previous value.
+
+There are no asterisks: the stock left outline box, right dark key box and
+right light value box show the selection. Unused rows and SVG placeholders are
+hidden and blanked, so no extra `key` or `value` text appears.
 
 The values are:
 
-- **xy on/off**: Launch XY on or off. On (the default), pad notes, the top
+- **Enable**: Launch XY on or off. On (the default), pad notes, the top
   controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
   notes reach the instrument and those controls change nothing.
-- **quantize**: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
+- **Quantize**: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
   `pat end` (default `1/32`). `off` turns launch quantization off entirely and
   starts launches immediately, stopped or playing.
 - **root note**: `C` to `B` and `brain` (default `C`).
 - **scale**: `chromatic`, `major`, `minor` and `brain` (default
   `chromatic`).
 
-The menu draws a stock System settings style overlay with stock's
-`prefs_generic.svg` artwork, so the three columns sit at the stock column and
-row positions. The first column shows both sections; the second column lists
-the selected section's settings and the third column shows their values. A `*`
-marks the selected section in the first column and the selected setting in the
-second column. M1 closes the menu and is the only M key the menu uses. M2 to M4 and encoder
-clicks never change a value. While the menu is open, the four GUI input calls
-that read the top controller return a fake controller, so every key and
-encoder turn is consumed by the menu and stock COM actions and values cannot
-change. When the menu is closed, the stock COM and System menus work unchanged.
-Brain rows show the Brain's live root or scale name after `brain` (for example
-`brain D` and `brain minor`).
+M1 or a second encoder 4 click closes the menu and swallows its release. Any
+other key closes the menu and goes to stock, so a track or mode key selects
+that screen and the menu disappears. While the menu is open, the GUI input
+calls for encoder clicks and turns return a fake controller, so stock COM
+actions and values cannot change; turns drive sections, rows and values.
+When the menu is closed, the stock COM and System menus work unchanged. Brain
+rows show the Brain's stored key and mode name after `brain` (for example
+`brain D` and `brain dorian`).
 
 The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 2; version
 1 files are read and migrated to 1/32). A launch follows the selected

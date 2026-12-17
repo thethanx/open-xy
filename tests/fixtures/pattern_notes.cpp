@@ -102,6 +102,23 @@ int main() {
     require(pn::key_note(2, 0, 0, pn::kMinor) == 51, "minor third is not Eb");
     require(pn::key_note(0, 1, 0, pn::kMinor) == 53, "minor row above is not the fourth F");
     require(pn::key_note(7, 7, 11, pn::kMinor) == 107, "top-right minor note moved");
+    // Brain's stored triple: parent root C, key D, major parent -> D dorian.
+    {
+        u32 root = 99, mask = 0, mode = 99;
+        require(pn::brain_mode(0, 2, 0, root, mask, mode), "D dorian was rejected");
+        require(root == 2 && mode == 1 && mask == 0x6adu, "D dorian has the wrong notes");
+        require(pn::key_note_mask(0, 0, root, mask) == 50, "Brain D dorian root is not D");
+        require(pn::key_note_mask(1, 0, root, mask) == 52, "Brain D dorian second is not E");
+        require(pn::key_note_mask(2, 0, root, mask) == 53, "Brain D dorian third is not F");
+        require(pn::key_note_mask(0, 1, root, mask) == 55, "Brain D dorian row above is not G");
+        require(pn::brain_mode(0, 7, 0, root, mask, mode), "G mixolydian was rejected");
+        require(root == 7 && mode == 4 && mask == 0x6b5u, "G mixolydian has the wrong notes");
+        require(pn::brain_mode(0, 9, 0, root, mask, mode), "A aeolian was rejected");
+        require(root == 9 && mode == 5 && mask == 0x5adu, "A aeolian has the wrong notes");
+        require(pn::brain_mode(9, 11, 1, root, mask, mode), "minor-family mode was rejected");
+        require(root == 11 && mode == 1, "minor-family mode index is wrong");
+        require(!pn::brain_mode(0, 1, 0, root, mask, mode), "a key outside its parent was accepted");
+    }
     // Octave shift: +/-12 semitones, clamped to MIDI range and mode range.
     require(pn::key_note(0, 0, 0, pn::kMajor, 1) == 60, "octave up is not +12");
     require(pn::key_note(0, 0, 0, pn::kMajor, -1) == 36, "octave down is not -12");
@@ -155,6 +172,8 @@ int main() {
     require(pn::key_note(8, 0, 0, pn::kChromatic) == 0xffffffffu, "a column outside was taken");
     require(pn::key_note(0, 0, 12, pn::kChromatic) == 0xffffffffu, "root brain is not a pitch class");
     require(pn::key_note(0, 0, 0, 3) == 0xffffffffu, "a scale outside was taken");
+    require(pn::key_note_mask(0, 0, 0, 0x6adu, 0) == 48, "Brain mask root is not C");
+    require(pn::key_note_mask(0, 0, 0, 0x0) == 48, "chromatic mask root is not C");
     // Mute: bit 0x02 marks a muted track; toggling writes 2 or 0 as stock does.
     require(pn::is_muted(2) && pn::is_muted(3), "the mute bit was not read");
     require(!pn::is_muted(0) && !pn::is_muted(1), "a clear mute bit was read as muted");

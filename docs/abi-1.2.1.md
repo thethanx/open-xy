@@ -1241,10 +1241,10 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
 | `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
 | `8d52ac8e` | COM screen frame `8d52ac50`, replacing its screen draw `R0 = R7; R1 = 0; CALL 8d51fe1c` | `sdk_pattern_notes_com_screen_hook`: skips the COM screen draw while the Launch XY menu is open, otherwise calls stock's `8d51fe1c(screen, 0)` |
-| `8d52ac96` | COM screen frame `8d52ac50`, replacing its row-widget draw `R0 = [P4+0x70]; CALL 8d56abcc` | `sdk_pattern_notes_com_rows_hook`: while the Launch XY menu is open, skips the COM row widget and draws a private page-zero overlay using stock's `prefs_generic.svg` artwork in three columns (sections, settings and values); otherwise calls stock's `8d56abcc(widget)` |
-| `8c0b5b30` | GUI key press dispatch `8c0b5b10`, replacing its call of the top-controller getter `8c0944b0` (`R7` is the key event record, key number at word 0) | `sdk_pattern_notes_press_controller_hook`: returns the stock top controller, or the fake menu controller while the Launch XY menu is open on the COM screen (or for key 13 to open it), so stock dispatch keeps its bookkeeping while its callback lands on the fake controller |
-| `8c0b5b8c` | GUI shifted key press dispatch `8c0b5b80`, replacing its call of `8c0944b0` | `sdk_pattern_notes_shift_controller_hook`: as the key press hook; the fake shift callback ignores the key, or opens the menu on key 13 |
-| `8c0b5bc8` | GUI key release dispatch, replacing its call of `8c0944b0` (`R7` is the key number) | `sdk_pattern_notes_release_controller_hook`: as the key press hook; the fake release callback only clears the swallowed M1 release and ignores every other key |
+| `8d52ac96` | COM screen frame `8d52ac50`, replacing its row-widget draw `R0 = [P4+0x70]; CALL 8d56abcc` | `sdk_pattern_notes_com_rows_hook`: while the Launch XY menu is open, skips the COM row widget and draws two private page-zero prefs objects: `prefs_left_menu.svg` (`cursor`, `group1`..`group3` with `Enable`, `Quantize`, `Keys mode`) and `prefs_generic.svg` (`key1`/`key2`, `value1`/`value2`, `key_cursor`, `value_cursor`), hiding all unused rows, placeholders and bars; otherwise calls stock's `8d56abcc(widget)` |
+| `8c0b5b30` | GUI key press dispatch `8c0b5b10`, replacing its call of the top-controller getter `8c0944b0` (`R7` is the key event record, key number at word 0) | `sdk_pattern_notes_press_controller_hook`: returns the stock top controller, or the fake menu controller while the Launch XY menu is open on the COM screen (or for key 13 to open it). While open, M1 and encoder clicks 10..13 stay with the menu; any other key closes it and returns the stock controller so a track or mode key works |
+| `8c0b5b8c` | GUI shifted key press dispatch `8c0b5b80`, replacing its call of `8c0944b0` | `sdk_pattern_notes_shift_controller_hook`: as the key press hook; the fake shift callback closes on M1 or opens on key 13, and other keys close and reach stock |
+| `8c0b5bc8` | GUI key release dispatch, replacing its call of `8c0944b0` (`R7` is the key number) | `sdk_pattern_notes_release_controller_hook`: as the key press hook; the fake release callback only clears a swallowed M1 or encoder 4 release and ignores every other key |
 | `8c0b5c64` | GUI encoder turn dispatch, replacing its call of `8c0944b0` (`R7` is the shifted encoder 0..7, `R6` the event) | `sdk_pattern_notes_encoder_controller_hook`: while the menu is open on COM, returns the fake controller. The fake turn maps the shifted encoder to raw 0..3 and uses `event[1]` signed detents: 0 scrolls sections, 1 scrolls settings and 2 or 3 change the selected setting's value. Every turn is consumed so stock values cannot change |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
@@ -1275,8 +1275,12 @@ velocity-0 status `0x90` release's note and held table alone, clears flag bit 0 
 handler call the release handler with the same record; the note-off hook then maps and marks it as the
 selected track. Keys layouts: chromatic offset `column + 5*row_up`;
 major/minor offset `12*(degree/7) + intervals[degree%7]` with `degree = column + 3*row_up`, so each
-row starts on the 4th scale degree above the root. Up/Down arrows shift the octave by 12 semitones per
-press (clamped to MIDI 0 to 127). Root `brain` and scale `brain` read the Brain's resolved triple
+row starts on the 4th scale degree above the root. The `brain` scale uses the seven pitch classes of
+stock's resolved Brain triple: parent root at word 0, key at word 1, family at word 2 (major mask
+`0xab5`, minor-family mask `0xb35` at `840aa1f8`; `8d5aafcc` and `8d5aaeb8` name the mode from the
+key's offset in that family table). Rotating that mask to the Brain key gives the same notes stock's
+Brain uses, in the same one-degree-right, three-degrees-up layout. Up/Down arrows shift the octave by
+12 semitones per press (clamped to MIDI 0 to 127). Root `brain` and scale `brain` read the Brain's resolved triple
 (`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and +8) exactly as `live_input_menu.cpp`
 does; if unavailable they fall back to C and chromatic. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
@@ -1310,13 +1314,14 @@ track's position `8d592a94` for `pattern end`), and pastes at the boundary. A la
 mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)` returns
 the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
-click (key 13) opens an inline menu on COM's four rows: `launch`, `quantize`, `root note` and `scale`.
-The dark grey encoder (0) scrolls the main rows or submenu choices; the light grey encoder (2) opens the
-selected row's submenu, confirms a choice and returns to the main menu on a right turn, or goes back one
-level on a left turn. Encoder 4 click also opens or confirms; M1 goes back one level and is the only M key
-the menu uses. Submenus show four choices at a time with `*` beside the saved choice. The public
-`sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` drive it from a `queued_control`
-and update callback; when the menu is closed the stock COM and System menus keep stock behavior.
+click (key 13) opens the stock-style Launch XY menu with `prefs_left_menu.svg` and `prefs_generic.svg`.
+The left column has `Enable`, `Quantize` and `Keys mode` (dark grey encoder, 0), the middle column has
+the selected section's setting (mid grey encoder, 1), and the third column its value (light grey or white
+encoder, 2 or 3). Stock's outline cursor, dark key box and light value box mark the selection; there are
+no asterisks and unused SVG placeholders are blanked and hidden. M1 or a second encoder 4 click closes
+the menu; another key closes it and reaches stock so track and mode keys work. The public
+`sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` remain; when the menu is closed
+the stock COM and System menus keep stock behavior.
 
 
 ## Sample engines
