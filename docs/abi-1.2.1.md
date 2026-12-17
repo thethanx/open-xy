@@ -1232,19 +1232,27 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds one site, eight bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds two sites, eight bytes and four
+bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
-| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note queues a `pattern_cc` request and silences the record |
+| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note queues a `pattern_cc` request on the current page and silences the record |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 CC 91 (up) and CC 92 (down) with a nonzero value select page 1 (patterns 9 to 16) and page 0 (patterns 1 to 8), then calls stock's control-change handler with the same record |
 
-The stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
+The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
 note (11 to 18, 21 to 28, ... 81 to 88), C++ maps the note to track `(note % 10) - 1` and pattern
-`8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] = 0` and clears bit 0 of `[P0 + 0x11]`. A
-press (velocity above 0) then calls the `pattern_cc` queue with CC `108 + track` and value
-`pattern + 1`; the pattern_cc controller update pastes and publishes it. Stock continues with velocity 0
-and releases a note that was never started. Every other record is unchanged.
+`page * 8 + 8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] = 0` and clears bit 0 of
+`[P0 + 0x11]`. A press (velocity above 0) then calls the `pattern_cc` queue with CC `108 + track` and
+value `pattern + 1`; the pattern_cc controller update pastes and publishes it. Stock continues with
+velocity 0 and releases a note that was never started. Every other record is unchanged.
+
+The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
+receives the record pointer in R0. Value 0 is the button release and keeps the page. Stock's handler
+table for CC 91 and CC 92 holds empty returns, and the handler still runs so every control change, the
+`pattern_cc` hook included, sees it unchanged. The page is one byte, 0 at boot; the capability exports
+`sdk_pattern_notes_page` and `sdk_pattern_notes_set_page` for extensions to read and reset it.
 
 
 ## Sample engines
