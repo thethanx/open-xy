@@ -1227,6 +1227,26 @@ refused here, because the paste clamps it to the last pattern instead (measured 
 then sets the track's byte in the live record, calls `8d585b90(record)`, `8d587668(track)` and
 `8d597730(controller, track)`, and leaves the screen and the transport alone.
 
+## Patterns from pad notes
+
+Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
+calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
+fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds one site, eight bytes:
+
+| Site | Stock function | SDK |
+| --- | --- | --- |
+| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note queues a `pattern_cc` request and silences the record |
+
+The stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
+at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
+note (11 to 18, 21 to 28, ... 81 to 88), C++ maps the note to track `(note % 10) - 1` and pattern
+`8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] = 0` and clears bit 0 of `[P0 + 0x11]`. A
+press (velocity above 0) then calls the `pattern_cc` queue with CC `108 + track` and value
+`pattern + 1`; the pattern_cc controller update pastes and publishes it. Stock continues with velocity 0
+and releases a note that was never started. Every other record is unchanged.
+
+
 ## Sample engines
 
 Stock's sampler, multisampler, drum and drumline engines are synth

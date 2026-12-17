@@ -1130,6 +1130,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'pattern_cc', 'pattern_cc_hooks',
+             'pattern_notes', 'pattern_notes_hooks',
              'stock_browser',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
@@ -1299,6 +1300,8 @@ UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
 # The pattern_cc capability (docs/extensions.md#patterns-on-midi-cc): a CC selects a pattern on a track.
 UNIT_SERVICES.update(dict.fromkeys(('pattern_cc', 'pattern_cc_hooks'), 'pattern_cc'))
+# The pattern_notes capability: a Launchpad pad note queues a pattern_cc request and is silenced.
+UNIT_SERVICES.update(dict.fromkeys(('pattern_notes', 'pattern_notes_hooks'), 'pattern_notes'))
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))

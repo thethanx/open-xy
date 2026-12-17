@@ -379,6 +379,9 @@
     "pattern_cc": [
       "pattern_cc"
     ],
+    "pattern_notes": [
+      "pattern_notes"
+    ],
     "load_governor": [
       "load_governor"
     ],
@@ -2931,6 +2934,17 @@
       "symbol": "sdk_pattern_cc_controller_update_hook",
       "call": true,
       "service": "pattern_cc"
+    },
+    {
+      "kind": "hook",
+      "name": "A Launchpad pad note: launch its track's pattern and silence the note",
+      "address": "0x8d58e4b6",
+      "file_offset": "0x1c5712",
+      "length": 8,
+      "before": "81e411000ac63902",
+      "symbol": "sdk_pattern_notes_note_on_hook",
+      "call": true,
+      "service": "pattern_notes"
     },
     {
       "kind": "hook",

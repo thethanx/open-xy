@@ -371,6 +371,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names and is not played by the track ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -458,6 +459,40 @@ A settings extension turns it on:
 Off, its two sites keep stock's bytes and its units (`pattern_cc`,
 `pattern_cc_hooks`) are not linked. The sites, and why each is where it is, are
 in [the firmware contract](abi-1.2.1.md#patterns-on-midi-cc). OS 1.2.1 only.
+
+### Patterns from pad notes
+
+The `pattern_notes` build capability maps a Launchpad Mini MK3 pad note, in
+Programmer mode, to the same launch the `pattern_cc` capability makes from a CC.
+Column c (0 to 7, left to right) is track c + 1, row r (0 to 7, top row first)
+is pattern r + 1, so the top-left pad of an 8x8 page is track 1, pattern 1 and the
+bottom-right pad is track 8, pattern 8. In CC terms a pad acts as CC 108 + c with
+value r. The grid notes are 11 to 18 on the bottom row and 81 to 88 on the top
+row, on channel 1.
+
+The note is silenced: stock's note-on handler sees velocity 0, takes its release
+path and finds no held note, so the track plays no regular MIDI note. Messages
+that are not channel 1 note-ons in that range pass unchanged. A launch follows
+the `pattern_cc` rules: a pattern the track does not hold is ignored, a pattern
+already playing is not pasted again, the screen does not move and the transport
+does not stop.
+
+This capability uses the `pattern_cc` queue and controller update, so an
+extension turns on both:
+
+```json
+{"id": "launchpad", "name": "Launchpad session",
+ "description": "Launchpad pads launch tracks' patterns with LED feedback.",
+ "claims": [], "actions": [], "capabilities": ["pattern_cc", "pattern_notes"],
+ "motion": true}
+```
+
+Every MIDI input that delivers a channel 1 note-on in the grid range is taken,
+not only the Launchpad: while the capability is on, a keyboard on channel 1
+cannot play notes 11 to 88. Off, its one site keeps stock's bytes and its units
+(`pattern_notes`, `pattern_notes_hooks`) are not linked. The site, and why it is
+where it is, are in [the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).
+OS 1.2.1 only.
 
 ## Master processor
 
