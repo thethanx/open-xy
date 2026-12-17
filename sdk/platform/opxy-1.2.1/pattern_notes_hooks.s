@@ -1,4 +1,4 @@
-/* The pattern_notes capability's three sites (pattern_notes.cpp).
+/* The pattern_notes capability's five hook sites (pattern_notes.cpp).
  *
  * 8d58e4b6 sits in stock's note-on handler (8d58e4a4), after its frame, its
  * 8d58e2fa call and R7 = 0x301, before it reads the record's flags and
@@ -18,6 +18,8 @@
 .align 2
 .extern sdk_pattern_notes_note_on
 .extern sdk_pattern_notes_note_off
+.extern sdk_pattern_notes_com_frame
+.extern sdk_pattern_notes_encoder_turn
 
 .global sdk_pattern_notes_note_on_hook
 .type sdk_pattern_notes_note_on_hook, STT_FUNC
@@ -49,3 +51,43 @@ sdk_pattern_notes_note_off_hook:
 .Lnote_off_p1:
     RTS;
 .size sdk_pattern_notes_note_off_hook, .-sdk_pattern_notes_note_off_hook
+
+
+/* 8d52ac86: stock COM frame's row-selector call (8d52a8d4(screen, selected)).
+ * The stub runs the inline Launch XY menu, or stock's row selector when the
+ * menu is closed, then returns to the rest of the COM frame. */
+.global sdk_pattern_notes_com_frame_hook
+.type sdk_pattern_notes_com_frame_hook, STT_FUNC
+sdk_pattern_notes_com_frame_hook:
+    HOOK_SAVE;
+    R0 = R7;
+    R1 = R6;
+    CALL sdk_pattern_notes_com_frame;
+    HOOK_RESTORE;
+    RTS;
+.size sdk_pattern_notes_com_frame_hook, .-sdk_pattern_notes_com_frame_hook
+
+/* 8c0b5c14: the GUI encoder-turn handler (8c0b5c0c), just after its prologue
+ * (LINK 0; [--SP] = (R7:5); SP += -0xc), replacing P1 = 0x08023c48. R0 is the
+ * raw encoder index 0..3 and R1 the event pointer. When the inline menu takes
+ * the turn, unwind the handler's frame and return to its caller; otherwise
+ * redo the P1 load and continue inside the handler. */
+.global sdk_pattern_notes_encoder_turn_hook
+.type sdk_pattern_notes_encoder_turn_hook, STT_FUNC
+sdk_pattern_notes_encoder_turn_hook:
+    HOOK_SAVE;
+    CALL sdk_pattern_notes_encoder_turn;
+    HOOK_RESULT_R3 R0;
+    HOOK_RESTORE;
+    CC = R3 == 0x0;
+    IF CC JUMP .Lencoder_pass;
+    SP += 0x4;
+    SP += 0xc;
+    (R7:5) = [SP++];
+    UNLINK;
+    RTS;
+.Lencoder_pass:
+    P1.L = 0x3c48;
+    P1.H = 0x0802;
+    RTS;
+.size sdk_pattern_notes_encoder_turn_hook, .-sdk_pattern_notes_encoder_turn_hook

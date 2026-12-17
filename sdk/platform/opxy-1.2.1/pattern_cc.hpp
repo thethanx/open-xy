@@ -64,6 +64,7 @@ inline bool holds(u32 index, u32 count) { return index < count; }
 
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
 // selected division. Off, MIDI behaves as stock. Default on, 1/32 note.
+void ensure_settings();
 bool enabled();
 void set_enabled(bool on);
 u32 quantization();

@@ -246,6 +246,8 @@ void enqueue(u8 track, u8 index) {
 }
 }
 
+void ensure_settings() { load_settings(); }
+
 bool enabled() { return launch_enabled != 0; }
 
 void set_enabled(bool on) {

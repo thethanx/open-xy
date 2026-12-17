@@ -18,14 +18,15 @@
 // stock's ordinary live note path play and record it on the selected track; the
 // release hook maps the release back to the same note.
 //
-// On the COM screen (kScreen 13), encoder 4 click opens the Launch XY options
-// through the stock selector: Launch XY on/off, quantize (off to pattern end),
-// root note (C..B or brain) and scale (chromatic, major, minor or brain). The
-// first encoder selects the options, and M1 goes back to the COM screen.
+// On the COM screen (kScreen 13), encoder 4 click opens an inline Launch XY
+// menu on COM's four rows: Launch XY on/off, quantize, root note and scale.
+// The dark grey encoder (encoder 0) scrolls rows and submenu choices; the
+// light grey encoder (encoder 2) opens a submenu, confirms a choice, or goes
+// back one level. M1 also goes back one level and is the only M key the menu
+// uses; when closed the stock COM screen and System menus keep working.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
-#include "stock_browser.hpp"
 
 // The hooks and helpers the assembly stubs and the Launchpad extension call
 // (pattern_notes_hooks.s, pattern_notes.cpp).
@@ -44,6 +45,10 @@ opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
 void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed)
     __asm__("sdk_pattern_notes_settings_key");
 void sdk_pattern_notes_settings_poll() __asm__("sdk_pattern_notes_settings_poll");
+void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected)
+    __asm__("sdk_pattern_notes_com_frame");
+opxy::u32 sdk_pattern_notes_encoder_turn(opxy::u32 encoder, const opxy::u32* event)
+    __asm__("sdk_pattern_notes_encoder_turn");
 }
 
 namespace opxy { namespace platform { namespace pattern_notes {
@@ -63,19 +68,22 @@ const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
 // writes the scene flag (8d585394) and publishes it to the audio side (8d4dc8d2).
 // It ignores R0; pass stock's controller object as the handler does.
 const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
-// The Brain's manual and resolved scale triples, as live_input_menu reads them.
-const u32 kBrainManual = 0x84eb5584, kBrainResolved = 0x860bf520;
+// Stock's resolved Brain triple at 860bf520. Stock's getter 8d58b324 reads
+// flags at +0 and +8 and copies a four-word triple's first three words from
+// +0x0c, +0x40 or +0x74; the first word is the root pitch class (-1 when
+// unavailable) and the third is the scale family (0 major, 1 minor).
+const u32 kBrainResolved = 0x860bf520;
 
 // Stock's note-off handler (8d58e44a), called to release held Keys notes on
 // the old track before a track change, while the old track is still selected.
 const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
 
-// The options menu uses stock's modal selector from the COM screen.
+// The inline menu uses stock's COM four-row renderer and row selector.
 const u32 kComScreen = 13, kSettingsKey = 13, kM1 = 6;
-enum Wanted { kNone = 0, kMain, kQuantization, kRoot, kScale };
-u8 wanted;
-stock_browser::StockSelector<13> selector;
+const u32 kRowRenderer = 0x8d52a808, kRowSelector = 0x8d52a8d4;
+enum MenuMode { kMenuClosed = 0, kMenuMain, kMenuQuant, kMenuRoot, kMenuScale };
+volatile u8 menu_mode, menu_row, menu_choice;
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
     "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
 };
@@ -86,66 +94,17 @@ const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
     "chromatic", "major", "minor", "brain"
 };
 
-void confirm_main(void*, u32 index) {
-    if (index == 0) {
-        pattern_cc::set_enabled(!pattern_cc::enabled());
-        wanted = kMain;
-    } else if (index == 1) {
-        wanted = kQuantization;
-    } else if (index == 2) {
-        wanted = kRoot;
-    } else if (index == 3) {
-        wanted = kScale;
-    }
-}
-void confirm_quantization(void*, u32 index) {
-    pattern_cc::set_quantization(index);
-    wanted = kMain;
-}
-void confirm_root(void*, u32 index) {
-    pattern_cc::set_root_note(index);
-    wanted = kMain;
-}
-void confirm_scale(void*, u32 index) {
-    pattern_cc::set_scale(index);
-    wanted = kMain;
-}
-void cancel_menu(void*) { wanted = kNone; }
-
-bool open_menu(u8 which) {
-    if (which == kMain) {
-        const char* const labels[4] = {
-            pattern_cc::enabled() ? "launch on" : "launch off",
-            "quantize", "root note", "scale"
-        };
-        const stock_browser::Callbacks callbacks = {nullptr, confirm_main, cancel_menu, nullptr};
-        return selector.open("launch xy", labels, 4, 0, callbacks);
-    }
-    if (which == kQuantization) {
-        const stock_browser::Callbacks callbacks = {nullptr, confirm_quantization, cancel_menu, nullptr};
-        return selector.open("quantize", kQuantLabels, pattern_cc::kQuantizationChoices,
-                             pattern_cc::quantization(), callbacks);
-    }
-    if (which == kRoot) {
-        const stock_browser::Callbacks callbacks = {nullptr, confirm_root, cancel_menu, nullptr};
-        return selector.open("root note", kRootLabels, pattern_cc::kRootChoices,
-                             pattern_cc::root_note(), callbacks);
-    }
-    if (which == kScale) {
-        const stock_browser::Callbacks callbacks = {nullptr, confirm_scale, cancel_menu, nullptr};
-        return selector.open("scale", kScaleLabels, pattern_cc::kScaleChoices,
-                             pattern_cc::scale(), callbacks);
-    }
-    return false;
+void copy_text(char* out, const char* text, u32 size) {
+    u32 i = 0;
+    if (text) for (; i + 1 < size && text[i]; ++i) out[i] = text[i];
+    out[i] = 0;
 }
 
 // The Brain's resolved root pitch class and scale family (0 major, 1 minor).
 bool brain_state(u32& root, u32& family) {
     if (!word(kProject) || word(kProject + 4)) return false;
-    const bool follows_brain = byte(kBrainManual) || byte(kBrainManual + 8);
-    const u32 source = follows_brain
-        ? kBrainResolved + (byte(kBrainResolved) ? 0x0c : byte(kBrainResolved + 8) ? 0x40 : 0x74)
-        : kBrainManual + 0x74;
+    const u32 source = kBrainResolved +
+        (byte(kBrainResolved) ? 0x0c : byte(kBrainResolved + 8) ? 0x40 : 0x74);
     const u32 base = word(source), fam = word(source + 8);
     if (base >= 12 || fam >= 2) return false;
     root = base;
@@ -167,6 +126,109 @@ u32 resolved_scale() {
     u32 root = 0, family = 0;
     if (!brain_state(root, family)) return kChromatic;
     return family ? kMinor : kMajor;
+}
+
+void root_value(char* out, u32 size) {
+    const u32 setting = pattern_cc::root_note();
+    if (setting < 12) {
+        copy_text(out, kRootLabels[setting], size);
+        return;
+    }
+    u32 root = 0, family = 0;
+    if (brain_state(root, family)) {
+        copy_text(out, "brain ", size);
+        u32 n = 0;
+        while (out[n]) ++n;
+        copy_text(out + n, kRootLabels[root], size - n);
+    } else {
+        copy_text(out, "brain", size);
+    }
+}
+
+void scale_value(char* out, u32 size) {
+    const u32 setting = pattern_cc::scale();
+    if (setting < 3) {
+        copy_text(out, kScaleLabels[setting], size);
+        return;
+    }
+    u32 root = 0, family = 0;
+    if (brain_state(root, family)) {
+        copy_text(out, "brain ", size);
+        u32 n = 0;
+        while (out[n]) ++n;
+        copy_text(out + n, kScaleLabels[family ? 2 : 1], size - n);
+    } else {
+        copy_text(out, "brain", size);
+    }
+}
+
+u32 choice_count(u8 mode) {
+    if (mode == kMenuQuant) return pattern_cc::kQuantizationChoices;
+    if (mode == kMenuRoot) return pattern_cc::kRootChoices;
+    if (mode == kMenuScale) return pattern_cc::kScaleChoices;
+    return 0;
+}
+
+u32 choice_value(u8 mode) {
+    if (mode == kMenuQuant) return pattern_cc::quantization();
+    if (mode == kMenuRoot) return pattern_cc::root_note();
+    if (mode == kMenuScale) return pattern_cc::scale();
+    return 0;
+}
+
+const char* choice_label(u8 mode, u32 index) {
+    if (mode == kMenuQuant && index < pattern_cc::kQuantizationChoices) return kQuantLabels[index];
+    if (mode == kMenuRoot && index < pattern_cc::kRootChoices) return kRootLabels[index];
+    if (mode == kMenuScale && index < pattern_cc::kScaleChoices) return kScaleLabels[index];
+    return "";
+}
+
+void open_submenu() {
+    if (menu_row == 1) menu_mode = kMenuQuant;
+    else if (menu_row == 2) menu_mode = kMenuRoot;
+    else if (menu_row == 3) menu_mode = kMenuScale;
+    else return;
+    menu_choice = static_cast<u8>(choice_value(menu_mode));
+}
+
+void confirm_choice() {
+    if (menu_mode == kMenuQuant) pattern_cc::set_quantization(menu_choice);
+    else if (menu_mode == kMenuRoot) pattern_cc::set_root_note(menu_choice);
+    else if (menu_mode == kMenuScale) pattern_cc::set_scale(menu_choice);
+    menu_mode = kMenuMain;
+}
+
+void draw_menu(void* screen) {
+    using RowRenderer = void(void*, const char*, const char*, const char*, const char*,
+                             const char*, const char*, const char*, const char*);
+    pattern_cc::ensure_settings();
+    if (menu_mode == kMenuMain) {
+        char quant[16], root[24], scale[24];
+        copy_text(quant, kQuantLabels[pattern_cc::quantization()], sizeof(quant));
+        root_value(root, sizeof(root));
+        scale_value(scale, sizeof(scale));
+        const char* labels[4] = {"launch", "quantize", "root note", "scale"};
+        const char* vals[4] = {
+            pattern_cc::enabled() ? "on" : "off", quant, root, scale
+        };
+        stock<RowRenderer>(kRowRenderer)(screen, labels[0], vals[0], labels[1], vals[1],
+                                         labels[2], vals[2], labels[3], vals[3]);
+        stock<void(void*, u32)>(kRowSelector)(screen, menu_row);
+        return;
+    }
+    const u32 count = choice_count(menu_mode);
+    u32 start = menu_choice > 1 ? menu_choice - 1 : 0;
+    if (start + 4 > count) start = count > 4 ? count - 4 : 0;
+    const u32 selected = choice_value(menu_mode);
+    const char* labels[4] = {"", "", "", ""};
+    const char* vals[4] = {"", "", "", ""};
+    for (u32 i = 0; i < 4 && start + i < count; ++i) {
+        labels[i] = choice_label(menu_mode, start + i);
+        if (start + i == selected) vals[i] = "*";
+    }
+    stock<RowRenderer>(kRowRenderer)(screen, labels[0], vals[0], labels[1], vals[1],
+                                     labels[2], vals[2], labels[3], vals[3]);
+    stock<void(void*, u32)>(kRowSelector)(screen, menu_choice - start);
 }
 
 // Slot a four-byte record's stock channel: flag bit 0 selects the selected
@@ -198,16 +260,13 @@ u32 note_on(u8* record) {
     if (!grid_cell(record[1], column, row_up)) return stock_channel(record);
     const u32 pad = pad_index(column, row_up);
     const u8 velocity = record[2];
+    if (!velocity) {
+        // A Launchpad release (note on, velocity 0): stock takes its release
+        // path and calls the note-off handler, which maps the held note back.
+        record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
+        return current_track;
+    }
     if (current_mode == kModeKeys) {
-        if (!velocity) {
-            record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-            const u8 mapped = held[pad];
-            if (mapped) {
-                record[1] = mapped;
-                held[pad] = 0;
-            }
-            return current_track;
-        }
         u32 mapped;
         if (drum_track()) {
             if (!drum_cell(column, row_up, mapped)) {
@@ -230,16 +289,6 @@ u32 note_on(u8* record) {
     // Pattern view: silence the pad note.
     record[2] = 0;
     record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
-    if (!velocity) {
-        // A Keys pad released after switching to Pattern view: restore its
-        // mapped note so stock releases the right held note.
-        const u8 mapped = held[pad];
-        if (mapped) {
-            record[1] = mapped;
-            held[pad] = 0;
-        }
-        return current_track;
-    }
     const u32 project = word(kProject);
     if (!project || word(kProject + 4)) return current_track;
     const u32 track = column;
@@ -265,7 +314,10 @@ u32 note_on(u8* record) {
 
 u32 note_off(u8* record) {
     if (!pattern_cc::enabled() || !record) return stock_channel(record);
-    if (record[0] != 0x80) return stock_channel(record);
+    // Launchpad sends releases as note-on status 0x90 with velocity 0, and
+    // stock's note-on handler passes that same record to the release handler.
+    const bool release = record[0] == 0x80 || (record[0] == 0x90 && record[2] == 0);
+    if (!release) return stock_channel(record);
     if (releasing_held) return current_track;
     u32 column, row_up;
     if (!grid_cell(record[1], column, row_up)) return stock_channel(record);
@@ -275,13 +327,10 @@ u32 note_off(u8* record) {
         record[1] = mapped;
         held[pad] = 0;
     }
-    if (current_mode == kModeKeys || mapped) {
-        // Keep the selected-track path so the stub sets P1 to 840a0534, as
-        // stock's 8d58e2fa does for a track-routed record.
-        record[0x11] = static_cast<u8>(record[0x11] | 1u);
-        return current_track;
-    }
-    return stock_channel(record);
+    // Keep the selected-track path so the stub sets P1 to 840a0534, as
+    // stock's 8d58e2fa does for a track-routed record.
+    record[0x11] = static_cast<u8>(record[0x11] | 1u);
+    return current_track;
 }
 
 u32 page() { return current_page; }
@@ -343,20 +392,85 @@ u32 key_state(u32 column, u32 row_up) {
 
 void settings_key(u32 key, bool pressed) {
     if (!pressed || word(kScreen) != kComScreen) return;
+    pattern_cc::ensure_settings();
     // M1 only backs out to the COM screen; no other M key changes the options.
     if (key == kM1) {
-        wanted = kNone;
+        if (menu_mode == kMenuMain) menu_mode = kMenuClosed;
+        else if (menu_mode != kMenuClosed) menu_mode = kMenuMain;
         return;
     }
     if (key != kSettingsKey) return;
-    if (wanted == kNone) wanted = kMain;
-    settings_poll();
+    if (menu_mode == kMenuClosed) {
+        menu_mode = kMenuMain;
+        menu_row = 0;
+        return;
+    }
+    if (menu_mode == kMenuMain) {
+        if (menu_row == 0) {
+            pattern_cc::set_enabled(!pattern_cc::enabled());
+        } else {
+            open_submenu();
+        }
+        return;
+    }
+    confirm_choice();
 }
 
 void settings_poll() {
-    if (wanted == kNone) return;
-    if (!open_menu(wanted)) return;  // another stock browser is active: retry
-    wanted = kNone;
+    if (word(kScreen) != kComScreen && menu_mode != kMenuClosed) menu_mode = kMenuClosed;
+}
+
+void com_frame(void* screen, u32 selected) {
+    if (!screen || word(kScreen) != kComScreen || menu_mode == kMenuClosed) {
+        if (word(kScreen) != kComScreen) menu_mode = kMenuClosed;
+        stock<void(void*, u32)>(kRowSelector)(screen, selected);
+        return;
+    }
+    draw_menu(screen);
+}
+
+u32 encoder_turn(u32 encoder, const u32* event) {
+    if (word(kScreen) != kComScreen) {
+        menu_mode = kMenuClosed;
+        return 0;
+    }
+    if (menu_mode == kMenuClosed) return 0;
+    // Raw encoder indices: 0 dark grey, 1 mid grey, 2 light grey, 3 white.
+    // event[1] is the signed detent count (event[0] is continuous motion).
+    const i32 detents = event ? static_cast<i32>(event[1]) : 0;
+    if (encoder == 0 && detents) {
+        const i32 step = detents > 0 ? 1 : -1;
+        if (menu_mode == kMenuMain) {
+            i32 row = static_cast<i32>(menu_row) + step;
+            if (row < 0) row = 3;
+            if (row > 3) row = 0;
+            menu_row = static_cast<u8>(row);
+        } else {
+            const u32 count = choice_count(menu_mode);
+            i32 choice = static_cast<i32>(menu_choice) + step;
+            if (choice < 0) choice = static_cast<i32>(count) - 1;
+            if (choice >= static_cast<i32>(count)) choice = 0;
+            menu_choice = static_cast<u8>(choice);
+        }
+        return 1;
+    }
+    if (encoder == 2 && detents) {
+        if (detents > 0) {
+            if (menu_mode == kMenuMain) {
+                if (menu_row == 0) pattern_cc::set_enabled(!pattern_cc::enabled());
+                else open_submenu();
+            } else {
+                confirm_choice();
+            }
+        } else {
+            if (menu_mode == kMenuMain) menu_mode = kMenuClosed;
+            else menu_mode = kMenuMain;
+        }
+        return 1;
+    }
+    // Consume every other encoder turn while the menu is open so the stock COM
+    // rows underneath do not move.
+    return 1;
 }
 
 }}}
@@ -431,4 +545,16 @@ void sdk_pattern_notes_settings_key(opxy::u32 key, opxy::u32 pressed) {
 
 void sdk_pattern_notes_settings_poll() {
     opxy::platform::pattern_notes::settings_poll();
+}
+
+// 8d52ac86, stock COM frame's row-selector call: draws the inline menu while
+// open, otherwise runs stock's row selector on the same screen and row.
+void sdk_pattern_notes_com_frame(void* screen, opxy::u32 selected) {
+    opxy::platform::pattern_notes::com_frame(screen, selected);
+}
+
+// 8c0b5c14, stock GUI encoder-turn handler after its prologue: returns 1 when
+// the inline menu consumed the turn, 0 to redo stock's P1 load and continue.
+opxy::u32 sdk_pattern_notes_encoder_turn(opxy::u32 encoder, const opxy::u32* event) {
+    return opxy::platform::pattern_notes::encoder_turn(encoder, event);
 }

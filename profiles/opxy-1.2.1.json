@@ -2970,6 +2970,28 @@
     },
     {
       "kind": "hook",
+      "name": "The COM screen frame selects its row: the inline Launch XY menu draws on the same screen",
+      "address": "0x8d52ac86",
+      "file_offset": "0x161ee2",
+      "length": 8,
+      "before": "0e300730ffe325fe",
+      "symbol": "sdk_pattern_notes_com_frame_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "A GUI encoder turns: the dark grey and light grey encoders drive the inline Launch XY menu",
+      "address": "0x8c0b5c14",
+      "file_offset": "0xece50",
+      "length": 8,
+      "before": "09da0208483c0000",
+      "symbol": "sdk_pattern_notes_encoder_turn_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
       "name": "Master EQ audio call: selected stereo processor",
       "address": "0x8d511b80",
       "file_offset": "0x148ddc",

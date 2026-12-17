@@ -150,10 +150,12 @@ u32 key_state(u32 column, u32 row_up);
 u32 key_octave();
 bool drum_track();
 
-// The COM-screen inline menu state and controls (called by the extension).
+// The COM-screen inline menu state and controls (called by the extension and
+// the stock hooks): dark grey (encoder 0) scrolls rows and submenu choices;
+// light grey (encoder 2) opens a submenu, confirms a choice, or goes back.
 void settings_key(u32 key, bool pressed);
 void settings_poll();
 void com_frame(void* screen, u32 selected);
-void encoder_turn(u32 encoder, const u32* event);
+u32 encoder_turn(u32 encoder, const u32* event);
 
 }}}

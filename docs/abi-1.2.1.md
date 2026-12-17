@@ -232,9 +232,10 @@ initial selection as zero. The audio role decodes the scale into its pitch class
 the last tagged word across an interruption.
 
 For the Brain context, the GUI reads the same Brain state as its M1 page
-(`8d5442c8`–`8d544476`). The manual scale triple starts at `84eb5584+0x74`.
-When stock uses the resolved scale, its getter `8d58b324` selects a triple
-from `860bf520` at offset 0x0c, 0x40 or 0x74 depending on bytes 0 and 8.
+(`8d5442c8`–`8d544476`). The manual scale triple sits in the Brain manual
+block at `84eb54b4+0x74`. When stock uses the resolved scale, its getter
+`8d58b324` selects a triple from `860bf520` at offset 0x0c, 0x40 or 0x74
+depending on bytes 0 and 8.
 As in stock's keyboard membership check at `8d5ab190`, the first word
 transposes the seven pitch classes selected by the third word. The adapter
 publishes zero for a missing project, a load in progress or an invalid scale.
@@ -1232,13 +1233,15 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds three sites, eight, four and four bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds five sites, eight, four, four, eight and eight bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
 | `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; on its track's current pattern it toggles the track mute with `8d5934fc`, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track |
-| `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track |
+| `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
 | `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) and Keys (CC 97) select Pattern view and Keys mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1); CC 91/92 select pages in Pattern view or octaves in Keys mode; then calls stock's control-change handler with the same record |
+| `8d52ac86` | COM screen frame `8d52ac50`, replacing its row-selector call `8d52a8d4(screen, selected)` | `sdk_pattern_notes_com_frame_hook`: draws the inline Launch XY menu on the COM four-row renderer while it is open, otherwise calls stock's row selector with the same screen and row |
+| `8c0b5c14` | GUI encoder-turn handler `8c0b5c0c`, just after its prologue, replacing `P1 = 0x08023c48`; R0 is raw encoder 0..3 and R1 the event | `sdk_pattern_notes_encoder_turn_hook`: while the inline menu is open on the COM screen, the dark grey encoder (0) scrolls rows and submenu choices and the light grey encoder (2) opens a submenu, confirms a choice, or goes back; every turn is consumed so the stock COM screen underneath does not move. Closed, it redoes the `P1` load and continues stock's handler |
 
 The note stub passes P0 (the record) to C++ with every register kept, and then does the two loads stock had
 at the site: `R1 = B[P0 + 0x11]` and `R1 = EXTRACT (R1, R7.L)`. For a record with status `0x90` and a grid
@@ -1262,13 +1265,16 @@ In Keys mode the same note-on site rewrites `[P0 + 1]` to the mapped MIDI note (
 offset + 12 * octave) and leaves velocity and flags for stock; it returns the selected track in R0 via
 `HOOK_RESULT R0`. The release site replaces `8d58e2fa` and returns the selected track the same way;
 stock's release handler then compares it with the selected-track byte `840a0534` and routes the release
-there. For a status `0x80` grid note, C++ writes back the mapped note saved by the note-on (a per-pad
-table) so stock releases the right held note. A velocity-0 status `0x90` release is mapped the same way
-by `note_on` before stock takes its release path. Keys layouts: chromatic offset `column + 5*row_up`;
+there. For a status `0x80` grid note or a status `0x90` velocity-0 release, C++ writes back the mapped
+note saved by the note-on (a per-pad table) so stock releases the right held note. `note_on` leaves a
+velocity-0 status `0x90` release's note and held table alone, clears flag bit 0 and lets stock's note-on
+handler call the release handler with the same record; the note-off hook then maps and marks it as the
+selected track. Keys layouts: chromatic offset `column + 5*row_up`;
 major/minor offset `12*(degree/7) + intervals[degree%7]` with `degree = column + 3*row_up`, so each
 row starts on the 4th scale degree above the root. Up/Down arrows shift the octave by 12 semitones per
-press (clamped to MIDI 0 to 127). Root `brain` and scale `brain` read the Brain's manual or resolved
-triple exactly as `live_input_menu.cpp` does; if unavailable they fall back to C and chromatic. On a
+press (clamped to MIDI 0 to 127). Root `brain` and scale `brain` read the Brain's resolved triple
+(`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and +8) exactly as `live_input_menu.cpp`
+does; if unavailable they fall back to C and chromatic. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
 bottom-left 6-column by 4-row box to MIDI notes 53 to 76 and silences other cells.
 
@@ -1294,11 +1300,13 @@ track's position `8d592a94` for `pattern end`), and pastes at the boundary. A la
 mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)` returns
 the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. On the COM screen (`8400b9d0` value 13), encoder 4
-click (key 13) opens the stock selector from `pattern_notes.cpp` with short titles and labels (<=10
-characters) and the four rows `launch on/off`, `quantize`, `root note` and `scale`. The first encoder
-selects options, and M1 goes back to the COM screen (the only M key the options use). The public
+click (key 13) opens an inline menu on COM's four rows: `launch`, `quantize`, `root note` and `scale`.
+The dark grey encoder (0) scrolls the main rows or submenu choices; the light grey encoder (2) opens the
+selected row's submenu, confirms a choice and returns to the main menu on a right turn, or goes back one
+level on a left turn. Encoder 4 click also opens or confirms; M1 goes back one level and is the only M key
+the menu uses. Submenus show four choices at a time with `*` beside the saved choice. The public
 `sdk_pattern_notes_settings_key` and `sdk_pattern_notes_settings_poll` drive it from a `queued_control`
-and update callback.
+and update callback; when the menu is closed the stock COM and System menus keep stock behavior.
 
 
 ## Sample engines

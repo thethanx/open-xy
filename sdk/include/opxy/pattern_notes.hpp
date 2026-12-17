@@ -6,7 +6,7 @@
 // view mode (0 Pattern view, 1 Keys mode), the selected track (0..7, chosen by
 // the right column CCs 19..89), and the Keys pad LED state. An extension that
 // turns on pattern_notes can show/reset the page, mode and track, read the Keys
-// pad state, and drive the stock Launch XY options selector on the COM screen.
+// pad state, and drive the inline Launch XY options menu on the COM screen.
 namespace opxy { namespace pattern_notes {
 
 u32 page() __asm__("sdk_pattern_notes_page");
@@ -27,11 +27,12 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 
 // Call from queued_control with every queued key: on the COM screen, encoder 4
-// click (key 13) opens the stock Launch XY options selector, the first encoder
-// selects its options, and M1 goes back to the COM screen.
+// click (key 13) opens the inline Launch XY menu on COM's four rows. When the
+// menu is open, M1 goes back one level; the dark grey and light grey encoders
+// drive it through the stock COM frame and encoder-turn hooks.
 void settings_key(u32 key, bool pressed) __asm__("sdk_pattern_notes_settings_key");
-// Call once per update (for example from motion); reopens the stock selector
-// with the changed value after a choice.
+// Call once per update (for example from motion); closes the inline menu when
+// the COM screen is no longer active.
 void settings_poll() __asm__("sdk_pattern_notes_settings_poll");
 
 }}

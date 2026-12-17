@@ -513,9 +513,12 @@ root pitch class and the arrows shift the octave by 12 semitones per press
 semitone right and five semitones up each row; `major` and `minor` move one
 scale degree right and three scale degrees up, so each row starts on the 4th
 scale degree above the root. The root setting is C to B or `brain`; the scale
-setting is `chromatic`, `major`, `minor` or `brain`. Brain uses the resolved
-root and scale family from `live_input_menu.cpp`; if unavailable, root falls
-back to C and scale to chromatic. On a drum track (stock's drum predicate
+setting is `chromatic`, `major`, `minor` or `brain`. Brain reads stock's
+resolved Brain triple (`860bf520`, selecting the +0x0c, +0x40 or +0x74 triple
+by the bytes at +0 and +8, the same choice as stock's getter `8d58b324`): the
+first word is the root pitch class and the third is the scale family (0 major,
+1 minor). If unavailable (base -1 or out of range), root falls back to C and
+scale to chromatic. On a drum track (stock's drum predicate
 `8d5b79f0` is true for the selected track's engine from `track_engine`; engine
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76. All other grid
@@ -525,21 +528,31 @@ for LED feedback.
 
 ### Launch XY options
 
-On the COM screen (`kScreen` 13), an encoder 4 click opens the stock selector
-titled "launch xy" with four rows:
+On the COM screen (`kScreen` 13), an encoder 4 click (key 13) opens an inline
+Launch XY menu on COM's four rows:
 
-- **launch on/off** toggles Launch XY. On (the default), pad notes, the top
+- **launch** toggles Launch XY on or off. On (the default), pad notes, the top
   controls and CC 108 to 123 use Launch XY. Off, MIDI behaves as stock: pad
   notes reach the instrument and those controls change nothing.
-- **quantize** opens `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and
-  `pat end` (default `1/32`). `off` turns launch quantization off entirely and
-  starts launches immediately, stopped or playing.
-- **root note** opens `C` to `B` and `brain` (default `C`).
-- **scale** opens `chromatic`, `major`, `minor` and `brain` (default
-  `chromatic`).
+- **quantize** opens a submenu: `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`,
+  `1 bar` and `pat end` (default `1/32`). `off` turns launch quantization off
+  entirely and starts launches immediately, stopped or playing.
+- **root note** opens a submenu: `C` to `B` and `brain` (default `C`).
+- **scale** opens a submenu: `chromatic`, `major`, `minor` and `brain`
+  (default `chromatic`).
 
-The first encoder selects the options. M1 goes back to the COM screen and is the
-only M key the options use. Brain choices show the Brain's live root/scale names.
+The dark grey encoder (encoder 0) scrolls the four main rows; inside a submenu
+it scrolls the choices. The light grey encoder (encoder 2) opens the selected
+row's submenu, confirms the highlighted choice (and returns to the main menu)
+when turned right, and goes back one level when turned left. Clicking encoder 4
+also opens a submenu or confirms a choice. M1 goes back one level (submenu to
+main menu, main menu to the closed COM screen) and is the only M key the menu
+uses. While the menu is open the other encoders do nothing to the stock COM
+screen; when it is closed the stock COM and System menus work unchanged. A
+submenu shows up to four choices at once, with `*` beside the saved choice and
+the white outline on the highlighted choice. Brain rows show the Brain's live
+root or scale name after `brain` (for example `brain D` and `brain minor`).
+
 The chosen values are saved in `user/launchpad.cfg` (`OXLP`, version 2; version
 1 files are read and migrated to 1/32). A launch follows the selected
 quantization. For a note division (`1/32` to `1 bar`) the switch waits for the
