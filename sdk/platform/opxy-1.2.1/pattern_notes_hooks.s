@@ -16,13 +16,9 @@
  * 8d595c26 and 8d58c4fc replace stock's Brain note map calls with a C++ wrapper
  * that keeps drum-track sample notes chromatic while Launch XY is on.
  *
- * 8d579cfe sits in stock's MIDI-in callback (8d579cf8), after its frame and
- * pushed registers, and replaces P3 = R0 and SP += -0x10. It logs every parsed
- * MIDI message before stock's status filter, dispatcher and note handlers.
- *
  * 8c06a5a0 is stock's USB-MIDI bulk IN completion callback. The stub redoes its
- * entry frame, logs the raw 4-byte USB-MIDI packets, drops cable 1 duplicates,
- * then continues at 8c06a5a8 (SP += -0x10).
+ * entry frame, drops cable 1 duplicates before stock's parser sees them, then
+ * continues at 8c06a5a8 (SP += -0x10).
  */
 .section .text
 .include "sdk/platform/opxy-1.2.1/hook.inc"
@@ -31,7 +27,6 @@
 .extern sdk_pattern_notes_note_off
 .extern sdk_pattern_notes_brain_start
 .extern sdk_pattern_notes_brain_remap
-.extern sdk_pattern_notes_midi_in
 .extern sdk_pattern_notes_usb_midi
 
 .global sdk_pattern_notes_note_on_hook
@@ -64,17 +59,6 @@ sdk_pattern_notes_note_off_hook:
 .Lnote_off_p1:
     RTS;
 .size sdk_pattern_notes_note_off_hook, .-sdk_pattern_notes_note_off_hook
-
-.global sdk_pattern_notes_midi_in_hook
-.type sdk_pattern_notes_midi_in_hook, STT_FUNC
-sdk_pattern_notes_midi_in_hook:
-    HOOK_SAVE;
-    CALL sdk_pattern_notes_midi_in;
-    HOOK_RESTORE;
-    P3 = R0;
-    SP += -0x10;
-    RTS;
-.size sdk_pattern_notes_midi_in_hook, .-sdk_pattern_notes_midi_in_hook
 
 .global sdk_pattern_notes_usb_midi_hook
 .type sdk_pattern_notes_usb_midi_hook, STT_FUNC
