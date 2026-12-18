@@ -29,6 +29,7 @@ namespace {
 const u32 kProject = 0x840a0524;
 const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6;
+const u32 kScenes = (kPatternsOffset - kSceneOffset) / kSceneBytes;
 const u32 kFlagsOffset = 16, kMuteFlag = 0x02;
 const u32 kNotesOffset = 0x457c, kEditedFlag = 0x14, kEditedBit = 8;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
@@ -42,12 +43,13 @@ const u32 kOpen = 0x8fed0348, kRead = 0x8fed05bc, kWrite = 0x8fed0780, kClose = 
 const char kSettingsPath[] = "user/launchpad.cfg";
 
 // The MIDI task is the only producer of the ring and the controller path the
-// only consumer. Each slot is written fully before the head moves. A request
-// whose index is kPatterns asks to create the next pattern instead of launching.
+// only consumer. Each slot is written fully before the head moves.
+enum RequestOp { kOpLaunch = 0, kOpCreate, kOpDelete, kOpLength };
 const u32 kQueueSize = 32;
 struct Queued {
     u8 track, index, playing, quantization;
     u32 tick;
+    u8 op, value;
 };
 volatile Queued queue[kQueueSize];
 volatile u8 queue_head, queue_tail;
@@ -166,6 +168,43 @@ bool create_pattern(u32 project, u32 track, u32 stored) {
     return true;
 }
 
+// Remove one pattern: later records shift down, the count drops and every scene
+// moves its reference with the record. The last pattern cannot be deleted.
+bool delete_pattern(u32 project, u32 track, u32 index, u32 controller) {
+    const u32 base = block(project, track);
+    const u32 stored = count(project, track);
+    if (stored <= 1 || stored > kPatterns || index >= stored) return false;
+    u8* from = at<u8>(base + (index + 1) * kPatternBytes);
+    u8* to = at<u8>(base + index * kPatternBytes);
+    const u32 bytes = (stored - 1 - index) * kPatternBytes;
+    for (u32 i = 0; i < bytes; ++i) to[i] = from[i];
+    *at<u32>(base + kPatterns * kPatternBytes) = stored - 1;
+    for (u32 i = 0; i < kScenes; ++i) {
+        u8* record = at<u8>(project + kSceneOffset + i * kSceneBytes);
+        record[track] = static_cast<u8>(
+            scene_after_delete(record[track], index, stored));
+    }
+    stock<void()>(kDirty)();
+    clear_pending();
+    stock<void(u32)>(kRefresh)(track);
+    stock<void(u32, u32)>(kPublish)(controller, track);
+    return true;
+}
+
+// Set a pattern's length in bars (16 steps each) and clear its edited bit.
+bool set_pattern_length(u32 project, u32 track, u32 pattern, u32 bars, u32 controller) {
+    if (!valid_pattern_bars(bars)) return false;
+    const u32 stored = count(project, track);
+    if (stored > kPatterns || pattern >= stored) return false;
+    const u32 record = block(project, track) + pattern * kPatternBytes;
+    *at<u8>(record) = static_cast<u8>(pattern_length_steps(bars));
+    *at<u8>(record + kEditedFlag) &= static_cast<u8>(~kEditedBit);
+    stock<void()>(kDirty)();
+    stock<void(u32)>(kRefresh)(track);
+    stock<void(u32, u32)>(kPublish)(controller, track);
+    return true;
+}
+
 void schedule(const Queued& request) {
     Pending& p = pending[request.track];
     p.index = request.index;
@@ -183,7 +222,7 @@ void schedule(const Queued& request) {
     p.active = 1;
 }
 
-void drain(u32 project) {
+void drain(u32 project, u32 controller) {
     while (queue_tail != queue_head) {
         const u8 tail = queue_tail;
         Queued request;
@@ -192,9 +231,20 @@ void drain(u32 project) {
         request.playing = queue[tail].playing;
         request.quantization = queue[tail].quantization;
         request.tick = queue[tail].tick;
+        request.op = queue[tail].op;
+        request.value = queue[tail].value;
         queue_tail = static_cast<u8>((tail + 1u) % kQueueSize);
         if (request.track >= kTracks) continue;
-        if (request.index == kPatterns) {
+        if (request.op == kOpDelete) {
+            if (delete_pattern(project, request.track, request.index, controller))
+                clear_pending();
+            continue;
+        }
+        if (request.op == kOpLength) {
+            set_pattern_length(project, request.track, request.index, request.value, controller);
+            continue;
+        }
+        if (request.op == kOpCreate || request.index == kPatterns) {
             const u32 stored = count(project, request.track);
             if (!create_pattern(project, request.track, stored)) continue;
             request.index = static_cast<u8>(stored);
@@ -246,7 +296,7 @@ void process(u32 controller, u32 project) {
     }
 }
 
-void enqueue(u8 track, u8 index) {
+void enqueue_request(u8 track, u8 index, u8 op, u8 value) {
     const u8 head = queue_head;
     const u8 next = static_cast<u8>((head + 1u) % kQueueSize);
     if (next == queue_tail) return;  // full: drop this request
@@ -255,7 +305,13 @@ void enqueue(u8 track, u8 index) {
     queue[head].playing = playing_now() ? 1 : 0;
     queue[head].quantization = launch_quantization;
     queue[head].tick = word(kTicks96);
+    queue[head].op = op;
+    queue[head].value = value;
     queue_head = next;
+}
+
+void enqueue(u8 track, u8 index) {
+    enqueue_request(track, index, kOpLaunch, 0);
 }
 }
 
@@ -335,7 +391,19 @@ u32 queued(u32 track) {
 
 void queue_create(u32 track) {
     if (!launch_enabled || track >= kTracks) return;
-    enqueue(static_cast<u8>(track), static_cast<u8>(kPatterns));
+    enqueue_request(static_cast<u8>(track), static_cast<u8>(kPatterns), kOpCreate, 0);
+}
+
+void queue_delete(u32 track, u32 pattern) {
+    if (!launch_enabled || track >= kTracks || pattern >= kPatterns) return;
+    enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpDelete, 0);
+}
+
+void queue_length(u32 track, u32 pattern, u32 bars) {
+    if (!launch_enabled || track >= kTracks || pattern >= kPatterns ||
+        !valid_pattern_bars(bars)) return;
+    enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpLength,
+                    static_cast<u8>(bars));
 }
 
 void control_change(u32 number, u32 value) {
@@ -362,7 +430,7 @@ void controller_update(u32 controller) {
         clear_pending();
         pending_project = project;
     }
-    drain(project);
+    drain(project, controller);
     process(controller, project);
 }
 

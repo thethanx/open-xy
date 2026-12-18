@@ -226,19 +226,36 @@ int main() {
         require(!pn::drum_cell(6, 0, note) && !pn::drum_cell(0, 4, note),
                 "a cell outside the drum box was taken");
     }
-    // Punch-in FX pads are MIDI 53 to 64 in a 4-column by 3-row group at the
+    // Punch-in FX pads are MIDI 53 to 64 in a 6-column by 2-row group at the
     // top left, row by row from the top.
+    require(pn::kPunchColumns == 6 && pn::kPunchRows == 2, "punch-in group is not 6x2");
     for (u32 row = 0; row < pn::kPunchRows; ++row)
         for (u32 column = 0; column < pn::kPunchColumns; ++column) {
             u32 note = 0;
-            require(pn::punch_cell(column, 7 - row, note) && note == 53 + row * 4 + column,
+            require(pn::punch_cell(column, 7 - row, note) && note == 53 + row * 6 + column,
                     "a punch-in cell named the wrong note");
         }
     {
         u32 note = 0;
-        require(!pn::punch_cell(4, 7, note) && !pn::punch_cell(0, 4, note) &&
+        require(!pn::punch_cell(6, 7, note) && !pn::punch_cell(0, 5, note) &&
                 !pn::punch_cell(0, 8, note),
                 "a cell outside the punch-in group was taken");
+    }
+    // Pattern view right column: top four buttons are bars 1 to 4, the sixth
+    // is the mute modifier, the bottom is the delete modifier.
+    {
+        static const u32 cc_bar[4] = {89, 79, 69, 59};
+        for (u32 i = 0; i < 4; ++i) {
+            u32 bars = 0;
+            require(pn::pattern_length_bar(cc_bar[i], bars) && bars == i + 1,
+                    "a length button named the wrong bar count");
+        }
+        u32 bars = 0;
+        require(!pn::pattern_length_bar(49, bars) && !pn::pattern_length_bar(39, bars) &&
+                !pn::pattern_length_bar(19, bars) && !pn::pattern_length_bar(88, bars),
+                "a button outside the length buttons was taken");
+        require(pn::kPatternDeleteCc == 19 && pn::kPatternMuteCc == 39,
+                "pattern delete or mute button moved");
     }
     // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
     // off/muted; the bottom toggles a muted pad back to 0 dB.

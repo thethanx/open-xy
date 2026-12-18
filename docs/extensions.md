@@ -371,7 +371,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or toggles the current pattern's mute, and is not played by the track; the User button opens pad settings for root, scale, launch quantization and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, deletes, mutes or resizes patterns in Pattern view, and is not played by the track; the User button opens pad settings for root, scale, launch quantization and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -479,10 +479,15 @@ Keys mode Up and Down shift notes by one octave per press; Left and Right do
 nothing. Value 0 is the button release and keeps the page or bank. The page and
 bank start at 0. Session (CC 95) selects Pattern view (mode 0), Keys (CC 97)
 selects Keys mode (mode 1) and User (CC 98) selects User settings mode (mode 2).
-The right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89 with a nonzero
-value, selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is
-track 8. In User settings mode the arrows and track buttons do nothing; Session,
-Keys and User still change mode. The selected track is stored and
+In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
+selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is track 8.
+In Pattern view the right column has its own controls: the top four buttons
+(CC 89, 79, 69, 59) are white and set a pattern's length to 1 to 4 bars (the
+top button is bar 1), the sixth button (CC 39) is amber and held to mute or
+unmute a pattern's track, and the bottom button (CC 19) is red and held to
+delete a pressed pattern. The other two right-column buttons are dark. In User
+settings mode the arrows and right column do nothing; Session, Keys and User
+still change mode. The selected track is stored and
 written to stock's selected-track byte `840a0534`, so stock's routing and GUI
 follow it. `<opxy/pattern_notes.hpp>` gives an extension `page()`,
 `set_page(page)`, `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`, `selected_track()` and
@@ -495,20 +500,30 @@ takes its release path and finds no held note, so the track plays no regular
 MIDI note. Messages that are not channel 1 note-ons in that range pass
 unchanged. A launch follows the `pattern_cc` rules: a pattern the track does not
 hold is ignored, the screen does not move and the transport does not stop. A
-pad at the track's pattern count (the dim amber pad just below the last pattern)
+pad at the track's pattern count (the dim white pad just below the last pattern)
 creates the next pattern by copying the last pattern, clearing its notes with
 `notes::clear`, clearing its edited flag bit and raising the count, marks the
 project changed with `8d585ee8`, and queues the new pattern for launch.
 
-A pad for the pattern already current on its track does not launch: it toggles
-that track's mute in the current scene, as stock's own mute control does. The
-scene flag byte is at `+16+track` (bit `0x02`; stock writes `2` muted and `0`
-unmuted). The capability calls stock's mute setter `8d5934fc`, the same call
-stock's CC 9 handler makes, which writes the flag (`8d585394`) and publishes the
-mute state to the audio side (`8d4dc8d2`). Press the same pad again to unmute.
-The screen and transport do not move. `Context::grid.muted[track]` is 1 while
-the track is muted in the current scene. When a new pattern launches on that
-track, the same setter clears its mute (`0`) after the paste.
+In Pattern view the right column sets pattern length, mute and delete. While a
+white bar button is held (bars 1 to 4), a pattern pad press queues setting that
+pattern's length instead of launching; holding a pattern pad and then pressing
+a bar button queues the same length change. The length is the record's first
+byte in 16th steps (`bars * 16`); bit 3 of byte `+0x14` is cleared, the project
+is marked changed and the track is refreshed and published. While the amber
+button is held, a pattern pad press toggles that track's mute in the current
+scene, as stock's own mute control does. The scene flag byte is at `+16+track`
+(bit `0x02`; stock writes `2` muted and `0` unmuted). The capability calls
+stock's mute setter `8d5934fc`, the same call stock's CC 9 handler makes, which
+writes the flag (`8d585394`) and publishes the mute state to the audio side
+(`8d4dc8d2`). Press the pad again with amber held to unmute. Pressing a playing
+pad without a modifier no longer mutes it. While the red bottom button is held,
+a pattern pad press queues deleting that pattern: later records of the track
+shift down one slot, the count drops, every scene's byte for the track follows
+the shifted record, and the last remaining pattern cannot be deleted. The
+screen and transport do not move. `Context::grid.muted[track]` is 1 while the
+track is muted in the current scene. When a new pattern launches on that track,
+the same setter clears its mute (`0`) after the paste.
 
 In Keys mode a grid note is mapped to an isomorphic key note and passed to
 stock's live note path on the selected track; the release hook maps the release
@@ -539,7 +554,7 @@ falls back to C and scale to chromatic. On a drum track (stock's drum predicate
 `8d5b79f0` is true for the selected track's engine from `track_engine`; engine
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
-4-column by 3-row group for the first 12 percussion punch-in FX (MIDI notes 53
+6-column by 2-row group for the first 12 percussion punch-in FX (MIDI notes 53
 to 64 on the punch-in FX track, track 9). Its rightmost column (column 7) is an
 8-step volume slider for held drum pads: counted from the top, row 0 is
 +6 dB, row 3 is the 0 dB default, row 7 is off/muted, and the intermediate rows
@@ -615,21 +630,22 @@ Each track keeps its own queued pattern; pressing another pattern on the same
 track replaces it. `Context::grid.queued[track]` is the queued pattern index
 plus 1, or 0 when none waits.
 
-In Pattern view the Launchpad LEDs show a playing pattern with notes solid
-green (`status 0x90`), a playing pattern with no notes dim yellow, a queued
-pattern pulsing green (`status 0x92`), a muted current pattern red, the create
-pad dim amber, patterns with notes light blue on tracks 1 to 8 and purple on
-tracks 9 to 16, and empty patterns dim white. In Keys mode root pads are green,
-other notes white, drum pads light blue (red when muted), volume slider pads dim
-purple with the current position bright purple, punch-in FX pads amber, and pads
-outside the grid or MIDI range dark. A note actively playing on the selected
-track turns its keys pad red; on a drum track the sounding drum pad flashes
-white unless it is muted. The active mode button is green and the
-other dim white. In Pattern view the active page and bank arrows are green and
-the others dim white. In User settings mode the active mode button is green and
-the other two are dim white. The right column shows the selected track green and
-the other seven dim white, except in User settings mode where the right column
-is dark.
+In Pattern view the Launchpad LEDs show a playing or queued pattern with notes
+pulsing in its notes colour (`status 0x92`): light blue on tracks 1 to 8 and
+purple on tracks 9 to 16. Other patterns with notes are solid light blue or
+purple; empty patterns and patterns the track does not hold are dark; a muted
+current pattern is red; the create pad is dim white. In Keys mode root pads are
+green, other notes white, drum pads light blue (red when muted), volume slider
+pads dim purple with the current position bright purple, punch-in FX pads amber,
+and pads outside the grid or MIDI range dark. A note actively playing on the
+selected track turns its keys pad red; on a drum track the sounding drum pad
+flashes white unless it is muted. The active mode button is green and the other
+dim white. In Pattern view the active page and bank arrows are green and the
+others dim white. In User settings mode the active mode button is green and the
+other two are dim white. In Keys mode the right column shows the selected track
+green and the other seven dim white; in Pattern view it shows bars 1 to 4 white
+at the top, mute amber on the sixth and delete red on the bottom, with the
+others dark; in User settings mode the right column is dark.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

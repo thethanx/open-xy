@@ -82,6 +82,22 @@ inline bool request_for(u32 number, u32 value, Request& out) {
 // paste would not refuse it, it would clamp to the last pattern.
 inline bool holds(u32 index, u32 count) { return index < count; }
 
+// Pattern length is stored in steps at the record's first byte, 16 steps per
+// bar. Bars are 1 to 4.
+const u32 kPatternBars = 4, kPatternStepsPerBar = 16;
+inline bool valid_pattern_bars(u32 bars) { return bars >= 1 && bars <= kPatternBars; }
+inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
+
+// A scene's pattern byte after pattern `deleted` is removed from a track that
+// held `count` patterns. Later patterns follow it down; a scene that pointed at
+// the deleted pattern points at the next shifted pattern, or the new last one.
+inline u32 scene_after_delete(u32 value, u32 deleted, u32 count) {
+    if (count <= 1 || deleted >= count || value >= count) return value;
+    if (value > deleted) return value - 1;
+    if (value == deleted) return deleted + 1 < count ? deleted : deleted - 1;
+    return value;
+}
+
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
 // selected division. Off, MIDI behaves as stock. Default on, 1/32 note.
 void ensure_settings();
@@ -104,6 +120,12 @@ u32 queued(u32 track);
 
 // Queue creating the next pattern on a track and launching it (MIDI task).
 void queue_create(u32 track);
+
+// Queue deleting one pattern on a track (MIDI task). The last pattern is kept.
+void queue_delete(u32 track, u32 pattern);
+
+// Queue setting one pattern's length in bars, 1 to 4 (MIDI task).
+void queue_length(u32 track, u32 pattern, u32 bars);
 
 // A control change arrived (MIDI task). Queues a launch and returns at once.
 void control_change(u32 number, u32 value);

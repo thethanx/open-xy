@@ -1,28 +1,29 @@
 // The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes): a
 // Launchpad pad note launches the pattern its grid cell names, through the
 // pattern_cc queue and paste, and the note does not reach the instrument. A pad
-// for the pattern already current on its track toggles that track's mute in the
-// current scene instead. A pad just below the track's last pattern creates and
-// launches the next pattern. The top arrows select one of two pages of eight
-// patterns (up: 1 to 8, down: 9 to 16) and two banks of eight tracks (left:
-// 1 to 8, right: 9 to 16) in Pattern view, and Up/Down transpose Keys mode
-// notes by octaves. The right column (CC 19..89) selects track 1 to 8, the top
-// button (89) being track 1. Session selects Pattern view, Keys selects Keys
-// mode (an isomorphic 8x8 note grid), and User selects the pad settings mode:
-// the top two rows are root-note piano keys (white keys on the second row,
-// black keys in one group of five on the top row, Brain at top-right), row 3
-// selects chromatic and the seven scale modes, row 6 selects launch quantization, and bottom-left toggles
-// Launch XY enable. A selected setting queues a stock popup. On a drum track
-// in Keys mode the bottom-left 6x4 box
-// plays the 24 drum sample notes, the top-left 4x3 group triggers the first
-// 12 percussion punch-in FX on the punch-in FX track (track 9), and the
-// rightmost column is an 8-step volume slider for held drum pads (top +6 dB,
-// fourth pad down 0 dB default, bottom off/muted red pad; stock's per-key pad
-// level byte at +0x1d is written and published, and a muted live hit is
-// silenced). Keys pads report the stock note gate map for the selected track,
-// so the extension can light active notes red and active drum pads white.
-// User settings pads report new LED state bits for piano keys, scales,
-// quantization, Brain and enable.
+// just below the track's last pattern creates and launches the next pattern.
+// The top arrows select one of two pages of eight patterns (up: 1 to 8, down:
+// 9 to 16) and two banks of eight tracks (left: 1 to 8, right: 9 to 16) in
+// Pattern view, and Up/Down transpose Keys mode notes by octaves. The right
+// column (CC 19..89) selects track 1 to 8 in Keys mode, the top button (89)
+// being track 1. In Pattern view the top four right-column buttons set a
+// pattern's length to 1 to 4 bars (white), the sixth is amber and held to mute
+// or unmute a track's pattern, and the bottom is red and held to delete a
+// pressed pattern. Session selects Pattern view, Keys selects Keys mode (an
+// isomorphic 8x8 note grid), and User selects the pad settings mode: the top
+// two rows are root-note piano keys (white keys on the second row, black keys
+// in one group of five on the top row, Brain at top-right), row 3 selects
+// chromatic and the seven scale modes, row 6 selects launch quantization, and
+// bottom-left toggles Launch XY enable. A selected setting queues a stock
+// popup. On a drum track in Keys mode the bottom-left 6x4 box plays the 24 drum
+// sample notes, the top-left 6x2 group triggers the first 12 percussion
+// punch-in FX on the punch-in FX track (track 9), and the rightmost column is
+// an 8-step volume slider for held drum pads (top +6 dB, fourth pad down 0 dB
+// default, bottom off/muted red pad; stock's per-key pad level byte at +0x1d is
+// written and published, and a muted live hit is silenced). Keys pads report
+// the stock note gate map for the selected track, so the extension can light
+// active notes red and active drum pads white. User settings pads report new
+// LED state bits for piano keys, scales, quantization, Brain and enable.
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -92,6 +93,12 @@ volatile u8 held_punch[kPads];
 // press is kept here so the volume slider can still act on it while held.
 volatile u8 muted_hold[kPads];
 const u8 kNoPad = 0xff;
+// Pattern view right-column holds: delete and mute modifier bits, the pattern
+// pad held for a length change, and the bar count button held now.
+volatile u8 pattern_modifier;
+volatile u8 held_pattern_pad;
+volatile u8 held_pattern_track, held_pattern_index;
+volatile u8 held_length_bars;
 // Stock's per-track 128-pitch note gate map (note_activity.cpp): set at
 // 8d5b7d54 on every note start, sequenced or live, and cleared at 8d5b7d2c on
 // note-off. It is a GUI-side snapshot, not an audio envelope.
@@ -204,11 +211,20 @@ void clear_settings_queue() {
     settings_head = settings_tail = 0;
 }
 
+void clear_pattern_controls() {
+    pattern_modifier = 0;
+    held_pattern_pad = kNoPad;
+    held_pattern_track = 0;
+    held_pattern_index = 0;
+    held_length_bars = 0;
+}
+
 void reset_launchpad_state() {
     release_held_notes();
     for (u32 i = 0; i < kPads; ++i) muted_hold[i] = 0;
     volume_pad = kNoPad;
     suppress_pad = kNoPad;
+    clear_pattern_controls();
     current_page = 0;
     current_bank = 0;
     key_octave_value = 0;
@@ -413,6 +429,7 @@ u32 note_on(u8* record) {
         // path and calls the note-off handler, which maps the held note back.
         if (muted_hold[pad]) muted_hold[pad] = 0;
         if (suppress_pad == pad) suppress_pad = kNoPad;
+        if (held_pattern_pad == pad) held_pattern_pad = kNoPad;
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
         return current_track;
     }
@@ -471,19 +488,32 @@ u32 note_on(u8* record) {
     if (!request_for_bank(record[1], current_page, current_bank, track, pattern))
         return current_track;
     const u32 count = pattern_cc::pattern_count(track);
+    if (pattern_modifier & kPatternModifierDelete) {
+        if (pattern < count) pattern_cc::queue_delete(track, pattern);
+        return current_track;
+    }
+    if (pattern_modifier & kPatternModifierMute) {
+        if (pattern < count) {
+            const u32 scene = byte(project + kSceneByte);
+            if (scene < kScenes) {
+                const u32 live = project + kSceneOffset + scene * kSceneBytes;
+                const u32 flags = byte(live + kFlagsOffset + track);
+                stock<void(u32, u32, u32)>(kMute)(kController, track, mute_after(flags));
+            }
+        }
+        return current_track;
+    }
     if (pattern > count) return current_track;  // a pattern the track does not hold: ignore
-    if (pattern == count) {       // the dim amber create pad below the last pattern
+    if (pattern == count) {       // the dim white create pad below the last pattern
         pattern_cc::queue_create(track);
         return current_track;
     }
-    const u32 scene = byte(project + kSceneByte);
-    if (scene < kScenes) {
-        const u32 live = project + kSceneOffset + scene * kSceneBytes;
-        if (byte(live + track) == pattern) {
-            const u32 flags = byte(live + kFlagsOffset + track);
-            stock<void(u32, u32, u32)>(kMute)(kController, track, mute_after(flags));
-            return current_track;
-        }
+    held_pattern_pad = static_cast<u8>(pad);
+    held_pattern_track = static_cast<u8>(track);
+    held_pattern_index = static_cast<u8>(pattern);
+    if (held_length_bars) {
+        pattern_cc::queue_length(track, pattern, held_length_bars);
+        return current_track;
     }
     pattern_cc::control_change(pattern_cc::kFirstCc + track, pattern + 1);
     return current_track;
@@ -551,6 +581,7 @@ u32 mode() { return current_mode; }
 void set_mode(u32 value) {
     if (value >= kModes || value == current_mode) return;
     release_held_notes();
+    clear_pattern_controls();
     current_mode = static_cast<u8>(value);
     clear_settings_queue();
 }
@@ -746,20 +777,42 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
     using namespace opxy::platform::pattern_notes;
     if (record && record[0] == 0xb0) {
         const opxy::u32 number = record[1], value = record[2];
+        const bool enabled = opxy::platform::pattern_cc::enabled();
         if (value) {
             const opxy::u32 selected = mode_after(number, value, current_mode);
             if (selected != current_mode) {
                 set_mode(selected);
-            } else if (opxy::platform::pattern_cc::enabled() && current_mode != kModeSettings) {
+            } else if (enabled && current_mode == kModeKeys) {
                 opxy::u32 track = 0;
                 if (track_for_cc(number, value, track)) {
                     set_selected_track(track);
-                } else if (current_mode == kModeKeys) {
+                } else {
                     key_octave_value = static_cast<opxy::i8>(
                         octave_after(number, value, key_octave_value));
-                } else {
-                    current_bank = static_cast<opxy::u8>(bank_after(number, value, current_bank));
-                    set_page(page_after(number, value, current_page));
+                }
+            } else if (enabled && current_mode == kModePatterns) {
+                current_bank = static_cast<opxy::u8>(bank_after(number, value, current_bank));
+                set_page(page_after(number, value, current_page));
+            }
+        }
+        if (enabled && current_mode == kModePatterns) {
+            if (number == kPatternDeleteCc) {
+                if (value) pattern_modifier |= kPatternModifierDelete;
+                else pattern_modifier &= static_cast<opxy::u8>(~kPatternModifierDelete);
+            } else if (number == kPatternMuteCc) {
+                if (value) pattern_modifier |= kPatternModifierMute;
+                else pattern_modifier &= static_cast<opxy::u8>(~kPatternModifierMute);
+            } else {
+                opxy::u32 bars = 0;
+                if (pattern_length_bar(number, bars)) {
+                    if (value) {
+                        held_length_bars = static_cast<opxy::u8>(bars);
+                        if (held_pattern_pad != kNoPad)
+                            opxy::platform::pattern_cc::queue_length(
+                                held_pattern_track, held_pattern_index, bars);
+                    } else if (held_length_bars == bars) {
+                        held_length_bars = 0;
+                    }
                 }
             }
         }

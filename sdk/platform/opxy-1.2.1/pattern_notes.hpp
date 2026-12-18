@@ -12,16 +12,19 @@
 // to 8) or page 1 (patterns 9 to 16), and Left (CC 93) and Right (CC 94)
 // select track bank 0 (tracks 1 to 8) or bank 1 (tracks 9 to 16); in Keys mode
 // Up and Down shift notes by an octave. The right column (CC 19 to 89 by tens)
-// selects track 1 to 8; the top button (89) is track 1. The note itself is
-// silenced, so the track does not play it. A pad for the pattern already
-// current on its track toggles that track's mute in the current scene instead
-// of launching; pressing it again unmutes. A pad just below the track's last
-// pattern creates and launches the next pattern. Session (CC 95) selects
-// Pattern view, Keys (CC 97) selects Keys mode, and User (CC 98) selects the
-// pad settings mode. On a drum track in Keys mode the rightmost column is a
-// volume slider for held drum pads and muted drum pads are red. When Launch XY
-// is off, notes and controls pass through to stock unchanged, except the User
-// button can still open the settings mode to turn Launch XY on again.
+// selects track 1 to 8 in Keys mode; the top button (89) is track 1. In
+// Pattern view the right column has its own controls: the top four buttons
+// (CC 89, 79, 69, 59) are white and set a held pattern's length to 1 to 4 bars,
+// the sixth button (CC 39) is amber and held to mute or unmute a track's
+// pattern, and the bottom button (CC 19) is red and held to delete a pressed
+// pattern. A pad for the pattern already current on its track does not mute;
+// a pad just below the track's last pattern creates and launches the next
+// pattern. Session (CC 95) selects Pattern view, Keys (CC 97) selects Keys
+// mode, and User (CC 98) selects the pad settings mode. On a drum track in Keys
+// mode the rightmost column is a volume slider for held drum pads and muted
+// drum pads are red. When Launch XY is off, notes and controls pass through to
+// stock unchanged, except the User button can still open the settings mode to
+// turn Launch XY on again.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -33,6 +36,17 @@ const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
           kSession = 95, kKeys = 97, kUser = 98;
 // The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
+// In Pattern view the right column sets pattern length (top four bars 1 to 4),
+// toggles mute while held (sixth), and deletes while held (bottom).
+const u32 kPatternDeleteCc = 19, kPatternMuteCc = 39, kPatternLengthBars = 4;
+const u32 kPatternModifierDelete = 1, kPatternModifierMute = 2;
+inline bool pattern_length_bar(u32 number, u32& bars) {
+    if (number > kTrackTopCc || (kTrackTopCc - number) % kTrackStep) return false;
+    const u32 index = (kTrackTopCc - number) / kTrackStep;
+    if (index >= kPatternLengthBars) return false;
+    bars = index + 1;
+    return true;
+}
 // Pattern view has two banks of eight tracks: bank 0 is tracks 1 to 8 and
 // bank 1 is tracks 9 to 16.
 const u32 kTrackBanks = 2, kTracksPerBank = 8;
@@ -233,10 +247,10 @@ inline bool drum_cell(u32 column, u32 row_up, u32& note) {
 }
 
 // The first 12 percussion punch-in FX are MIDI 53 to 64 on the punch-in FX
-// track (track 9, 0-based). On a drum track they sit in a 4-column by 3-row
+// track (track 9, 0-based). On a drum track they sit in a 6-column by 2-row
 // group at the top-left of the grid, row by row from the top.
 const u32 kPunchInTrack = 9, kPunchFirstNote = 53, kPunchNotes = 12,
-          kPunchColumns = 4, kPunchRows = 3;
+          kPunchColumns = 6, kPunchRows = 2;
 inline bool punch_cell(u32 column, u32 row_up, u32& note) {
     if (column >= kPunchColumns || row_up < 8 - kPunchRows || row_up >= 8) return false;
     note = kPunchFirstNote + (8 - 1 - row_up) * kPunchColumns + column;
@@ -287,13 +301,15 @@ inline bool is_muted(u32 flags) { return (flags & kMuteFlag) != 0; }
 inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
 
 // A MIDI note-on record arrived (MIDI task). In Pattern view a grid note is
-// changed to a release so stock plays nothing: if it names its track's current
-// pattern it toggles the track's mute, if it is the create pad it creates and
-// launches the next pattern, otherwise it queues a launch on the current page.
-// In Keys mode the grid note is mapped to its key note (or drum note on a drum
-// track) and passed to stock's normal note path on the selected track. A drum
-// track's top-left 4x3 group maps to the first 12 punch-in FX (MIDI 53 to 64)
-// on the punch-in FX track (track 9). Any other message is left as it came.
+// changed to a release so stock plays nothing: with the delete button held it
+// queues deleting that pattern, with the mute button held it toggles the
+// track's mute in the current scene, with a length button held it sets the
+// pattern's length, on the create pad it creates and launches the next
+// pattern, otherwise it queues a launch on the current page. In Keys mode the
+// grid note is mapped to its key note (or drum note on a drum track) and passed
+// to stock's normal note path on the selected track. A drum track's top-left
+// 6x2 group maps to the first 12 punch-in FX (MIDI 53 to 64) on the punch-in FX
+// track (track 9). Any other message is left as it came.
 // Returns the stock channel/track to use.
 u32 note_on(u8* record);
 u32 note_off(u8* record);

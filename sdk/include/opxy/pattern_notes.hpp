@@ -5,9 +5,12 @@
 // the Launchpad Mini MK3 pad page (0: patterns 1 to 8, 1: patterns 9 to 16),
 // track bank (0: tracks 1 to 8, 1: tracks 9 to 16), the view mode (0 Pattern
 // view, 1 Keys mode, 2 User pad settings), the selected track (0..7, chosen by
-// the right column CCs 19..89), and the pad LED state. An extension that turns
-// on pattern_notes can show/reset the page, bank, mode and track, read one or
-// all 64 pad states, and poll queued User settings actions.
+// the right column CCs 19..89 in Keys mode), and the pad LED state. In Pattern
+// view the right column sets pattern length (top four buttons, bars 1 to 4),
+// toggles mute while the sixth button is held, and deletes a pressed pattern
+// while the bottom button is held. An extension that turns on pattern_notes
+// can show/reset the page, bank, mode and track, read one or all 64 pad states,
+// and poll queued User settings actions.
 namespace opxy { namespace pattern_notes {
 
 // Mode values for mode() and set_mode().
@@ -32,14 +35,15 @@ void set_track_bank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
 u32 mode() __asm__("sdk_pattern_notes_mode");
 void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
 
-// The selected track 0..7 (track 1..8). The right column selects it, and stock's
-// selected-track byte follows it so pattern and Keys routing use that track.
+// The selected track 0..7 (track 1..8). The right column selects it in Keys
+// mode, and stock's selected-track byte follows it so pattern and Keys routing
+// use that track.
 u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 
 // Pad LED state for a pad at column 0..7 and row_up 0..7 (0 bottom). Keys
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track), bit 4 = punch-in FX
-// pad (top-left 4x3 group on a drum track), bit 5 = muted drum pad, bit 6 =
+// pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
 // volume slider pad, bit 7 = current volume slider position, bit 8 = a note is
 // sounding on the selected track. User settings mode: bit 9 = white piano
 // key, bit 10 = black piano key, bit 11 = scale pad, bit 12 = quantization
