@@ -92,6 +92,7 @@ u32 root_note();
 void set_root_note(u32 value);
 u32 scale();
 void set_scale(u32 value);
+void set_root_and_scale(u32 root, u32 scale);
 
 // The track's pattern count, or 0 without a loaded project.
 u32 pattern_count(u32 track);

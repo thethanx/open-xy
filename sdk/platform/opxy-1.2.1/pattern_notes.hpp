@@ -1,5 +1,6 @@
 #pragma once
 #include <opxy/types.hpp>
+#include <opxy/pattern_notes.hpp>
 #include "pattern_cc.hpp"
 
 // The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes):
@@ -37,7 +38,16 @@ const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelecta
 const u32 kTrackBanks = 2, kTracksPerBank = 8;
 
 // Pattern view, Keys mode, or User pad settings mode.
-const u32 kModePatterns = 0, kModeKeys = 1, kModeSettings = 2, kModes = 3;
+using opxy::pattern_notes::kModePatterns;
+using opxy::pattern_notes::kModeKeys;
+using opxy::pattern_notes::kModeSettings;
+using opxy::pattern_notes::kLedWhiteKey;
+using opxy::pattern_notes::kLedBlackKey;
+using opxy::pattern_notes::kLedScale;
+using opxy::pattern_notes::kLedQuant;
+using opxy::pattern_notes::kLedBrain;
+using opxy::pattern_notes::kLedEnable;
+const u32 kModes = 3;
 
 // Keys mode octave range in octaves from the root's base octave (MIDI 48).
 const i32 kOctaveMin = -4, kOctaveMax = 6;
@@ -113,13 +123,10 @@ inline i32 octave_after(u32 number, u32 value, i32 current) {
     return current;
 }
 
-// Keys mode scale layouts: chromatic, major, or minor (the resolved scale).
-enum KeyScale { kChromatic = 0, kMajor = 1, kMinor = 2 };
 // The 12-bit pitch-class sets of stock's two Brain families. A triad-family
 // scale can be rotated to any member note; Brain stores the parent root and
 // the key as two words, so the seven notes come from the family set.
 const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
-const u32 kMajorMask = 0x0ab5u, kMinorMask = 0x05adu;
 
 // User pad settings mode (row_up 0 is the bottom row):
 //   top row 7   : C# D# blank F# G# A# blank Brain (col 7)
@@ -128,7 +135,7 @@ const u32 kMajorMask = 0x0ab5u, kMinorMask = 0x05adu;
 //                 mixo, minor, locrian in cols 0..6
 //   row 4       : chromatic in col 0
 //   row 2       : quantization off, 1/32, 1/16, 1/8, 1/4, 1/2, 1 bar,
-//                 pat end in cols 0..7
+//                 pattern in cols 0..7
 //   row 0 col 0 : Launch XY enable toggle
 // Other cells are dark and do nothing.
 const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
@@ -228,17 +235,6 @@ inline u32 key_note_mask(u32 column, u32 row_up, u32 root, u32 mask, i32 octave 
     }
     const i32 note = 48 + static_cast<i32>(root) + static_cast<i32>(offset) + 12 * octave;
     return note >= 0 && note <= 127 ? static_cast<u32>(note) : 0xffffffffu;
-}
-
-// The MIDI note on a Keys pad. The root starts at MIDI 48 + root pitch class
-// and octave shifts it by 12 semitones. Chromatic moves one semitone right and
-// five up the row; major and minor move one scale degree right and three scale
-// degrees up, so each row above starts on the fourth scale degree above the
-// root. Returns 0xffffffff for invalid arguments or a note outside MIDI range.
-inline u32 key_note(u32 column, u32 row_up, u32 root, u32 scale, i32 octave = 0) {
-    if (scale > kMinor) return 0xffffffffu;
-    if (scale == kChromatic) return key_note_mask(column, row_up, root, 0, octave);
-    return key_note_mask(column, row_up, root, scale == kMajor ? kMajorMask : kMinorMask, octave);
 }
 
 // The 24 drum sample notes are MIDI 53 to 76. On a drum track they sit in a

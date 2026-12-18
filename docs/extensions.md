@@ -573,15 +573,15 @@ the top row down:
   `dorian`, `phrygian`, `lydian`, `mixo`, `minor` and `locrian`; row 4 column
   0 is `chromatic`.
 - **Launch quantization**: row 6 columns 0 to 7 are `off`, `1/32`, `1/16`,
-  `1/8`, `1/4`, `1/2`, `1 bar` and `pat end`.
+  `1/8`, `1/4`, `1/2`, `1 bar` and `pattern`.
 - **Enable**: bottom-left (row 8, column 0) toggles Launch XY on or off. It is
   green when on and red when off.
 - Other pads are dark and do nothing.
 
 The selected root is green on the piano keys, the selected scale green, the
-selected quantization green, and the active `Brain` pad green when both root and
-scale are `brain`. White keys are white, black keys purple, scale pads light
-blue, quantization pads dim white, Brain amber and the enable pad green or red.
+selected quantization green, and the active `Brain` pad green when root or scale
+is `brain`. White keys are white, black keys purple, scale pads light blue,
+quantization pads dim white, Brain amber and the enable pad green or red.
 
 Each pad press is handled on the MIDI task and queued in order; the extension's
 update callback calls `settings_poll()` on the controller path, which saves the
@@ -601,7 +601,7 @@ settings can be opened again. The stock COM and System menus are untouched.
 A launch follows the selected quantization. For a note division (`1/32` to
 `1 bar`) the switch waits for the next boundary of that division in the
 96-per-quarter transport clock, so `1/4` launches on the next quarter note.
-`pattern end` waits for the track's current pattern to wrap and play in full
+`pattern` waits for the track's current pattern to wrap and play in full
 before the new pattern starts. A launch pressed while stopped starts at once.
 Each track keeps its own queued pattern; pressing another pattern on the same
 track replaces it. `Context::grid.queued[track]` is the queued pattern index

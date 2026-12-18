@@ -10,6 +10,12 @@
 // all 64 pad states, and poll queued User settings actions.
 namespace opxy { namespace pattern_notes {
 
+// Mode values for mode() and set_mode().
+const u32 kModePatterns = 0, kModeKeys = 1, kModeSettings = 2;
+// User settings pad role bits in key_state().
+const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048,
+          kLedQuant = 4096, kLedBrain = 8192, kLedEnable = 16384;
+
 // Launch XY on or off (the enable setting). Off, the extension blanks LEDs.
 u32 enabled() __asm__("sdk_pattern_notes_enabled");
 

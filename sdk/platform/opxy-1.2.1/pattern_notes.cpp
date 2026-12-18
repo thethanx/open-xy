@@ -130,7 +130,7 @@ volatile u8 releasing_track;
 // seconds in binary32 bits.
 const u32 kPopup = 0x8d549168, kPopupSeconds = 0x3f000000u;
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
-    "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pat end"
+    "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pattern"
 };
 const char* const kRootLabels[12] = {
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
@@ -139,7 +139,7 @@ const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
     "chromatic", "major", "minor", "brain", "dorian", "phrygian",
     "lydian", "mixo", "locrian"
 };
-// The MIDI task queues one settings action; the controller path applies it and
+// The MIDI task queues settings actions; the controller path applies them and
 // shows the popup in settings_poll().
 
 void copy_text(char* out, const char* text, u32 size) {
@@ -177,6 +177,11 @@ void append_text(char* out, u32 size, const char* text) {
     u32 n = 0;
     while (n < size && out[n]) ++n;
     if (text) copy_text(out + n, text, n < size ? size - n : 0);
+}
+
+void popup_text(char* out, u32 size, const char* prefix, const char* label) {
+    copy_text(out, prefix, size);
+    if (label) append_text(out, size, label);
 }
 
 // The MIDI task queues settings actions and the controller path drains them.
@@ -226,36 +231,26 @@ void settings_pad(u32 column, u32 row_up) {
     }
 }
 
-// User settings pad LEDs: bit 1 marks the selected pad, new role bits tell
-// the extension how to colour the other pads.
+// User settings pad LEDs: bit 1 marks the selected pad, role bits tell the
+// extension how to colour the other pads.
+u32 settings_state(u32 role, bool selected) {
+    return 1u | role | (selected ? 2u : 0u);
+}
+
 u32 settings_key_state(u32 column, u32 row_up) {
     u32 value = 0;
-    if (settings_root_cell(column, row_up, value)) {
-        u32 state = 1u | (row_up == 6 ? 512u : 1024u);
-        if (pattern_cc::root_note() == value) state |= 2u;
-        return state;
-    }
-    if (settings_brain_cell(column, row_up)) {
-        u32 state = 1u | 8192u;
-        if (pattern_cc::root_note() == pattern_cc::kRootBrain &&
-            pattern_cc::scale() == pattern_cc::kScaleBrain) state |= 2u;
-        return state;
-    }
-    if (settings_scale_cell(column, row_up, value)) {
-        u32 state = 1u | 2048u;
-        if (pattern_cc::scale() == value) state |= 2u;
-        return state;
-    }
-    if (settings_quant_cell(column, row_up, value)) {
-        u32 state = 1u | 4096u;
-        if (pattern_cc::quantization() == value) state |= 2u;
-        return state;
-    }
-    if (settings_enable_cell(column, row_up)) {
-        u32 state = 1u | 16384u;
-        if (pattern_cc::enabled()) state |= 2u;
-        return state;
-    }
+    if (settings_root_cell(column, row_up, value))
+        return settings_state(row_up == 6 ? kLedWhiteKey : kLedBlackKey,
+                              pattern_cc::root_note() == value);
+    if (settings_brain_cell(column, row_up))
+        return settings_state(kLedBrain, pattern_cc::root_note() == pattern_cc::kRootBrain ||
+                                            pattern_cc::scale() == pattern_cc::kScaleBrain);
+    if (settings_scale_cell(column, row_up, value))
+        return settings_state(kLedScale, pattern_cc::scale() == value);
+    if (settings_quant_cell(column, row_up, value))
+        return settings_state(kLedQuant, pattern_cc::quantization() == value);
+    if (settings_enable_cell(column, row_up))
+        return settings_state(kLedEnable, pattern_cc::enabled());
     return 0;
 }
 
@@ -695,25 +690,22 @@ void settings_poll() {
         switch (action) {
             case kActionRoot:
                 pattern_cc::set_root_note(value);
-                copy_text(text, "root note: ", sizeof(text));
-                if (value < 12) append_text(text, sizeof(text), kRootLabels[value]);
+                popup_text(text, sizeof(text), "root note: ",
+                           value < 12 ? kRootLabels[value] : nullptr);
                 break;
             case kActionScale:
                 pattern_cc::set_scale(value);
-                copy_text(text, "scale: ", sizeof(text));
-                if (value < pattern_cc::kScaleChoices)
-                    append_text(text, sizeof(text), kScaleLabels[value]);
+                popup_text(text, sizeof(text), "scale: ",
+                           value < pattern_cc::kScaleChoices ? kScaleLabels[value] : nullptr);
                 break;
             case kActionBrain:
-                pattern_cc::set_root_note(pattern_cc::kRootBrain);
-                pattern_cc::set_scale(pattern_cc::kScaleBrain);
+                pattern_cc::set_root_and_scale(pattern_cc::kRootBrain, pattern_cc::kScaleBrain);
                 copy_text(text, "key/scale: brain", sizeof(text));
                 break;
             case kActionQuant:
                 pattern_cc::set_quantization(value);
-                copy_text(text, "launch quantization: ", sizeof(text));
-                if (value < pattern_cc::kQuantizationChoices)
-                    append_text(text, sizeof(text), kQuantLabels[value]);
+                popup_text(text, sizeof(text), "launch quantization: ",
+                           value < pattern_cc::kQuantizationChoices ? kQuantLabels[value] : nullptr);
                 break;
             case kActionEnable: {
                 const bool was = pattern_cc::enabled();

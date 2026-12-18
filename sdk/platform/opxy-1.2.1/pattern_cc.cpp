@@ -296,6 +296,15 @@ void set_scale(u32 value) {
     save_settings();
 }
 
+void set_root_and_scale(u32 root, u32 scale) {
+    load_settings();
+    if (!valid_root(root) || !valid_scale(scale)) return;
+    if (launch_root == root && launch_scale == scale) return;
+    launch_root = static_cast<u8>(root);
+    launch_scale = static_cast<u8>(scale);
+    save_settings();
+}
+
 u32 pattern_count(u32 track) {
     const u32 project = word(kProject);
     if (!project || word(kProject + 4) || track >= kTracks) return 0;
