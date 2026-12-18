@@ -201,6 +201,19 @@ int main() {
             "octave up passed its limit");
     require(pn::octave_after(pn::kArrowDown, 127, pn::kOctaveMin) == pn::kOctaveMin,
             "octave down passed its limit");
+    // Each Keys track has its own octave; track 3 starts one octave down.
+    require(pn::default_key_octave(pn::kDefaultOctaveTrack) == -1,
+            "track 3 does not start an octave down");
+    require(pn::default_key_octave(0) == 0 && pn::default_key_octave(1) == 0 &&
+            pn::default_key_octave(3) == 0 && pn::default_key_octave(7) == 0,
+            "a track other than track 3 changed its default octave");
+    require(pn::pitch_in_mask(48, 0, pc::scale_mask(pc::kScaleMajor)),
+            "C is not in C major");
+    require(!pn::pitch_in_mask(49, 0, pc::scale_mask(pc::kScaleMajor)),
+            "C# was accepted in C major");
+    require(pn::pitch_in_mask(50, 2, 0x6adu), "D is not in D dorian");
+    require(!pn::pitch_in_mask(51, 2, 0x6adu), "D# was accepted in D dorian");
+    require(!pn::pitch_in_mask(48, 12, 0x0ab5u), "an invalid root was accepted");
     // Right column selects tracks 1 to 8, top (89) is track 1.
     for (u32 track = 0; track < pn::kTracksSelectable; ++track) {
         u32 got = 99;

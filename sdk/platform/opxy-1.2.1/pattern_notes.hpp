@@ -11,20 +11,25 @@
 // banks in Pattern view: Up (CC 91) and Down (CC 92) select page 0 (patterns 1
 // to 8) or page 1 (patterns 9 to 16), and Left (CC 93) and Right (CC 94)
 // select track bank 0 (tracks 1 to 8) or bank 1 (tracks 9 to 16); in Keys mode
-// Up and Down shift notes by an octave. The right column (CC 19 to 89 by tens)
-// selects track 1 to 8 in Keys mode; the top button (89) is track 1. In
-// Pattern view the right column has its own controls: the top four buttons
-// (CC 89, 79, 69, 59) are white and set a held pattern's length to 1 to 4 bars,
-// the sixth button (CC 39) is amber and held to mute or unmute a track's
-// pattern, and the bottom button (CC 19) is red and held to delete a pressed
-// pattern. A pad for the pattern already current on its track does not mute;
+// Up and Down shift the selected track's own octave (track 3 starts one octave
+// down). The right column (CC 19 to 89 by tens) selects track 1 to 8 in Keys
+// mode; the top button (89) is track 1. In Pattern view the right column has
+// its own controls: the top four buttons (CC 89, 79, 69, 59) set a held
+// pattern's length to 1 to 4 bars (their LEDs are off unless a pattern pad is
+// held, then show its length and pulse the active bar), the sixth button
+// (CC 39) is amber and held to mute or unmute a track's pattern, and the
+// bottom button (CC 19) is red and held to delete a pressed pattern. A pad for
+// the pattern already current on its track does not mute;
 // a pad just below the track's last pattern creates and launches the next
 // pattern. Session (CC 95) selects Pattern view, Keys (CC 97) selects Keys
 // mode, and User (CC 98) selects the pad settings mode. On a drum track in Keys
 // mode the rightmost column is a volume slider for held drum pads and muted
-// drum pads are red. When Launch XY is off, notes and controls pass through to
-// stock unchanged, except the User button can still open the settings mode to
-// turn Launch XY on again.
+// drum pads are red. Keys mode keeps one octave per track (track 3 starts one
+// octave down); chromatic scale shows notes outside the stock Brain scale dim
+// white. A pattern change keeps a track's mute state; all its existing pattern
+// pads show amber while muted. When Launch XY is off, notes and controls pass
+// through to stock unchanged, except the User button can still open the
+// settings mode to turn Launch XY on again.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -61,10 +66,17 @@ using opxy::pattern_notes::kLedScale;
 using opxy::pattern_notes::kLedQuant;
 using opxy::pattern_notes::kLedBrain;
 using opxy::pattern_notes::kLedEnable;
+using opxy::pattern_notes::kLedOutOfScale;
 const u32 kModes = 3;
 
-// Keys mode octave range in octaves from the root's base octave (MIDI 48).
+// Keys mode has one octave per track. Track 3 (index 2) starts one octave down,
+// where stock usually puts a bass track; every other track starts at 0. The
+// octave range is in octaves from the root's base octave (MIDI 48).
 const i32 kOctaveMin = -4, kOctaveMax = 6;
+const u32 kDefaultOctaveTrack = 2;
+inline i32 default_key_octave(u32 track) {
+    return track == kDefaultOctaveTrack ? -1 : 0;
+}
 
 // Grid note -> column 0..7 and row_up 0..7 (0 is the bottom row). False for a
 // note outside the 8x8 grid.
@@ -128,8 +140,9 @@ inline bool track_for_cc(u32 number, u32 value, u32& track) {
     return track < kTracksSelectable;
 }
 
-// Keys mode octave after an arrow press. Value 0 keeps it; up raises and down
-// lowers one octave within the allowed range. Other controls keep it.
+// Keys mode octave for one track after an arrow press. Value 0 keeps it; up
+// raises and down lowers one octave within the allowed range. Other controls
+// keep it. Each track keeps its own octave; track 3 starts one octave down.
 inline i32 octave_after(u32 number, u32 value, i32 current) {
     if (!value) return current;
     if (number == kArrowUp) return current < kOctaveMax ? current + 1 : current;
@@ -210,6 +223,12 @@ inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mas
     mask = delta ? ((parent >> delta) | (parent << (12u - delta))) & 0x0fffu : parent;
     root = key;
     return true;
+}
+
+// True when a MIDI note's pitch class is in a scale mask relative to root.
+inline bool pitch_in_mask(u32 note, u32 root, u32 mask) {
+    if (root >= 12) return false;
+    return ((mask >> ((note + 12u - root) % 12u)) & 1u) != 0;
 }
 
 // The MIDI note on a Keys pad with an arbitrary seven-note scale mask relative
@@ -326,10 +345,11 @@ u32 selected_track();
 // Pad LED state. Keys: bit 0 in range, bit 1 root pitch class, bit 2 held,
 // bit 3 drum pad, bit 4 punch-in FX pad, bit 5 muted drum pad (red),
 // bit 6 volume slider pad, bit 7 current volume slider position, bit 8 a note
-// sounding on the selected track (red on a keys pad, white on a drum pad).
-// User settings: bit 9 white piano key, bit 10 black piano key, bit 11 scale
-// pad, bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad; bit 1
-// marks the selected (or enabled) pad.
+// sounding on the selected track (red on a keys pad, white on a drum pad), bit
+// 15 a chromatic-mode note outside the stock Brain scale (dim white). User
+// settings: bit 9 white piano key, bit 10 black piano key, bit 11 scale pad,
+// bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad; bit 1 marks
+// the selected (or enabled) pad.
 // key_states fills 64 states indexed row_up * 8 + column in one pass, so the
 // track's drum or scale state is resolved once per frame.
 u32 key_state(u32 column, u32 row_up);

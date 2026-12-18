@@ -15,6 +15,9 @@ namespace opxy { namespace pattern_notes {
 
 // Mode values for mode() and set_mode().
 const u32 kModePatterns = 0, kModeKeys = 1, kModeSettings = 2;
+// Keys mode state bit: a chromatic-mode note outside the stock Brain scale
+// (shown dim white; the root stays light blue).
+const u32 kLedOutOfScale = 32768;
 // User settings pad role bits in key_state().
 const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048,
           kLedQuant = 4096, kLedBrain = 8192, kLedEnable = 16384;
@@ -40,14 +43,23 @@ void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
 // use that track.
 u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 
+// Pattern view LED data. The held pattern pad as track * 16 + pattern + 1, or
+// 0 when no pattern pad is held. A pattern's length in bars (1..4), or 0 for
+// an invalid track or pattern. The active bar (1..4) of the track's current
+// pattern while playing, or 0 while stopped or unavailable.
+u32 held_pattern() __asm__("sdk_pattern_notes_held_pattern");
+u32 pattern_bars(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_bars");
+u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_bar");
+
 // Pad LED state for a pad at column 0..7 and row_up 0..7 (0 bottom). Keys
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track), bit 4 = punch-in FX
 // pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
 // volume slider pad, bit 7 = current volume slider position, bit 8 = a note is
-// sounding on the selected track. User settings mode: bit 9 = white piano
-// key, bit 10 = black piano key, bit 11 = scale pad, bit 12 = quantization
-// pad, bit 13 = Brain pad, bit 14 = enable pad; bit 1 marks the selected or
+// sounding on the selected track, bit 15 = a chromatic note outside the stock
+// Brain scale (dim white). User settings mode: bit 9 = white piano key,
+// bit 10 = black piano key, bit 11 = scale pad, bit 12 = quantization pad,
+// bit 13 = Brain pad, bit 14 = enable pad; bit 1 marks the selected or
 // enabled pad.
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 // Fills all 64 pad states in one pass (index row_up * 8 + column). Use this

@@ -98,8 +98,8 @@ class Profile(unittest.TestCase):
         self.assertIn('if (!launch_enabled) return;', source)
         self.assertIn('if (!holds(request.index, count(project, request.track))) continue;', source)
         self.assertIn('stock<void(const void*)>(kPaste)(record);', source)
-        # A new pattern clears that track's mute in the scene.
-        self.assertIn('if (muted) stock<void(u32, u32, u32)>(kMute)(controller, track, 0);', source)
+        # A new pattern keeps that track's mute in the scene.
+        self.assertIn('if (muted) stock<void(u32, u32, u32)>(kMute)(controller, track, kMuteFlag);', source)
 
 
 class OffUnlessAsked(unittest.TestCase):

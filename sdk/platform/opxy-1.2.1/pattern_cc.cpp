@@ -10,7 +10,8 @@
 //
 // The paste is one 33-byte scene record: byte `track` is that track's pattern. On
 // the device the record changes, stock's current pattern follows it, and the
-// screen does not move. A new pattern clears that track's mute in the scene.
+// screen does not move. A new pattern keeps that track's mute in the scene;
+// only the mute control changes it.
 #include "pattern_cc.hpp"
 #include "note_container.hpp"
 #include "stock.hpp"
@@ -35,6 +36,7 @@ const u32 kNotesOffset = 0x457c, kEditedFlag = 0x14, kEditedBit = 8;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
 const u32 kDirty = 0x8d585ee8;
 const u32 kMute = 0x8d5934fc;
+const u32 kController = 0x860c6adc;
 const u32 kPatternLength = 0x8d586800, kPosition = 0x8d592a94;
 const u32 kTicks96 = 0x86bd0080, kPlaying = 0x860c9b39;
 
@@ -140,9 +142,9 @@ void launch(u32 controller, u32 project, u32 track, u32 index) {
     for (u32 i = 0; i < kSceneBytes; ++i) record[i] = byte(live + i);
     record[track] = static_cast<u8>(index);
     stock<void(const void*)>(kPaste)(record);
-    // A new pattern on the track turns its mute off, as selecting the pattern
-    // itself does. Use stock's mute setter so the audio side follows at once.
-    if (muted) stock<void(u32, u32, u32)>(kMute)(controller, track, 0);
+    // A pattern change keeps the track's mute state. Stock's paste may turn the
+    // mute off, so restore it with stock's mute setter for the audio side.
+    if (muted) stock<void(u32, u32, u32)>(kMute)(controller, track, kMuteFlag);
     stock<void(u32)>(kRefresh)(track);
     // The same refresh stock runs after pasting a pattern: publish sound, sample
     // assignments and sequencer iterators at the current clock time.
@@ -382,6 +384,35 @@ u32 pattern_count(u32 track) {
     if (!project || word(kProject + 4) || track >= kTracks) return 0;
     const u32 stored = count(project, track);
     return stored > kPatterns ? kPatterns : stored;
+}
+
+// One pattern's length is its record's first byte in 16th steps: 16 steps per
+// bar. Bars are clamped to 1..4 for the LED display.
+u32 pattern_bars(u32 track, u32 pattern) {
+    const u32 project = word(kProject);
+    if (!project || word(kProject + 4) || track >= kTracks || pattern >= kPatterns) return 0;
+    const u32 stored = count(project, track);
+    if (stored > kPatterns || pattern >= stored) return 0;
+    const u32 steps = byte(block(project, track) + pattern * kPatternBytes);
+    if (!steps) return 0;
+    const u32 bars = (steps + kPatternStepsPerBar - 1u) / kPatternStepsPerBar;
+    return bars >= 1u && bars <= kPatternBars ? bars : 0;
+}
+
+// The track's current pattern position in pattern ticks (480 per step at
+// scale 1) gives the bar that plays now. A 4/4 bar is 16 steps.
+u32 pattern_playing_bar(u32 track) {
+    const u32 project = word(kProject);
+    if (!project || word(kProject + 4) || track >= kTracks || !playing_now()) return 0;
+    const u32 scene = byte(project + kSceneByte);
+    if (scene >= kScenes) return 0;
+    const u32 live = project + kSceneOffset + scene * kSceneBytes;
+    const u32 bars = pattern_bars(track, byte(live + track));
+    if (!bars) return 0;
+    const i32 position = stock<i32(u32, u32)>(kPosition)(kController, track);
+    if (position < 0) return 1u;
+    const u32 bar = static_cast<u32>(position) / (480u * kPatternStepsPerBar);
+    return bar % bars + 1u;
 }
 
 u32 queued(u32 track) {

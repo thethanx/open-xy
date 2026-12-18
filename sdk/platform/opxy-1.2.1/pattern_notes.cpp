@@ -4,13 +4,16 @@
 // just below the track's last pattern creates and launches the next pattern.
 // The top arrows select one of two pages of eight patterns (up: 1 to 8, down:
 // 9 to 16) and two banks of eight tracks (left: 1 to 8, right: 9 to 16) in
-// Pattern view, and Up/Down transpose Keys mode notes by octaves. The right
-// column (CC 19..89) selects track 1 to 8 in Keys mode, the top button (89)
-// being track 1. In Pattern view the top four right-column buttons set a
-// pattern's length to 1 to 4 bars (white), the sixth is amber and held to mute
-// or unmute a track's pattern, and the bottom is red and held to delete a
-// pressed pattern. Session selects Pattern view, Keys selects Keys mode (an
-// isomorphic 8x8 note grid), and User selects the pad settings mode: the top
+// Pattern view, and Up/Down transpose the selected track's own Keys octave
+// (track 3 starts one octave down). The right column (CC 19..89) selects track
+// 1 to 8 in Keys mode, the top button (89) being track 1. In Pattern view the
+// top four right-column buttons set a pattern's length to 1 to 4 bars (their
+// LEDs are off unless a pattern pad is held, then show its length and pulse
+// the active bar), the sixth is amber and held to mute or unmute a track's
+// pattern, and the bottom is red and held to delete a pressed pattern. A mute
+// affects the whole track and survives pattern changes. Session selects
+// Pattern view, Keys selects Keys mode (an isomorphic 8x8 note grid), and User
+// selects the pad settings mode: the top
 // two rows are root-note piano keys (white keys on the second row, black keys
 // in one group of five on the top row, Brain at top-right), row 3 selects
 // chromatic and the seven scale modes, row 6 selects launch quantization, and
@@ -20,10 +23,12 @@
 // punch-in FX on the punch-in FX track (track 9), and the rightmost column is
 // an 8-step volume slider for held drum pads (top +6 dB, fourth pad down 0 dB
 // default, bottom off/muted red pad; stock's per-key pad level byte at +0x1d is
-// written and published, and a muted live hit is silenced). Keys pads report
-// the stock note gate map for the selected track, so the extension can light
-// active notes red and active drum pads white. User settings pads report new
-// LED state bits for piano keys, scales, quantization, Brain and enable.
+// written and published, and a muted live hit is silenced). In chromatic scale
+// the keys state marks non-root notes outside stock's brain scale so the
+// extension can show them dim white. Keys pads report the stock note gate map
+// for the selected track, so the extension can light active notes red and
+// active drum pads white. User settings pads report new LED state bits for
+// piano keys, scales, quantization, Brain and enable.
 //
 // The note hooks run on the MIDI task. A launch only queues: stock's paste and
 // publish run from the pattern_cc controller update, as they do for a CC, and
@@ -39,9 +44,9 @@
 // User settings pad presses only queue a setting action on the MIDI task. The
 // extension's update callback calls settings_poll() on the controller path,
 // which saves the setting, updates state and shows a stock popup. Turning
-// Launch XY off releases held notes, resets page, bank and octave, and keeps
-// the settings mode visible so the enable pad can turn it on again. The stock
-// COM and System menus are not touched.
+// Launch XY off releases held notes, resets page, bank and the per-track Keys
+// octaves, and keeps the settings mode visible so the enable pad can turn it on
+// again. The stock COM and System menus are not touched.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
@@ -61,6 +66,11 @@ void sdk_pattern_notes_set_track_bank(opxy::u32 value)
 opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
+opxy::u32 sdk_pattern_notes_held_pattern() __asm__("sdk_pattern_notes_held_pattern");
+opxy::u32 sdk_pattern_notes_pattern_bars(opxy::u32 track, opxy::u32 pattern)
+    __asm__("sdk_pattern_notes_pattern_bars");
+opxy::u32 sdk_pattern_notes_pattern_playing_bar(opxy::u32 track)
+    __asm__("sdk_pattern_notes_pattern_playing_bar");
 opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
     __asm__("sdk_pattern_notes_key_state");
 void sdk_pattern_notes_key_states(opxy::u32* states) __asm__("sdk_pattern_notes_key_states");
@@ -83,7 +93,8 @@ volatile u8 current_page;
 volatile u8 current_bank;
 volatile u8 current_mode;
 volatile u8 current_track;
-volatile i8 key_octave_value;
+// Per-track Keys octaves; track 3 (index 2) starts one octave down.
+volatile i8 key_octaves[kTracksSelectable] = {0, 0, -1, 0, 0, 0, 0, 0};
 // Mapped MIDI note held by each pad (index row_up * 8 + column), stored as
 // note + 1 so 0 means none and MIDI note 0 is representable, and whether it is
 // a punch-in FX note on the punch-in FX track.
@@ -227,7 +238,8 @@ void reset_launchpad_state() {
     clear_pattern_controls();
     current_page = 0;
     current_bank = 0;
-    key_octave_value = 0;
+    for (u32 i = 0; i < kTracksSelectable; ++i)
+        key_octaves[i] = static_cast<i8>(default_key_octave(i));
     const u32 track = byte(0x840a0534);
     if (track < kTracksSelectable) current_track = static_cast<u8>(track);
 }
@@ -461,7 +473,8 @@ u32 note_on(u8* record) {
         } else {
             u32 mask = 0;
             const u32 root = resolved_root(mask);
-            mapped = key_note_mask(column, row_up, root, mask, key_octave_value);
+            mapped = key_note_mask(column, row_up, root, mask,
+                                   static_cast<i32>(key_octaves[current_track]));
             if (mapped > 127u) return suppress_note_on(record, pad);
         }
         if (muted_press) {
@@ -619,7 +632,24 @@ void set_selected_track(u32 value) {
     *at<volatile u8>(0x840a0534) = static_cast<u8>(value);
 }
 
-u32 key_octave() { return static_cast<u32>(static_cast<i32>(key_octave_value)); }
+u32 held_pattern() {
+    if (held_pattern_pad == kNoPad) return 0;
+    return static_cast<u32>(held_pattern_track) * 16u +
+           static_cast<u32>(held_pattern_index) + 1u;
+}
+
+u32 pattern_bars(u32 track, u32 pattern) {
+    return pattern_cc::pattern_bars(track, pattern);
+}
+
+u32 pattern_playing_bar(u32 track) {
+    return pattern_cc::pattern_playing_bar(track);
+}
+
+u32 key_octave() {
+    if (current_track >= kTracksSelectable) return 0;
+    return static_cast<u32>(static_cast<i32>(key_octaves[current_track]));
+}
 
 namespace {
 struct KeyFrame {
@@ -629,16 +659,29 @@ struct KeyFrame {
     u32 root, mask, muted_mask;
     bool has_volume;
     i32 volume_db;
+    bool chromatic;
+    bool brain_valid;
+    u32 brain_root, brain_mask;
 };
 void prepare_key_frame(KeyFrame& frame) {
     frame.track = current_track;
     frame.drum = drum_track();
-    frame.octave = static_cast<i32>(key_octave_value);
+    frame.octave = current_track < kTracksSelectable
+        ? static_cast<i32>(key_octaves[current_track]) : default_key_octave(frame.track);
     frame.root = frame.mask = frame.muted_mask = 0;
     frame.has_volume = false;
     frame.volume_db = 0;
+    frame.chromatic = false;
+    frame.brain_valid = false;
+    frame.brain_root = frame.brain_mask = 0;
     if (!frame.drum) {
         frame.root = resolved_root(frame.mask);
+        frame.chromatic = !pattern_cc::brain() &&
+            pattern_cc::scale() == pattern_cc::kScaleChromatic;
+        if (frame.chromatic) {
+            u32 mode = 0;
+            frame.brain_valid = brain_state(frame.brain_root, frame.brain_mask, mode);
+        }
         return;
     }
     frame.has_volume = selected_volume_level(frame.volume_db);
@@ -671,9 +714,13 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
     const u32 note = key_note_mask(column, row_up, frame.root, frame.mask, frame.octave);
     if (note > 127u) return 0;
     u32 state = 1u;
-    if (note % 12u == frame.root) state |= 2u;
+    const bool root = note % 12u == frame.root;
+    if (root) state |= 2u;
     if (held[pad]) state |= 4u;
     if (note_active(frame.track, note)) state |= 256u;
+    if (frame.chromatic && !root && frame.brain_valid &&
+        !pitch_in_mask(note, frame.brain_root, frame.brain_mask))
+        state |= kLedOutOfScale;
     return state;
 }
 }
@@ -786,9 +833,9 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                 opxy::u32 track = 0;
                 if (track_for_cc(number, value, track)) {
                     set_selected_track(track);
-                } else {
-                    key_octave_value = static_cast<opxy::i8>(
-                        octave_after(number, value, key_octave_value));
+                } else if (current_track < kTracksSelectable) {
+                    key_octaves[current_track] = static_cast<opxy::i8>(
+                        octave_after(number, value, key_octaves[current_track]));
                 }
             } else if (enabled && current_mode == kModePatterns) {
                 current_bank = static_cast<opxy::u8>(bank_after(number, value, current_bank));
@@ -846,6 +893,18 @@ void sdk_pattern_notes_set_mode(opxy::u32 value) {
 
 opxy::u32 sdk_pattern_notes_selected_track() {
     return opxy::platform::pattern_notes::selected_track();
+}
+
+opxy::u32 sdk_pattern_notes_held_pattern() {
+    return opxy::platform::pattern_notes::held_pattern();
+}
+
+opxy::u32 sdk_pattern_notes_pattern_bars(opxy::u32 track, opxy::u32 pattern) {
+    return opxy::platform::pattern_notes::pattern_bars(track, pattern);
+}
+
+opxy::u32 sdk_pattern_notes_pattern_playing_bar(opxy::u32 track) {
+    return opxy::platform::pattern_notes::pattern_playing_bar(track);
 }
 
 opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up) {

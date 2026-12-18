@@ -115,6 +115,13 @@ void set_brain(bool on);
 // The track's pattern count, or 0 without a loaded project.
 u32 pattern_count(u32 track);
 
+// A pattern's length in bars (1..4), or 0 for an invalid track or pattern.
+u32 pattern_bars(u32 track, u32 pattern);
+
+// The active bar (1..4) of the track's current pattern while playing, or 0
+// while stopped or unavailable.
+u32 pattern_playing_bar(u32 track);
+
 // The pattern queued for a track as index + 1, or 0 when none waits.
 u32 queued(u32 track);
 

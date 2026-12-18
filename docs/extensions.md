@@ -482,18 +482,20 @@ selects Keys mode (mode 1) and User (CC 98) selects User settings mode (mode 2).
 In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
 selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is track 8.
 In Pattern view the right column has its own controls: the top four buttons
-(CC 89, 79, 69, 59) are white and set a pattern's length to 1 to 4 bars (the
-top button is bar 1), the sixth button (CC 39) is amber and held to mute or
-unmute a pattern's track, and the bottom button (CC 19) is red and held to
-delete a pressed pattern. The other two right-column buttons are dark. In User
-settings mode the arrows and right column do nothing; Session, Keys and User
-still change mode. The selected track is stored and
-written to stock's selected-track byte `840a0534`, so stock's routing and GUI
-follow it. `<opxy/pattern_notes.hpp>` gives an extension `page()`,
-`set_page(page)`, `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`, `selected_track()` and
-`key_state(column, row_up)` and `key_states(states)`; the Launchpad extension
-resets the page, bank and mode to 0 at connect and reads all 64 pad states in
-one pass per frame.
+(CC 89, 79, 69, 59) set a pattern's length to 1 to 4 bars (the top button is
+bar 1), the sixth button (CC 39) is amber and held to mute or unmute a track,
+and the bottom button (CC 19) is red and held to delete a pressed pattern. The
+top four LEDs are off unless a pattern pad is held; while a pattern pad is
+held they show its length, and the bar playing now pulses white. The other two
+right-column buttons are dark. In User settings mode the arrows and right
+column do nothing; Session, Keys and User still change mode. The selected
+track is stored and written to stock's selected-track byte `840a0534`, so
+stock's routing and GUI follow it. `<opxy/pattern_notes.hpp>` gives an extension
+`page()`, `set_page(page)`, `track_bank()`, `set_track_bank(bank)`, `mode()`,
+`set_mode()`, `selected_track()`, `held_pattern()`, `pattern_bars(track,
+pattern)`, `pattern_playing_bar(track)`, `key_state(column, row_up)` and
+`key_states(states)`; the Launchpad extension resets the page, bank and mode to
+0 at connect and reads all 64 pad states in one pass per frame.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
@@ -522,19 +524,22 @@ a pattern pad press queues deleting that pattern: later records of the track
 shift down one slot, the count drops, every scene's byte for the track follows
 the shifted record, and the last remaining pattern cannot be deleted. The
 screen and transport do not move. `Context::grid.muted[track]` is 1 while the
-track is muted in the current scene. When a new pattern launches on that track,
-the same setter clears its mute (`0`) after the paste.
+track is muted in the current scene. A mute applies to the whole track: a
+pattern change keeps it muted, and only the amber mute control toggles it. On
+a muted track every existing pattern pad is amber (a queued or playing pad
+pulses amber); the create pad stays dim white.
 
 In Keys mode a grid note is mapped to an isomorphic key note and passed to
 stock's live note path on the selected track; the release hook maps the release
 back to the same MIDI note. Pads that map to the same pitch on a track share
 one stock note: it starts on the first held pad and releases when the last of
 those pads releases. Duplicate press and release messages are ignored. The root starts in the bottom-left pad at MIDI 48 +
-root pitch class and the arrows shift the octave by 12 semitones per press
-(clamped to MIDI 0 to 127 and octave limits -4 to +6). Chromatic moves one
-semitone right and five semitones up each row; `major` and `minor` move one
-scale degree right and three scale degrees up, so each row starts on the 4th
-scale degree above the root. The root setting is C to B. The scale setting is
+root pitch class and the arrows shift the selected track's octave by 12
+semitones per press (clamped to MIDI 0 to 127 and octave limits -4 to +6).
+Each track keeps its own octave; track 3 starts one octave down and the others
+start at 0. Chromatic moves one semitone right and five semitones up each row;
+`major` and `minor` move one scale degree right and three scale degrees up, so
+each row starts on the 4th scale degree above the root. The root setting is C to B. The scale setting is
 `chromatic` or one of the seven Brain mode names (`major`, `dorian`,
 `phrygian`, `lydian`, `mixolydian`, `minor`, `locrian`). `Brain` is one separate
 setting that replaces both root and scale. When it is on, both follow stock's
@@ -571,10 +576,10 @@ calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
-muted drum pad, bit 6 volume slider pad, bit 7 the current slider position and
+muted drum pad, bit 6 volume slider pad, bit 7 the current slider position,
 bit 8 a note sounding on the selected track (from stock's note gate map, set by
-sequenced and live note starts and cleared on note-off),
-for LED feedback.
+sequenced and live note starts and cleared on note-off) and bit 15 a chromatic-
+mode note outside the stock Brain scale, for LED feedback.
 
 ### User settings mode
 
@@ -616,10 +621,11 @@ Brain setting, and version 1 files are read and migrated to 1/32). Old scale
 values keep their meanings: `chromatic`, `major`, `minor`, then the added
 `dorian`, `phrygian`, `lydian`, `mixolydian` and `locrian`; old Brain value 3 and old
 root value 12 become the Brain setting. Turning Launch XY
-off releases held notes, resets page, bank and octave, and keeps User settings
-mode visible so the enable pad can turn it on again. The extension blanks all
-other modes while Launch XY is off, except the User button stays dim white so
-settings can be opened again. The stock COM and System menus are untouched.
+off releases held notes, resets page, bank and per-track Keys octaves (track 3
+starts one octave down again), and keeps User settings mode visible so the
+enable pad can turn it on again. The extension blanks all other modes while
+Launch XY is off, except the User button stays dim white so settings can be
+opened again. The stock COM and System menus are untouched.
 
 A launch follows the selected quantization. For a note division (`1/32` to
 `1 bar`) the switch waits for the next boundary of that division in the
@@ -633,19 +639,23 @@ plus 1, or 0 when none waits.
 In Pattern view the Launchpad LEDs show a playing or queued pattern with notes
 pulsing in its notes colour (`status 0x92`): light blue on tracks 1 to 8 and
 purple on tracks 9 to 16. Other patterns with notes are solid light blue or
-purple; empty patterns and patterns the track does not hold are dark; a muted
-current pattern is red; the create pad is dim white. In Keys mode root pads are
-green, other notes white, drum pads light blue (red when muted), volume slider
-pads dim purple with the current position bright purple, punch-in FX pads amber,
-and pads outside the grid or MIDI range dark. A note actively playing on the
-selected track turns its keys pad red; on a drum track the sounding drum pad
-flashes white unless it is muted. The active mode button is green and the other
-dim white. In Pattern view the active page and bank arrows are green and the
+purple; empty patterns and patterns the track does not hold are dark; on a
+muted track every existing pattern pad is amber (a queued or playing pad
+pulses amber); the create pad is dim white. In Keys mode root pads are light
+blue, other notes white, chromatic notes outside the stock Brain scale dim
+white, drum pads light blue (red when muted), volume slider pads dim purple
+with the current position bright purple, punch-in FX pads amber, and pads
+outside the grid or MIDI range dark. A note actively playing on the selected
+track turns its keys pad red; on a drum track the sounding drum pad flashes
+white unless it is muted. The active mode button is green and the other dim
+white. In Pattern view the active page and bank arrows are green and the
 others dim white. In User settings mode the active mode button is green and the
 other two are dim white. In Keys mode the right column shows the selected track
-green and the other seven dim white; in Pattern view it shows bars 1 to 4 white
-at the top, mute amber on the sixth and delete red on the bottom, with the
-others dark; in User settings mode the right column is dark.
+green and the other seven dim white; in Pattern view its top four length pads
+are off unless a pattern pad is held (then bars 1 to the held pattern's length
+are white and the active bar pulses white), mute is amber on the sixth and
+delete red on the bottom, with the others dark; in User settings mode the right
+column is dark.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

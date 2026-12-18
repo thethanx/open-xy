@@ -1239,7 +1239,7 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 | --- | --- | --- |
 | `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; with delete held it deletes, with mute held it toggles the track mute with `8d5934fc`, with a bar button held it sets length, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track. In User settings mode it queues a root, scale, Brain, quantization or enable action and silences the record |
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95), Keys (CC 97) and User (CC 98) select Pattern view, Keys mode and User settings mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1) in Keys mode; in Pattern view the top four (89, 79, 69, 59) set a held pattern's length to 1 to 4 bars, the sixth (39) is held to mute or unmute, and the bottom (19) is held to delete; CC 91/92 select pages in Pattern view or octaves in Keys mode; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); User still changes mode while Launch XY is off; then calls stock's control-change handler with the same record |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95), Keys (CC 97) and User (CC 98) select Pattern view, Keys mode and User settings mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1) in Keys mode; in Pattern view the top four (89, 79, 69, 59) set a held pattern's length to 1 to 4 bars, the sixth (39) is held to mute or unmute a track, and the bottom (19) is held to delete; CC 91/92 select pages in Pattern view or the selected track's Keys octave; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); User still changes mode while Launch XY is off; then calls stock's control-change handler with the same record |
 | `8d595c26` | note-start path's call of stock's Brain note map `8d58c250(track, pitch, flags)` (`R0` track, `R1` pitch, `R2` flags) | `sdk_pattern_notes_brain_start_hook`: calls `sdk_pattern_notes_brain_start`, which returns the pitch unchanged when Launch XY is on and the track's engine passes stock's drum predicate `8d5b79f0`; every other note calls stock's `8d58c250` |
 | `8d58c4fc` | per-tick held-note remap's call of stock's Brain note map `8d58c250(track, pitch, flags)` | `sdk_pattern_notes_brain_remap_hook`: as the note-start hook, so held drum sample notes stay chromatic while Launch XY is on |
 
@@ -1254,7 +1254,7 @@ button (CC 19) held a pattern pad queues a delete; with the amber sixth button (
 pad calls stock's mute setter `8d5934fc(0x860c6adc, track, 2 or 0)`, the same call stock's CC 9 handler
 makes at `8d58e7d2`: `8d585394` writes the scene flag and marks the project changed, and `8d4dc8d2`
 publishes the mute flags to the audio side. That path runs on the MIDI task, as CC 9 does. With one of
-the white top four bar buttons held (CC 89, 79, 69, 59 = bars 1 to 4) a pattern pad queues setting that
+the top four bar buttons held (CC 89, 79, 69, 59 = bars 1 to 4) a pattern pad queues setting that
 pattern's length; holding a pattern pad and pressing a bar button queues the same change. Otherwise the
 press calls the `pattern_cc` queue with CC `108 + track` and value `pattern + 1`; the pattern_cc
 controller update pastes and publishes it. Pressing the track's current pattern without a modifier no
@@ -1286,8 +1286,9 @@ row starts on the 4th scale degree above the root. The Brain setting uses the se
 stock's resolved Brain triple: parent root at word 0, key at word 1, family at word 2 (major mask
 `0xab5`, minor-family mask `0xb35` at `840aa1f8`; `8d5aafcc` and `8d5aaeb8` name the mode from the
 key's offset in that family table). Rotating that mask to the Brain key gives the same notes stock's
-Brain uses, in the same one-degree-right, three-degrees-up layout. Up/Down arrows shift the octave by
-12 semitones per press (clamped to MIDI 0 to 127). The Brain setting replaces both root and scale and
+Brain uses, in the same one-degree-right, three-degrees-up layout. Up/Down arrows shift the selected
+track's own octave by 12 semitones per press (clamped to MIDI 0 to 127); track 3 starts one octave
+down and the other tracks start at 0. The Brain setting replaces both root and scale and
 reads the Brain's resolved triple (`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and
 +8) exactly as `live_input_menu.cpp` does; if unavailable it falls back to C and chromatic. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
@@ -1309,7 +1310,10 @@ held pads. `key_state` returns bit 5 for a muted drum pad, bit 6 for a slider pa
 the current slider position and bit 8 when the pad's pitch is held in stock's per-track note
 gate map at `86bda258` for the selected track. That map is set on every note start, sequenced
 or live (`8d5b7d54`), and cleared on note-off (`8d5b7d2c`), so Keys mode can turn an actively
-playing pad red and a sounding drum pad white without a new hook or audio-side state.
+playing pad red and a sounding drum pad white without a new hook or audio-side state. In chromatic
+scale, `key_state` sets bit 15 (`kLedOutOfScale`) for a non-root note outside stock's resolved
+Brain scale (the Brain triple at `860bf520`), so the extension can show those notes dim white while
+notes in the Brain scale stay bright white.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
 receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and
@@ -1317,16 +1321,22 @@ track. Session (95), Keys (97) and User (98) select modes 0, 1 and 2; User can s
 while Launch XY is off so settings mode can re-enable it. In Keys mode the right column CC 19 to 89
 selects tracks 1 to 8 (89 is track 1), updates the stored selected track and writes stock's
 selected-track byte `840a0534`. In Pattern view the top four right-column buttons (89, 79, 69, 59)
-are white and set a held pattern's length to bars 1 to 4, the sixth (39) is amber and held to mute or
-unmute a pattern's track, and the bottom (19) is red and held to delete a pressed pattern; the other
-two are dark. CC 91/92 select the page in Pattern view or shift the Keys octave; CC 93/94 select the
-Pattern view track bank (0 for tracks 1 to 8, 1 for tracks 9 to 16) and do nothing in Keys mode. In
+set a held pattern's length to bars 1 to 4; their LEDs are off unless a pattern pad is held, then
+show the held pattern's length bars white with the active playing bar pulsing. The sixth (39) is
+amber and held to mute or unmute a track, and the bottom (19) is red and held to delete a pressed
+pattern; the other two are dark. CC 91/92 select the page in Pattern view or shift the selected
+track's Keys octave; CC 93/94 select the Pattern view track bank (0 for tracks 1 to 8, 1 for
+tracks 9 to 16) and do nothing in Keys mode. In
 User settings mode the arrows and right-column buttons do nothing. Stock's handler table for CC 91 to 97 holds empty returns, and the handler still
 runs so every control change, the `pattern_cc` hook included, sees it unchanged. The page, bank, mode and track
 are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `set_page`,
-`track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track`, `key_state` and
-`key_states` (declared in `<opxy/pattern_notes.hpp>`) for extensions. `key_states` fills all 64
-states in one pass, resolving the track's drum or scale data once instead of once per pad.
+`track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track`, `held_pattern`,
+`pattern_bars`, `pattern_playing_bar`, `key_state` and `key_states` (declared in
+`<opxy/pattern_notes.hpp>`) for extensions. `key_states` fills all 64 states in one pass, resolving
+the track's drum or scale data once instead of once per pad. `held_pattern` returns the held
+pattern pad as track * 16 + pattern + 1 (0 when none); `pattern_bars` reads a pattern's length in
+bars; `pattern_playing_bar` reads stock's position `8d592a94(0x860c6adc, track)` and returns the
+active bar 1 to 4 while playing.
 
 Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 3:
 version byte, Launch XY, quantization, root, scale, Brain and a checksum; version 2 files migrate old
@@ -1340,8 +1350,9 @@ names (`840aa1b0`, `8d5aafcc`, `8d5aaeb8`); old saved scale values 0 to 3 keep t
 value 3 migrated to the Brain setting. Off, `pattern_notes` leaves every record unchanged (except User
 settings pads) and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot
 ring; the controller update drains it, schedules one pending launch per track against `86bd0080` ticks
-(or the track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the
-track's mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)`
+(or the track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch keeps the
+track's mute state; when it was muted, it re-applies the flag with `8d5934fc(controller, track, 2)`
+after the paste. Only the amber mute control toggles the mute. `sdk_pattern_cc_queued(track)`
 returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. The User button selects mode 2: the top two pad rows
 are root piano keys (black keys in one group of five) with Brain at top-right, row 3 holds
@@ -1350,8 +1361,9 @@ Launch XY enable. A pad press queues a small settings action on the MIDI task;
 `sdk_pattern_notes_settings_poll` applies it on the controller path, saves the setting and calls
 stock's popup `8d549168(text, 0, 0, 0x3f000000)` (line 0 centers the text) with text such as
 `root note: C`, `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8` or `launch XY: off`.
-Turning enable off releases held notes, resets page, bank and octave and keeps settings mode visible
-so the enable pad can turn it on again; other modes blank Launchpad LEDs. No COM or GUI input hook is
+Turning enable off releases held notes, resets page, bank and per-track Keys octaves and keeps settings
+mode visible so the enable pad can turn it on again; other modes blank Launchpad LEDs. No COM or GUI
+input hook is
 used, so stock COM and System menus keep stock behavior.
 
 
