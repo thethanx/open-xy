@@ -488,12 +488,12 @@ button is bar 1), the fifth (CC 49) and sixth (CC 39) are the green FX I and
 light blue FX II send buttons, the seventh (CC 29) is the amber mixer button
 and turns the grid columns into track volume faders with mute pads on the
 bottom row while held, and the bottom
-button (CC 19) is purple and saves the current scene. The active pattern is the
-last pattern triggered from the pad, or else the current pattern of stock's
-selected track. The top four LEDs always show the active pattern's length (off
-when there is no active pattern), and the bar playing now pulses light blue.
-The fifth and sixth LEDs are green and light blue; the mixer button is amber
-and the bottom scene save button is purple. In User
+button (CC 19) is purple and is the pattern select hold modifier. The active
+pattern is the last pattern selected or triggered from the pad, or else the
+current pattern of stock's selected track. The top four LEDs always show the
+active pattern's length (off when there is no active pattern), and the bar
+playing now pulses light blue. The fifth and sixth LEDs are green and light
+blue; the mixer button is amber and the bottom pattern select button is purple. In User
 settings mode the arrows and right column do nothing; Session, Scene, Keys and
 User still change mode. While Launch XY is on, the mode buttons, arrows and
 right-column CCs are consumed instead of reaching stock's control-change
@@ -504,15 +504,15 @@ to stock's selected-track byte `840a0534`, so stock's routing and GUI follow it.
 `<opxy/pattern_notes.hpp>` gives an extension `page()`, `set_page(page)`,
 `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`,
 `selected_track()`, `active_pattern()`, `held_pattern()` (alias of
-`active_pattern()`), `send_mode()`, `send_fader(track)`, `scene_overlay()`,
+`active_pattern()`), `send_mode()`, `send_fader(track)`, `hold_fader_track()`,
 `pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
 `key_state(column, row_up)`, `key_states(states)`, `settings_poll(now_us)` and
 `reset()`; the Launchpad extension resets the page, bank and mode to 0 at
 connect, reads all 64 pad states in one pass per frame, and calls `reset()` on
-disconnect (ending any active fader and restoring saved send levels when the
-same project and generation remain loaded). `settings_poll(now_us)` takes the
-low 32 bits of motion time in microseconds for the scene save hold timer and
-refreshes a held send fader.
+disconnect (ending any active fader and restoring a held temporary fader when
+the same project and generation remain loaded). `settings_poll(now_us)` takes
+the low 32 bits of motion time in microseconds for the 0.5 s hold timers and
+refreshes a held temporary fader.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
@@ -715,8 +715,7 @@ purple on tracks 9 to 16. Other patterns with notes are solid light blue or
 purple; empty patterns and patterns the track does not hold are dark; on a
 muted track the whole grid column is red, including the create pad and
 missing pads (a queued or playing pad pulses red). In Scene mode the used
-current scene is green, other used scenes purple and unused scenes dark; the confirm/cancel
-overlay shows green on the confirm pad and red on the cancel pad. In Keys mode root pads are
+current scene is green, other used scenes purple and unused scenes dark. In Keys mode root pads are
 light blue, other notes white, chromatic notes outside the stock Brain scale
 off, drum pads light blue (red when muted), volume slider pads dim purple
 with the current position bright purple, punch-in FX pads amber, and pads
@@ -730,11 +729,16 @@ the selected track green and the other seven dim white; in Pattern view its top
 four length pads show the active pattern's bars 1 to 4 (white, with the playing
 bar pulsing light blue; dark without an active pattern), the fifth and sixth
 send buttons are green and light blue, the seventh is the amber mixer button
-(held, it shows volume faders with dim/bright red mute pads on the bottom row)
-and the scene save button is purple on the bottom; in Scene mode the right
-column is dark; in User settings mode the right column is dark. In Scene mode
-and the scene picker, unused scenes are dark, the used current scene is green
-and other used scenes are purple.
+and the pattern select button is purple on the bottom; in Scene mode the right
+column is dark; in User settings mode the right column is dark. In Scene mode,
+unused scenes are dark, the used current scene is green and other used scenes
+are purple. Performance mode shows the bottom-left 4x3 group of 12 drum
+punch-in FX pads and the bottom-right 4x3 group of 12 instrument punch-in FX
+pads amber, pulsing while held (white while sounding); the three rows above
+are the 24 tape-track keys (track 13, MIDI 53 to 76) purple, pulsing while
+held and white while sounding; the top two rows are the FX I/FX II send rows
+for tracks 1 to 8 (lower row 30% green, top row 75% light blue). The Session
+button is amber.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

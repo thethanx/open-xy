@@ -113,7 +113,8 @@ int main() {
             "Keys did not select Keys mode");
     require(pn::mode_after(98, 127, pn::kModePatterns) == pn::kModeSettings,
             "User did not select settings mode");
-    require(pn::kScene == 96 && pn::kUser == 98 && pn::kModes == 4,
+    require(pn::kScene == 96 && pn::kUser == 98 && pn::kModes == 5 &&
+            pn::kModePerformance == 4,
             "mode constants moved");
     require(pn::mode_after(95, 0, pn::kModeKeys) == pn::kModeKeys,
             "Session release changed the mode");
@@ -205,13 +206,6 @@ int main() {
                 pn::scene_led_state(false, true) ==
                     (1u | pn::kLedSceneUsed),
                 "a used scene has the wrong LED state");
-        require(pn::scene_confirm_pad(pn::kSceneConfirmColumn, 0) &&
-                !pn::scene_confirm_pad(pn::kSceneCancelColumn, 0) &&
-                pn::scene_cancel_pad(pn::kSceneCancelColumn, 0) &&
-                !pn::scene_cancel_pad(pn::kSceneConfirmColumn, 0) &&
-                !pn::scene_confirm_pad(pn::kSceneConfirmColumn, 1) &&
-                !pn::scene_cancel_pad(pn::kSceneCancelColumn, 1),
-                "confirm/cancel pads are wrong");
     }
     require(pn::mode_after(91, 127, pn::kModePatterns) == pn::kModePatterns,
             "an arrow changed the mode");
@@ -307,7 +301,7 @@ int main() {
         require(!pn::pattern_length_bar(49, got) && !pn::pattern_length_bar(39, got),
                 "a send button acted as a length button");
         require(pn::kPatternMixerCc == 29 && pn::kPatternSend1Cc == 49 &&
-                pn::kPatternSend2Cc == 39 && pn::kSceneSaveCc == 19,
+                pn::kPatternSend2Cc == 39 && pn::kPatternSelectCc == 19,
                 "the track-column CC numbers are wrong");
     }
     // Fader buttons: send 1 (CC 49), send 2 (CC 39) and mixer (CC 29). A
@@ -324,21 +318,26 @@ int main() {
         require(pn::fader_mode_for_cc(19) == pn::kPatternSendModeOff &&
                 pn::fader_mode_for_cc(89) == pn::kPatternSendModeOff,
                 "a non-fader button selected a fader mode");
-        require(pn::fader_mode_after(pn::kPatternSendModeOff, 29, 127) == pn::kPatternSendModeVolume,
-                "mixer press did not enter volume mode");
-        require(pn::fader_mode_after(pn::kPatternSendModeVolume, 29, 0) == pn::kPatternSendModeOff,
-                "mixer release did not leave volume mode");
-        require(pn::fader_mode_after(pn::kPatternSendModeOff, 49, 127) == pn::kPatternSendModeFx1 &&
-                pn::fader_mode_after(pn::kPatternSendModeFx1, 49, 0) == pn::kPatternSendModeOff,
-                "send 1 press or release failed");
-        require(pn::fader_mode_after(pn::kPatternSendModeOff, 39, 127) == pn::kPatternSendModeFx2 &&
-                pn::fader_mode_after(pn::kPatternSendModeFx2, 39, 0) == pn::kPatternSendModeOff,
-                "send 2 press or release failed");
-        require(pn::fader_mode_after(pn::kPatternSendModeFx1, 39, 127) == pn::kPatternSendModeFx2,
-                "a second fader button did not switch mode");
-        require(pn::fader_mode_after(pn::kPatternSendModeFx1, 29, 0) == pn::kPatternSendModeFx1 &&
-                pn::fader_mode_after(pn::kPatternSendModeVolume, 49, 0) == pn::kPatternSendModeVolume,
-                "a non-matching release changed the fader mode");
+        require(pn::fader_toggle_after(pn::kPatternSendModeOff, 29) == pn::kPatternSendModeVolume,
+                "mixer tap did not open volume faders");
+        require(pn::fader_toggle_after(pn::kPatternSendModeVolume, 29) == pn::kPatternSendModeOff,
+                "mixer tap did not close volume faders");
+        require(pn::fader_toggle_after(pn::kPatternSendModeOff, 49) == pn::kPatternSendModeFx1 &&
+                pn::fader_toggle_after(pn::kPatternSendModeFx1, 49) == pn::kPatternSendModeOff,
+                "send 1 tap failed");
+        require(pn::fader_toggle_after(pn::kPatternSendModeOff, 39) == pn::kPatternSendModeFx2 &&
+                pn::fader_toggle_after(pn::kPatternSendModeFx2, 39) == pn::kPatternSendModeOff,
+                "send 2 tap failed");
+        require(pn::fader_toggle_after(pn::kPatternSendModeFx1, 39) == pn::kPatternSendModeFx2,
+                "a second fader button did not switch page");
+        require(pn::fader_toggle_after(pn::kPatternSendModeFx1, 19) == pn::kPatternSendModeFx1,
+                "pattern select changed the fader page");
+        require(pn::hold_fader_column_for_track(0) == 1 &&
+                pn::hold_fader_column_for_track(6) == 7 &&
+                pn::hold_fader_column_for_track(7) == 6 &&
+                pn::hold_fader_column_for_track(15) == 6 &&
+                pn::hold_fader_column_for_track(16) == 0xffffffffu,
+                "held fader column is wrong");
         require(pn::fader_restore_allowed(0x1000, 7, 0x1000, 7) &&
                 !pn::fader_restore_allowed(0x2000, 7, 0x1000, 7) &&
                 !pn::fader_restore_allowed(0x1000, 8, 0x1000, 7) &&
@@ -395,6 +394,69 @@ int main() {
         u32 note = 0;
         require(!pn::drum_cell(6, 0, note) && !pn::drum_cell(0, 4, note),
                 "a cell outside the drum box was taken");
+    }
+    // Performance mode: the 24 punch-in FX fill the bottom three rows in two
+    // 4x3 groups: columns 0..3 are drum effects 53..64, columns 4..7 are
+    // instrument effects 65..76, left to right and top row first.
+    {
+        bool seen[24] = {};
+        for (u32 row_up = 0; row_up < pn::kPerformanceRows; ++row_up)
+            for (u32 column = 0; column < 8; ++column) {
+                u32 note = 0;
+                require(pn::performance_cell(column, row_up, note),
+                        "a performance cell was not taken");
+                const bool instrument = column >= 4;
+                const u32 expected = (instrument ? 65u : 53u) +
+                    (pn::kPerformanceRows - 1u - row_up) * 4u +
+                    (instrument ? column - 4u : column);
+                require(note == expected, "a performance cell named the wrong note");
+                require(!seen[note - 53], "two performance pads named the same note");
+                seen[note - 53] = true;
+            }
+        for (u32 i = 0; i < 24; ++i)
+            require(seen[i], "a performance effect was missing");
+        u32 note = 0;
+        require(pn::performance_cell(0, 2, note) && note == 53 &&
+                pn::performance_cell(3, 2, note) && note == 56 &&
+                pn::performance_cell(4, 2, note) && note == 65 &&
+                pn::performance_cell(7, 2, note) && note == 68 &&
+                pn::performance_cell(0, 0, note) && note == 61 &&
+                pn::performance_cell(4, 0, note) && note == 73,
+                "performance group order is wrong");
+        require(!pn::performance_cell(0, 3, note) &&
+                !pn::performance_cell(8, 0, note),
+                "a pad outside the performance rows was taken");
+        // The three rows above the punch-in FX are tape keys MIDI 53..76,
+        // bottom row lowest, left to right.
+        for (u32 row_up = 3; row_up < 6; ++row_up)
+            for (u32 column = 0; column < 8; ++column) {
+                u32 tape_note = 0;
+                require(pn::performance_tape_cell(column, row_up, tape_note),
+                        "a tape key cell was not taken");
+                require(tape_note == 53u + (row_up - 3u) * 8u + column,
+                        "a tape key cell named the wrong note");
+                require(!pn::performance_cell(column, row_up, note),
+                        "a tape key cell was taken as a punch effect");
+            }
+        require(pn::performance_tape_cell(0, 3, note) && note == 53 &&
+                pn::performance_tape_cell(7, 3, note) && note == 60 &&
+                pn::performance_tape_cell(0, 5, note) && note == 69 &&
+                pn::performance_tape_cell(7, 5, note) && note == 76,
+                "tape key order is wrong");
+        require(!pn::performance_tape_cell(0, 2, note) &&
+                !pn::performance_tape_cell(0, 6, note),
+                "a pad outside the tape rows was taken as a tape key");
+        // The top two rows set the send level of tracks 1 to 8: lower row 30%,
+        // top row 75%.
+        i32 send_word = 0;
+        require(pn::performance_send_cell(0, 6, send_word) &&
+                send_word == 0x26666666 &&
+                pn::performance_send_cell(7, 7, send_word) &&
+                send_word == 0x60000000,
+                "performance send rows named the wrong levels");
+        require(!pn::performance_send_cell(0, 5, send_word) &&
+                !pn::performance_send_cell(0, 8, send_word),
+                "a pad outside the send rows was taken as a send");
     }
     // Punch-in FX pads are MIDI 53 to 64 in a 6-column by 2-row group at the
     // top left, row by row from the top.

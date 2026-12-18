@@ -1,8 +1,7 @@
-// The real pattern_notes.cpp fader paths on the host: CC 29 tap enters and
-// leaves volume mode without muting, sends save/refresh/restore live words,
-// a changed project generation or pointer skips restore, and reset (disconnect)
-// ends a held fader and restores its send. Stock functions and memory are
-// doubles mapped through host_stock_address.
+// The real pattern_notes.cpp paths on the host: tap-latched fader pages with
+// persistent values, held single temporary faders with restore, scene save
+// gestures, pattern select, Performance mode and the held-note Brain bypass.
+// Stock functions and memory are doubles mapped through host_stock_address.
 #include "stock.hpp"
 #include "pattern_notes.hpp"
 #include <cstdio>
@@ -14,6 +13,7 @@ namespace pattern_cc {
 static bool on = true;
 static u32 root = 0, scale_value = 0, quant = 0, order = 0;
 static bool brain_on = false;
+u32 launches;
 void ensure_settings() {}
 bool enabled() { return on; }
 void set_enabled(bool value) { on = value; }
@@ -33,19 +33,27 @@ u32 pattern_playing_bar(u32) { return 0; }
 u32 queued(u32) { return 0; }
 void queue_create(u32) {}
 void queue_length(u32, u32, u32) {}
-void control_change(u32, u32) {}
+void control_change(u32, u32) { ++launches; }
 void controller_update(u32) {}
 }
 }}
 
 extern "C" {
-opxy::u8 sdk_pattern_notes_note_on(opxy::u8*) __asm__("sdk_pattern_notes_note_on");
+opxy::u32 sdk_pattern_notes_note_on(opxy::u8*) __asm__("sdk_pattern_notes_note_on");
+opxy::u32 sdk_pattern_notes_note_off(opxy::u8*) __asm__("sdk_pattern_notes_note_off");
 opxy::u32 sdk_pattern_notes_send_mode() __asm__("sdk_pattern_notes_send_mode");
 opxy::u32 sdk_pattern_notes_send_fader(opxy::u32) __asm__("sdk_pattern_notes_send_fader");
+opxy::u32 sdk_pattern_notes_hold_fader_track() __asm__("sdk_pattern_notes_hold_fader_track");
+opxy::u32 sdk_pattern_notes_active_pattern() __asm__("sdk_pattern_notes_active_pattern");
+opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
+opxy::u32 sdk_pattern_notes_key_state(opxy::u32, opxy::u32)
+    __asm__("sdk_pattern_notes_key_state");
 void sdk_pattern_notes_settings_poll(opxy::u32) __asm__("sdk_pattern_notes_settings_poll");
 void sdk_pattern_notes_control_change_hook(opxy::u8*)
     __asm__("sdk_pattern_notes_control_change_hook");
 void sdk_pattern_notes_reset() __asm__("sdk_pattern_notes_reset");
+opxy::u32 sdk_pattern_notes_brain_start(opxy::u32, opxy::u32, const void*)
+    __asm__("sdk_pattern_notes_brain_start");
 }
 
 namespace {
@@ -54,11 +62,15 @@ using namespace opxy::platform;
 namespace pn = opxy::platform::pattern_notes;
 const u32 kProjectAt = 0xa0000000;
 const u32 kParameters = 0x86bd027c + 0x4080;
+const u32 kNoteControllerAt = 0x860c6adc, kNoteMapAt = 0x86bda258;
 u32 project_word = kProjectAt, loading, generation = 1;
 u8 selected = 0;
-u8 project_bytes[0x300];
+u8 project_bytes[0x1000];
+u8 note_map[8 * 128];
+u8 note_controller[0x3100];
 i32 live_word[pattern_cc::kTracks][58], stored_word[pattern_cc::kTracks][58];
-u32 live_sets, stored_sets, mute_sets, passed_cc, last_stored_index;
+u32 live_sets, stored_sets, mute_sets, passed_cc, dirty_marks, last_stored_index;
+u8 last_on_note, last_on_velocity;
 
 void require_at(bool ok, int line) {
     if (!ok) { std::fprintf(stderr, "line %d\n", line); std::abort(); }
@@ -79,35 +91,72 @@ void stock_stored_set(u32 project, u32 track, u32 index, i32 value) {
 }
 void stock_mute(u32 controller, u32 track, u32 flags) {
     require(controller == 0x860c6adc && track < pattern_cc::kTracks);
-    ++mute_sets;
     (void)flags;
+    ++mute_sets;
 }
 void stock_cc_pass(const void*) { ++passed_cc; }
+void stock_dirty() { ++dirty_marks; }
+u32 stock_engine(u32) { return 0; }
+u32 stock_drum(u32) { return 0; }
+u32 stock_brain_map(u32, u32 note, const void*) { return (note + 1u) & 0xffu; }
 
 void cc(u8 number, u8 value) {
     u8 record[3] = {0xb0, number, value};
     sdk_pattern_notes_control_change_hook(record);
 }
-void pad(u8 note) {
+void tap_cc(u8 number) { cc(number, 127); cc(number, 0); }
+u32 pad(u8 note) {
     u8 record[0x14] = {};
     record[0] = 0x90;
     record[1] = note;
     record[2] = 127;
-    sdk_pattern_notes_note_on(record);
+    last_on_note = record[1];
+    last_on_velocity = record[2];
+    const u32 track = sdk_pattern_notes_note_on(record);
+    last_on_note = record[1];
+    last_on_velocity = record[2];
+    if (record[2] == 0) {
+        // Stock's note-on handler takes its release path for a silenced press.
+        record[0] = 0x90;
+        sdk_pattern_notes_note_off(record);
+    }
+    return track;
+}
+u32 release_pad(u8 note) {
+    u8 record[0x14] = {};
+    record[0] = 0x80;
+    record[1] = note;
+    record[2] = 0;
+    const u32 track = sdk_pattern_notes_note_off(record);
+    require(record[1] != note || track == pn::kPunchInTrack);
+    return track;
+}
+void hold_button(u8 number) {
+    cc(number, 127);
+    sdk_pattern_notes_settings_poll(1000);
+    sdk_pattern_notes_settings_poll(501000);
 }
 void reset_memory() {
+    sdk_pattern_notes_reset();
     project_word = kProjectAt;
     loading = 0;
     generation = 1;
     selected = 0;
     std::memset(project_bytes, 0, sizeof project_bytes);
+    std::memset(note_map, 0, sizeof note_map);
+    std::memset(note_controller, 0, sizeof note_controller);
     for (u32 track = 0; track < pattern_cc::kTracks; ++track)
         for (u32 index = 0; index < 58; ++index) {
             live_word[track][index] = static_cast<i32>(0x10000000u + track * 0x100u + index);
             stored_word[track][index] = live_word[track][index];
         }
-    live_sets = stored_sets = mute_sets = passed_cc = last_stored_index = 0;
+    live_sets = stored_sets = mute_sets = passed_cc = dirty_marks = last_stored_index = 0;
+    pattern_cc::launches = 0;
     sdk_pattern_notes_reset();
+    cc(pn::kSession, 127);
+    cc(pn::kSession, 0);
+    sdk_pattern_notes_reset();
+    sdk_pattern_notes_settings_poll(0);
 }
 }
 
@@ -120,10 +169,18 @@ Address opxy::platform::host_stock_address(Address address) {
         return reinterpret_cast<Address>(live_word) + (address - kParameters);
     if (address >= kProjectAt && address < kProjectAt + sizeof project_bytes)
         return reinterpret_cast<Address>(project_bytes) + (address - kProjectAt);
+    if (address >= kNoteMapAt && address < kNoteMapAt + sizeof note_map)
+        return reinterpret_cast<Address>(note_map) + (address - kNoteMapAt);
+    if (address >= kNoteControllerAt && address < kNoteControllerAt + sizeof note_controller)
+        return reinterpret_cast<Address>(note_controller) + (address - kNoteControllerAt);
     if (address == 0x8d5acea8) return reinterpret_cast<Address>(&stock_live_set);
     if (address == 0x8d5acf28) return reinterpret_cast<Address>(&stock_stored_set);
     if (address == 0x8d5934fc) return reinterpret_cast<Address>(&stock_mute);
     if (address == 0x8d58e708) return reinterpret_cast<Address>(&stock_cc_pass);
+    if (address == 0x8d585ee8) return reinterpret_cast<Address>(&stock_dirty);
+    if (address == 0x8d58781c) return reinterpret_cast<Address>(&stock_engine);
+    if (address == 0x8d5b79f0) return reinterpret_cast<Address>(&stock_drum);
+    if (address == 0x8d58c250) return reinterpret_cast<Address>(&stock_brain_map);
     std::abort();
 }
 
@@ -131,68 +188,204 @@ int main() {
     reset_memory();
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
 
-    // A mixer tap enters volume mode on press and leaves it on release. It
-    // consumes both messages, reaches no mute setter and no stock CC handler.
-    cc(pn::kPatternMixerCc, 127);
+    // A tap on the mixer opens the latched volume faders and a second tap
+    // closes them. Values sent while open are stored and persist on close.
+    reset_memory();
+    tap_cc(pn::kPatternMixerCc);
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeVolume);
-    cc(pn::kPatternMixerCc, 0);
-    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
-    require(mute_sets == 0 && passed_cc == 0 && live_sets == 0);
-
-    // Holding the mixer turns a grid pad into track volume (parameter 41) and
-    // does not mute. Note 51 is column 0, row_up 4 (-15 dB).
-    cc(pn::kPatternMixerCc, 127);
-    pad(51);
+    pad(51);  // column 0, row_up 4 (-15 dB)
     require(stored_sets == 1 && last_stored_index == 41 && mute_sets == 0);
     require(stored_word[0][41] == pn::pattern_volume_level_word(4));
-    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeVolume);
-    cc(pn::kPatternMixerCc, 0);
+    tap_cc(pn::kPatternMixerCc);
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
+    require(stored_word[0][41] == pn::pattern_volume_level_word(4));
+    require(live_word[0][41] == stored_word[0][41]);
+    // Tapping pattern select closes a latched page immediately.
+    tap_cc(pn::kPatternSend1Cc);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeFx1);
+    pad(51);  // row_up 4 on track 0 FX I
+    require(stored_sets == 2 && last_stored_index == 22);
+    require(stored_word[0][22] == pn::pattern_send_level_word(4));
+    cc(pn::kPatternSelectCc, 127);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
+    cc(pn::kPatternSelectCc, 0);
+    require(stored_word[0][22] == pn::pattern_send_level_word(4));
+    // A different send/mixer tap switches the open page.
+    tap_cc(pn::kPatternSend1Cc);
+    tap_cc(pn::kPatternSend2Cc);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeFx2);
+    tap_cc(pn::kPatternSend2Cc);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
+    require(passed_cc == 0 && pattern_cc::launches == 0);
 
-    // Send 1 saves all tracks' live words, a pad writes row 4 to track 0, and
-    // settings_poll reapplies the target after stock's bar reload resets the
-    // live word. Releasing restores the saved live word; stored words stay.
+    // Holding send 1 shows a single temporary fader for the active track on
+    // the column directly right of its track column. It changes the live word,
+    // refreshes it after stock's bar reload, and restores it on release.
     reset_memory();
     const i32 saved = live_word[0][22];
-    cc(pn::kPatternSend1Cc, 127);
+    hold_button(pn::kPatternSend1Cc);
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeFx1);
-    pad(51);
+    require(sdk_pattern_notes_hold_fader_track() == 0);
+    pad(51);  // column 0: not the held fader column
+    require(live_word[0][22] == saved && live_sets == 0);
+    pad(52);  // column 1 (right of track 1), row_up 4
     require(sdk_pattern_notes_send_fader(0) == 4);
     require(live_word[0][22] == pn::pattern_send_level_word(4));
-    require(stored_word[0][22] == saved);
+    require(stored_word[0][22] == saved && stored_sets == 0);
+    require(sdk_pattern_notes_send_fader(1) == 0xffffffffu);
     live_word[0][22] = saved;  // stock's per-bar reload
-    sdk_pattern_notes_settings_poll(0);
+    sdk_pattern_notes_settings_poll(502000);
     require(live_word[0][22] == pn::pattern_send_level_word(4));
-    require(live_sets == 2 && stored_sets == 0);
     cc(pn::kPatternSend1Cc, 0);
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
+    require(sdk_pattern_notes_hold_fader_track() == 0xffffffffu);
     require(live_word[0][22] == saved && stored_word[0][22] == saved);
-    require(live_sets == 3);
+
+    // Holding the mixer shows a temporary volume fader and mute pad for the
+    // active track; volume restores on release and the mute toggle persists.
+    reset_memory();
+    const i32 saved_volume = live_word[0][41];
+    hold_button(pn::kPatternMixerCc);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeVolume);
+    pad(52);  // column 1, row_up 4
+    require(live_word[0][41] == pn::pattern_volume_level_word(4));
+    require(stored_word[0][41] == saved_volume);
+    pad(12);  // column 1, bottom row: mute pad
+    require(mute_sets == 1);
+    cc(pn::kPatternMixerCc, 0);
+    require(live_word[0][41] == saved_volume && mute_sets == 1);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
 
     // A same-buffer project reload bumps the generation: polling ends the
-    // fader without restoring old saved words into the new project.
+    // held fader without restoring old saved words into the new project.
     reset_memory();
-    cc(pn::kPatternSend1Cc, 127);
-    pad(51);
-    live_word[0][22] = pn::pattern_send_level_word(4);
-    const u32 before = live_sets;
+    const i32 before_reload = live_word[0][22];
+    hold_button(pn::kPatternSend1Cc);
+    pad(52);
+    const i32 target = pn::pattern_send_level_word(4);
+    const u32 before_live = live_sets;
     ++generation;
-    sdk_pattern_notes_settings_poll(0);
+    sdk_pattern_notes_settings_poll(503000);
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
-    require(live_sets == before);
-    require(live_word[0][22] == pn::pattern_send_level_word(4));
-    require(stored_word[0][22] == saved);
+    require(live_sets == before_live);
+    require(live_word[0][22] == target && stored_word[0][22] == before_reload);
 
-    // Disconnect reset while a send is held restores the saved live word.
+    // Disconnect reset while a temporary fader is held restores the saved word.
     reset_memory();
-    cc(pn::kPatternSend1Cc, 127);
-    pad(51);
-    live_word[0][22] = pn::pattern_send_level_word(4);
-    const u32 before_reset = live_sets;
+    const i32 saved_reset = live_word[0][22];
+    hold_button(pn::kPatternSend1Cc);
+    pad(52);
     sdk_pattern_notes_reset();
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
-    require(live_word[0][22] == saved && stored_word[0][22] == saved);
-    require(live_sets == before_reset + 1);
+    require(live_word[0][22] == saved_reset && stored_word[0][22] == saved_reset);
+
+    // Scene button hold: tapping an empty scene saves the active scene there;
+    // holding Scene and tapping Session saves it to the next empty slot.
+    reset_memory();
+    project_bytes[6] = 0;
+    project_bytes[0x98 + 1] = 7;
+    cc(pn::kScene, 127);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeScenes);
+    pad(11);  // descending bottom-left: scene 56
+    require(project_bytes[0x98 + 56 * 33 + 0x20] == 1);
+    require(project_bytes[0x98 + 56 * 33 + 1] == 7);
+    cc(pn::kScene, 0);
+    // Hold Scene, tap Session: saves the current scene to lowest free slot 1.
+    cc(pn::kScene, 127);
+    cc(pn::kSession, 127);
+    require(project_bytes[0x98 + 1 * 33 + 0x20] == 1);
+    require(project_bytes[0x98 + 1 * 33 + 1] == 7);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeScenes);
+    cc(pn::kSession, 0);
+    cc(pn::kScene, 0);
+
+    // Pattern select: holding the purple CC 19 and tapping a pattern selects
+    // it for the bars without launching it; a normal tap still launches.
+    reset_memory();
+    require(sdk_pattern_notes_active_pattern() == 1);
+    cc(pn::kPatternSelectCc, 127);
+    pad(71);  // track 1, pattern 2 (page 0, row 1)
+    require(pattern_cc::launches == 0);
+    require(sdk_pattern_notes_active_pattern() == 2);
+    cc(pn::kPatternSelectCc, 0);
+    pad(71);
+    require(pattern_cc::launches == 1);
+    require(sdk_pattern_notes_active_pattern() == 2);
+
+    // Holding Session for 0.5 s opens Performance mode; the bottom three rows
+    // hold the 24 punch-in FX and pressing one triggers it on track 9.
+    reset_memory();
+    cc(pn::kSession, 127);
+    sdk_pattern_notes_settings_poll(1000);
+    sdk_pattern_notes_settings_poll(501000);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePerformance);
+    cc(pn::kSession, 0);
+    require(sdk_pattern_notes_key_state(0, 2) == (1u | 16u));
+    require(sdk_pattern_notes_key_state(3, 2) == (1u | 16u));
+    require(sdk_pattern_notes_key_state(4, 2) == (1u | 16u));
+    require(sdk_pattern_notes_key_state(0, 3) ==
+            (1u | opxy::pattern_notes::kLedPerformanceTape));
+    require(sdk_pattern_notes_key_state(7, 5) ==
+            (1u | opxy::pattern_notes::kLedPerformanceTape));
+    require(sdk_pattern_notes_key_state(0, 6) ==
+            (1u | opxy::pattern_notes::kLedPerformanceSendLow));
+    require(sdk_pattern_notes_key_state(7, 7) ==
+            (1u | opxy::pattern_notes::kLedPerformanceSendHigh));
+    require(pad(31) == pn::kPunchInTrack && last_on_velocity == 127 &&
+            last_on_note == 53);  // bottom-left drum group, top row
+    require((sdk_pattern_notes_key_state(0, 2) & 4u) != 0);
+    require(release_pad(31) == pn::kPunchInTrack);
+    require((sdk_pattern_notes_key_state(0, 2) & 4u) == 0);
+    // Tape keys play on track 13 (track 14) with velocity and keep their note
+    // through the Brain map. Bottom-left is MIDI 53.
+    require(pad(41) == pn::kTapeTrack && last_on_note == 53 &&
+            last_on_velocity == 127);
+    require((sdk_pattern_notes_key_state(0, 3) & 4u) != 0);
+    require(sdk_pattern_notes_brain_start(pn::kTapeTrack, 53, nullptr) == 53);
+    require(release_pad(41) == pn::kTapeTrack);
+    require(sdk_pattern_notes_brain_start(pn::kTapeTrack, 53, nullptr) == 54);
+    require(pad(68) == pn::kTapeTrack && last_on_note == 76 &&
+            last_on_velocity == 127);  // top-right tape key
+    require(release_pad(68) == pn::kTapeTrack);
+    // Send rows: lower top row (row_up 6) sets tracks 1 to 8 to 30%, top row
+    // (row_up 7) to 75%, on both FX I and FX II; the press plays no note.
+    require(pad(71) == 0 && last_on_velocity == 0);
+    // row_up 6, column 0: track 1, 30%
+    require(stored_word[0][22] == 0x26666666 &&
+            stored_word[0][23] == 0x26666666);
+    require(pad(88) == 0 && last_on_velocity == 0);
+    // row_up 7, column 7: track 8, 75%
+    require(stored_word[7][22] == 0x60000000 &&
+            stored_word[7][23] == 0x60000000);
+    require(stored_sets == 4);
+
+    // Stuck-note guard: a Launchpad Keys note keeps its mapped pitch through
+    // stock's Brain map (start and per-tick remap) so its release matches;
+    // other notes still take the stock map.
+    reset_memory();
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
+    require(pad(81) == 0);  // top-left chromatic: MIDI 83, track 1
+    require(sdk_pattern_notes_brain_start(0, 83, nullptr) == 83);
+    require(sdk_pattern_notes_brain_start(0, 60, nullptr) == 61);
+    release_pad(81);
+    require(sdk_pattern_notes_brain_start(0, 83, nullptr) == 84);
+    // Two pads that map to the same pitch share one note: the first release
+    // is suppressed and the last release maps the held note back.
+    tap_cc(pn::kKeys);
+    require(pad(21) == 0);  // column 0, row_up 1: MIDI 53
+    require(pad(16) == 0);  // column 5, row_up 0: MIDI 53 (same pitch)
+    {
+        u8 record[0x14] = {};
+        record[0] = 0x80;
+        record[1] = 21;
+        require(sdk_pattern_notes_note_off(record) == 0);
+        require(record[1] != 53);
+        record[0] = 0x80;
+        record[1] = 16;
+        require(sdk_pattern_notes_note_off(record) == 0);
+        require(record[1] == 53);
+    }
 
     std::puts("ok");
     return 0;
