@@ -94,12 +94,15 @@ enum SceneOrder { kSceneDescending = 0, kSceneAscending = 1, kSceneOrderChoices 
 inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
 
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
-// selected division. Off, MIDI behaves as stock. Default on, 1/32 note.
+// selected division. Scene selection has its own launch quantization. Off, MIDI
+// behaves as stock. Default on, 1/32 note for both.
 void ensure_settings();
 bool enabled();
 void set_enabled(bool on);
 u32 quantization();
 void set_quantization(u32 value);
+u32 scene_quantization();
+void set_scene_quantization(u32 value);
 u32 root_note();
 void set_root_note(u32 value);
 u32 scale();
@@ -131,8 +134,12 @@ void queue_length(u32 track, u32 pattern, u32 bars);
 // A control change arrived (MIDI task). Queues a launch and returns at once.
 void control_change(u32 number, u32 value);
 
-// One controller update (controller path). Schedules and pastes launches whose
-// quantization boundary arrived.
+// A scene pad was pressed (MIDI task). Queues selecting that scene; the
+// controller update applies the scene launch quantization.
+void queue_scene(u32 scene);
+
+// One controller update (controller path). Schedules and pastes launches and
+// scene selections whose quantization boundary arrived.
 void controller_update(u32 controller);
 
 }}}

@@ -11,17 +11,21 @@
 // (CC 49/39) are FX I/II send buttons; seventh (CC 29) is the amber mixer
 // button; bottom (CC 19, purple) is the pattern select hold modifier. A tap on
 // a send or mixer button latches its fader page with persistent values; a hold
-// shows one temporary fader beside the active track. A pad below the track's
-// last pattern creates and launches the next. Scene mode (CC 96, purple) shows
-// all 64 scenes; only used scenes are lit, and holding Scene while tapping an
-// empty scene or Session saves the active scene there or to the next empty
-// scene. Keys mode (CC 97) maps an isomorphic grid, with per-track octave and a
-// volume slider on drum tracks. User (CC 98) selects settings: root, scale,
-// Brain, quantization, enable and scene order. Holding Session 0.5 s opens
-// Performance mode with the 24 punch-in effects in the bottom three rows.
-// A mute affects the whole track and survives pattern changes; the column
-// shows red. With Launch XY off, controls pass to stock except User can still
-// open settings to enable Launch XY.
+// turns every track column into a temporary fader and restores the live values
+// on release. A pad below the track's last pattern creates and launches the
+// next. Scene mode (CC 96, purple) shows all 64 scenes; only used scenes are
+// lit, and holding Scene while tapping an empty scene or Session saves the
+// active scene there or to the next empty scene; releasing Scene after a save
+// returns to Pattern view. Holding Scene 0.5 s in Scene mode shows used scenes
+// red and pulsing; a pad press deletes that scene, and pressing Scene again or
+// another mode button leaves delete view. Keys mode (CC 97) maps an isomorphic
+// grid, with per-track octave and a volume slider on drum tracks. User (CC 98)
+// selects settings: root, scale, Brain, launch quantization, scene launch
+// quantization, enable and scene order. Pressing Session while already in
+// Pattern view opens Performance mode with the 24 punch-in effects in the
+// bottom three rows. A mute affects the whole track and survives pattern
+// changes; the column shows red. With Launch XY off, controls pass to stock
+// except User can still open settings to enable Launch XY.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 const u32 kPages = 2, kRowsPerPage = 8;
@@ -58,14 +62,6 @@ inline u32 fader_toggle_after(u32 current, u32 number) {
     const u32 mode = fader_mode_for_cc(number);
     if (!mode) return current;
     return current == mode ? kPatternSendModeOff : mode;
-}
-// The grid column of the single temporary fader for a held send/mixer button:
-// directly right of the active track's column, or directly left for tracks 8
-// and 16 (column 7). 0xffffffff for an out-of-range track.
-inline u32 hold_fader_column_for_track(u32 track) {
-    if (track >= pattern_cc::kTracks) return 0xffffffffu;
-    const u32 column = track % 8u;
-    return column == 7u ? 6u : column + 1u;
 }
 inline bool fader_restore_allowed(u32 current_project, u32 current_generation,
                                    u32 saved_project, u32 saved_generation) {
@@ -132,6 +128,8 @@ using opxy::pattern_notes::kLedOutOfScale;
 using opxy::pattern_notes::kLedSceneCurrent;
 using opxy::pattern_notes::kLedSceneUsed;
 using opxy::pattern_notes::kLedSceneOrder;
+using opxy::pattern_notes::kLedSceneQuant;
+using opxy::pattern_notes::kLedSceneDelete;
 using opxy::pattern_notes::kSceneUiScenes;
 const u32 kModes = 5;
 
@@ -190,7 +188,7 @@ inline u32 bank_after(u32 number, u32 value, u32 current) {
 }
 inline u32 mode_after(u32 number, u32 value, u32 current) {
     if (!value) return current;
-    if (number == kSession) return kModePatterns;
+    if (number == kSession) return current == kModePatterns ? kModePerformance : kModePatterns;
     if (number == kScene) return kModeScenes;
     if (number == kKeys) return kModeKeys;
     if (number == kUser) return kModeSettings;
@@ -221,7 +219,15 @@ inline i32 octave_after(u32 number, u32 value, i32 current) {
 const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
 
 const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
-const u32 kSettingsQuantRow = 2;
+// The bottom three rows are four 2x3 page-setting groups. Group 0 (columns 0
+// and 1) holds the current page settings; the other three groups stay free for
+// future page settings. Launch quantization is left, scene launch quantization
+// is directly below it, and scene order is next to scene launch quantization.
+const u32 kSettingsGroupColumns = 2, kSettingsGroupRows = 3, kSettingsGroups = 4;
+const u32 kSettingsLaunchQuantColumn = 0, kSettingsLaunchQuantRow = 2;
+const u32 kSettingsSceneQuantColumn = 0, kSettingsSceneQuantRow = 1;
+const u32 kSettingsSceneOrderColumn = 1, kSettingsSceneOrderRow = 1;
+const u32 kSettingsEnableColumn = 0, kSettingsEnableRow = 0;
 inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
     if (row_up == 6 && column < 7) {
         static const u8 white[7] = {0, 2, 4, 5, 7, 9, 11};
@@ -252,16 +258,17 @@ inline bool settings_scale_cell(u32 column, u32 row_up, u32& scale) {
     scale = modes[column];
     return true;
 }
-inline bool settings_quant_cell(u32 column, u32 row_up, u32& quantization) {
-    if (row_up != kSettingsQuantRow || column >= pattern_cc::kQuantizationChoices) return false;
-    quantization = column;
-    return true;
+inline bool settings_quant_cell(u32 column, u32 row_up) {
+    return column == kSettingsLaunchQuantColumn && row_up == kSettingsLaunchQuantRow;
+}
+inline bool settings_scene_quant_cell(u32 column, u32 row_up) {
+    return column == kSettingsSceneQuantColumn && row_up == kSettingsSceneQuantRow;
 }
 inline bool settings_enable_cell(u32 column, u32 row_up) {
-    return column == 0 && row_up == 0;
+    return column == kSettingsEnableColumn && row_up == kSettingsEnableRow;
 }
 inline bool settings_scene_order_cell(u32 column, u32 row_up) {
-    return column == 1 && row_up == 0;
+    return column == kSettingsSceneOrderColumn && row_up == kSettingsSceneOrderRow;
 }
 inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mask, u32& mode) {
     if (parent_root >= 12 || key >= 12 || family >= 2) return false;

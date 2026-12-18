@@ -11,15 +11,19 @@
 // 4), the fifth and sixth are the FX I and FX II send buttons, the seventh is
 // the amber mixer button, and the bottom purple button (CC 19) is the pattern
 // select modifier. A tap on a send or mixer button latches that fader page with
-// persistent values; holding one shows a temporary single fader for the active
-// track next to its column. Scene mode turns all 64 pads into scenes 1 to 64;
-// only used scenes are lit. Holding Scene and tapping an empty scene saves the
-// active scene there; holding Scene and tapping Session saves it to the next
-// empty scene. Performance mode shows the 24 punch-in effects in the bottom
-// three rows: 12 drum effects bottom-left and 12 instrument effects bottom-right.
-// The next three rows play the 24 tape-track keys (track 14, zero-based 13),
-// and the top two rows set the send levels of tracks 1 to 8 (lower row 30%,
-// top row 75%).
+// persistent values; holding one turns every track column into a temporary
+// fader and restores the previous live values on release. Scene mode turns all
+// 64 pads into scenes 1 to 64; only used scenes are lit. Holding Scene and
+// tapping an empty scene saves the active scene there; holding Scene and
+// tapping Session saves it to the next empty scene. Releasing Scene after a
+// save returns to Pattern view. Holding Scene 0.5 s in Scene mode turns used
+// scenes red and pulsing; a pad press deletes that scene, and pressing Scene
+// again or another mode button leaves delete view. Performance mode opens when
+// Session is pressed in Pattern view, and shows the 24 punch-in effects in the
+// bottom three rows: 12 drum effects bottom-left and 12 instrument effects
+// bottom-right. The next three rows play the 24 tape-track keys (track 14,
+// zero-based 13), and the top two rows set the send levels of tracks 1 to 8
+// (lower row 30%, top row 75%).
 namespace opxy { namespace pattern_notes {
 
 // Mode values for mode() and set_mode().
@@ -35,7 +39,8 @@ const u32 kLedOutOfScale = 32768;
 const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048,
           kLedQuant = 4096, kLedBrain = 8192, kLedEnable = 16384;
 const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072,
-          kLedSceneOrder = 262144;
+          kLedSceneOrder = 262144, kLedSceneQuant = 4194304,
+          kLedSceneDelete = 8388608;
 // Performance mode pad role bits in key_state().
 const u32 kLedPerformanceTape = 524288,
           kLedPerformanceSendLow = 1048576,
@@ -56,7 +61,7 @@ void set_track_bank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
 
 // 0 is Pattern view (Session), 1 is Keys mode (Keys), 2 is Scene mode (Drums
 // button, purple scene button), 3 is the User pad settings mode (User) and 4
-// is Performance mode (hold Session for 0.5 s).
+// is Performance mode (Session pressed while already in Pattern view).
 u32 mode() __asm__("sdk_pattern_notes_mode");
 void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
 
@@ -68,29 +73,28 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // Pattern view LED data. The active pattern as track * 16 + pattern + 1, or 0
 // when unavailable: the pattern selected with the purple button or last
 // triggered from the pad, or else the current pattern of stock's selected
-// track. A pattern's length in bars (1..4), or 0 for an invalid track or
-// pattern. The active bar (1..4) of the track's current pattern while playing,
-// or 0 while stopped or unavailable.
+// track. selected_pattern() returns the same value only while the pattern was
+// chosen with the purple pattern select button, so its pad can show purple.
+// A pattern's length in bars (1..4), or 0 for an invalid track or pattern. The
+// active bar (1..4) of the track's current pattern while playing, or 0 while
+// stopped or unavailable.
 u32 active_pattern() __asm__("sdk_pattern_notes_active_pattern");
+u32 selected_pattern() __asm__("sdk_pattern_notes_selected_pattern");
 // Compatibility alias for active_pattern().
 u32 held_pattern() __asm__("sdk_pattern_notes_held_pattern");
 u32 pattern_bars(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_bars");
 u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_bar");
 // Pattern view fader state. send_mode is kSendModeOff, kSendModeFx1,
 // kSendModeFx2 or kSendModeVolume; a latched (tapped) page stays until closed
-// and its values persist, while a held fader button shows one temporary fader
-// and restores its previous live value on release. send_fader(track) is the
-// track's current level as a fader row, or 0xffffffff when unavailable. Send
-// faders use rows 0 (bottom, off) to 7 (top, 100%). Volume faders use rows 1
-// (-60 dB, seventh row from the top) to 7 (top, maximum volume), with row 5
-// the third row from the top at 0 dB; row 0 (bottom) is the mute pad and is
-// not returned as a level.
+// and its values persist, while a held fader button turns every track column
+// into a temporary fader and restores the previous live values on release.
+// send_fader(track) is the track's current level as a fader row, or 0xffffffff
+// when unavailable. Send faders use rows 0 (bottom, off) to 7 (top, 100%).
+// Volume faders use rows 1 (-60 dB, seventh row from the top) to 7 (top,
+// maximum volume), with row 5 the third row from the top at 0 dB; row 0
+// (bottom) is the mute pad and is not returned as a level.
 u32 send_mode() __asm__("sdk_pattern_notes_send_mode");
 u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
-// While a send or mixer button is held, the active track 0..15 whose single
-// temporary fader is shown on the column directly right of its track column
-// (directly left for tracks 8 and 16), or 0xffffffff when no button is held.
-u32 hold_fader_track() __asm__("sdk_pattern_notes_hold_fader_track");
 
 // Pad LED state for a pad at column 0..7 and row_up 0..7 (0 bottom). Keys
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
@@ -105,9 +109,10 @@ u32 hold_fader_track() __asm__("sdk_pattern_notes_hold_fader_track");
 // kLedPerformanceSendHigh (top row, 75%). User settings mode: bit 9 = white piano key, bit 10 = black piano key,
 // bit 11 = scale pad, bit 12 = quantization pad, bit 13 = Brain pad, bit 14 =
 // enable pad; bit 1 marks the selected or enabled pad; bit 18 = scene order pad
-// (bit 1 marks ascending). Scene mode: 0 for an unused scene; otherwise bit 0
-// is set, bit 16 = current scene, bit 17 = used/saved scene. Other pads are
-// dark.
+// (bit 1 marks ascending); bit 22 = scene launch quantization button (bit 1
+// marks a non-off choice). Scene mode: 0 for an unused scene; otherwise bit 0
+// is set, bit 16 = current scene, bit 17 = used/saved scene, and bit 23 marks
+// delete view (used scenes show red and pulsing). Other pads are dark.
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 // Fills all 64 pad states in one pass (index row_up * 8 + column). Use this
 // instead of 64 key_state calls when redrawing a frame.
@@ -116,7 +121,7 @@ void key_states(u32* states) __asm__("sdk_pattern_notes_key_states");
 // Call once per update (for example from motion with the low 32 bits of
 // motion time in microseconds): applies a queued User pad setting change,
 // saves it, shows the stock popup, and advances the button hold timers for the
-// send/mixer buttons and the Session Performance hold.
+// send/mixer buttons and the Scene delete view.
 void settings_poll(u32 now_us = 0) __asm__("sdk_pattern_notes_settings_poll");
 
 // Reset page, bank, held notes and faders (restoring a held temporary fader

@@ -39,6 +39,8 @@ const u32 kMute = 0x8d5934fc;
 const u32 kController = 0x860c6adc;
 const u32 kPatternLength = 0x8d586800, kPosition = 0x8d592a94;
 const u32 kTicks96 = 0x86bd0080, kPlaying = 0x860c9b39;
+const u32 kSceneSelect = 0x8d5857ac, kSceneRefresh = 0x8d597ad0;
+const u32 kSceneRefreshTracks = 0x8d55adf0, kSceneDirty = 0x8d584284;
 
 // Stock's own preference file API, as the input monitor uses it.
 const u32 kOpen = 0x8fed0348, kRead = 0x8fed05bc, kWrite = 0x8fed0780, kClose = 0x8fed00ae;
@@ -46,7 +48,7 @@ const char kSettingsPath[] = "user/launchpad.cfg";
 
 // The MIDI task is the only producer of the ring and the controller path the
 // only consumer. Each slot is written fully before the head moves.
-enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength };
+enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength, kOpScene };
 const u32 kQueueSize = 32;
 struct Queued {
     u8 track, index, playing, quantization;
@@ -64,6 +66,12 @@ struct Pending {
 };
 enum PendingMode { kImmediate = 0, kTimed = 1, kPatternEnd = 2 };
 Pending pending[kTracks];
+struct PendingScene {
+    u8 active, scene, mode, armed;
+    u32 target;
+    i32 last_position;
+};
+PendingScene pending_scene;
 u32 pending_project;
 
 volatile bool settings_loaded;
@@ -73,6 +81,7 @@ volatile u8 launch_root = 0;          // default: C
 volatile u8 launch_scale = kScaleChromatic;
 volatile u8 launch_brain = 0;         // default: off
 volatile u8 launch_scene_order = kSceneDescending;  // default: scene 1 top-left
+volatile u8 launch_scene_quantization = kQuant32;  // default: 1/32 note
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
@@ -80,16 +89,16 @@ u32 count(u32 project, u32 track) { return word(block(project, track) + kPattern
 bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
 
 u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain,
-                  u8 scene_order = 0) {
+                  u8 scene_order = 0, u8 scene_quantization = 0) {
     return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^
                            (scale * 43u) ^ (brain * 59u) ^
-                           (scene_order * 61u) ^ 0x5au);
+                           (scene_order * 61u) ^ (scene_quantization * 67u) ^ 0x5au);
 }
 
 void load_settings() {
     if (settings_loaded) return;
     settings_loaded = true;
-    u8 bytes[12];
+    u8 bytes[13];
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
     if (!file) return;
     const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
@@ -100,6 +109,7 @@ void load_settings() {
         if (bytes[7] != check) return;
         launch_enabled = bytes[5];
         launch_quantization = static_cast<u8>(bytes[6] + 1u);
+        launch_scene_quantization = kQuant32;
         return;
     }
     if (bytes[4] == 2 && got >= 10 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -110,6 +120,7 @@ void load_settings() {
         launch_brain = (bytes[7] == 12 || bytes[8] == kScaleBrain) ? 1 : 0;
         launch_root = bytes[7] == 12 ? 0 : bytes[7];
         launch_scale = bytes[8] == kScaleBrain ? kScaleChromatic : bytes[8];
+        launch_scene_quantization = kQuant32;
         return;
     }
     if (bytes[4] == 4 && got >= 12 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -122,6 +133,20 @@ void load_settings() {
         launch_scale = bytes[8];
         launch_brain = bytes[9];
         launch_scene_order = bytes[10];
+        launch_scene_quantization = kQuant32;
+        return;
+    }
+    if (bytes[4] == 5 && got >= 13 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
+        valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
+        valid_scene_order(bytes[10]) && valid_quantization(bytes[11])) {
+        if (bytes[12] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11])) return;
+        launch_enabled = bytes[5];
+        launch_quantization = bytes[6];
+        launch_root = bytes[7];
+        launch_scale = bytes[8];
+        launch_brain = bytes[9];
+        launch_scene_order = bytes[10];
+        launch_scene_quantization = bytes[11];
         return;
     }
     if (bytes[4] != 3 || got < 11 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
@@ -132,12 +157,14 @@ void load_settings() {
     launch_root = bytes[7];
     launch_scale = bytes[8];
     launch_brain = bytes[9];
+    launch_scene_quantization = kQuant32;
 }
 
 void save_settings() {
-    u8 bytes[12] = {'O', 'X', 'L', 'P', 4, launch_enabled, launch_quantization,
-                    launch_root, launch_scale, launch_brain, launch_scene_order, 0};
-    bytes[11] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10]);
+    u8 bytes[13] = {'O', 'X', 'L', 'P', 5, launch_enabled, launch_quantization,
+                    launch_root, launch_scale, launch_brain, launch_scene_order,
+                    launch_scene_quantization, 0};
+    bytes[12] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11]);
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
     if (!file) return;
     stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
@@ -146,6 +173,7 @@ void save_settings() {
 
 void clear_pending() {
     for (u32 i = 0; i < kTracks; ++i) pending[i].active = 0;
+    pending_scene.active = 0;
     pending_project = 0;
 }
 
@@ -216,6 +244,23 @@ void schedule(const Queued& request) {
     p.active = 1;
 }
 
+void schedule_scene(const Queued& request) {
+    PendingScene& p = pending_scene;
+    p.scene = request.index;
+    p.armed = 0;
+    p.last_position = 0;
+    p.target = 0;
+    if (!request.playing || request.quantization == kQuantOff) {
+        p.mode = kImmediate;
+    } else if (request.quantization == kQuantPatternEnd) {
+        p.mode = kPatternEnd;
+    } else {
+        p.mode = kTimed;
+        p.target = next_tick(request.tick, quantum_ticks(request.quantization));
+    }
+    p.active = 1;
+}
+
 void drain(u32 project, u32 controller) {
     while (queue_tail != queue_head) {
         const u8 tail = queue_tail;
@@ -228,6 +273,10 @@ void drain(u32 project, u32 controller) {
         request.op = queue[tail].op;
         request.value = queue[tail].value;
         queue_tail = static_cast<u8>((tail + 1u) % kQueueSize);
+        if (request.op == kOpScene) {
+            if (request.index < kScenes) schedule_scene(request);
+            continue;
+        }
         if (request.track >= kTracks) continue;
         if (request.op == kOpLength) {
             set_pattern_length(project, request.track, request.index, request.value, controller);
@@ -302,6 +351,54 @@ void enqueue_request(u8 track, u8 index, u8 op, u8 value) {
 void enqueue(u8 track, u8 index) {
     enqueue_request(track, index, kOpLaunch, 0);
 }
+
+void enqueue_scene(u8 scene) {
+    const u8 head = queue_head;
+    const u8 next = static_cast<u8>((head + 1u) % kQueueSize);
+    if (next == queue_tail) return;  // full: drop this request
+    queue[head].track = 0;
+    queue[head].index = scene;
+    queue[head].playing = playing_now() ? 1 : 0;
+    queue[head].quantization = launch_scene_quantization;
+    queue[head].tick = word(kTicks96);
+    queue[head].op = kOpScene;
+    queue[head].value = 0;
+    queue_head = next;
+}
+
+void process_scene(u32 controller, u32 project) {
+    PendingScene& p = pending_scene;
+    if (!p.active) return;
+    bool due = false;
+    if (!playing_now() || p.mode == kImmediate) {
+        due = true;
+    } else if (p.mode == kTimed) {
+        due = static_cast<i32>(word(kTicks96) - p.target) >= 0;
+    } else {
+        const u32 track = byte(0x840a0534);
+        const u32 length = track < kTracks ? stock<u32(u32)>(kPatternLength)(track) : 0;
+        if (!length) {
+            due = true;
+        } else {
+            const i32 position = stock<i32(u32, u32)>(kPosition)(controller, track);
+            if (!p.armed) {
+                p.last_position = position;
+                p.armed = 1;
+            } else if (position < p.last_position) {
+                due = true;
+            } else {
+                p.last_position = position;
+            }
+        }
+    }
+    if (!due) return;
+    p.active = 0;
+    if (byte(project + kSceneByte) == p.scene) return;
+    stock<void(u32, u32)>(kSceneSelect)(p.scene, 0);
+    stock<void(u32, u32, u32)>(kSceneRefresh)(controller, p.scene, 0);
+    stock<void()>(kSceneRefreshTracks)();
+    stock<void()>(kSceneDirty)();
+}
 }
 
 void ensure_settings() { load_settings(); }
@@ -327,6 +424,18 @@ void set_quantization(u32 value) {
     if (!valid_quantization(value)) return;
     if (launch_quantization == value) return;
     launch_quantization = static_cast<u8>(value);
+    save_settings();
+}
+
+u32 scene_quantization() {
+    return launch_scene_quantization < kQuantizationChoices ? launch_scene_quantization : kQuant32;
+}
+
+void set_scene_quantization(u32 value) {
+    load_settings();
+    if (!valid_quantization(value)) return;
+    if (launch_scene_quantization == value) return;
+    launch_scene_quantization = static_cast<u8>(value);
     save_settings();
 }
 
@@ -438,6 +547,11 @@ void control_change(u32 number, u32 value) {
     enqueue(static_cast<u8>(request.track), static_cast<u8>(request.index));
 }
 
+void queue_scene(u32 scene) {
+    if (!launch_enabled || scene >= kScenes) return;
+    enqueue_scene(static_cast<u8>(scene));
+}
+
 void controller_update(u32 controller) {
     load_settings();
     const u32 project = word(kProject);
@@ -457,6 +571,7 @@ void controller_update(u32 controller) {
     }
     drain(project, controller);
     process(controller, project);
+    process_scene(controller, project);
 }
 
 }}}

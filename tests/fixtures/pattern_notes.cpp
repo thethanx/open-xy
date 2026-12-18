@@ -102,11 +102,16 @@ int main() {
         require(!pn::grid_cell(10, c, r) && !pn::grid_cell(89, c, r),
                 "a note outside the grid was taken");
     }
-    // Mode buttons: Session selects Pattern view, the Drums/Scene button (96)
-    // selects Scene mode, Keys selects Keys mode and User selects settings;
+    // Mode buttons: Session selects Pattern view from another mode and opens
+    // Performance mode when already in Pattern view; the Drums/Scene button
+    // (96) selects Scene mode, Keys selects Keys mode and User selects settings;
     // releases and every other control keep the mode.
     require(pn::mode_after(95, 127, pn::kModeKeys) == pn::kModePatterns,
             "Session did not select Pattern view");
+    require(pn::mode_after(95, 127, pn::kModePatterns) == pn::kModePerformance,
+            "Session in Pattern view did not open Performance mode");
+    require(pn::mode_after(95, 127, pn::kModePerformance) == pn::kModePatterns,
+            "Session in Performance mode did not return to Pattern view");
     require(pn::mode_after(96, 127, pn::kModePatterns) == pn::kModeScenes,
             "Drums did not select Scene mode");
     require(pn::mode_after(97, 127, pn::kModePatterns) == pn::kModeKeys,
@@ -126,7 +131,9 @@ int main() {
             "User release changed the mode");
     // User settings layout: white keys on row_up 6, black keys in one group of
     // five on row_up 7, Brain top-right, chromatic and the seven modes on
-    // row_up 5, quantization on row_up 2, enable bottom-left.
+    // row_up 5. The bottom three rows are four 2x3 page groups; group 0 holds
+    // launch quantization left, scene launch quantization below it, scene order
+    // next to scene launch quantization and enable bottom-left.
     {
         static const u32 white[7] = {0, 2, 4, 5, 7, 9, 11};
         for (u32 c = 0; c < 7; ++c) {
@@ -152,17 +159,30 @@ int main() {
             require(pn::settings_scale_cell(c, 5, scale) && scale == modes[c],
                     "a scale pad named the wrong scale");
         require(!pn::settings_scale_cell(0, 4, scale), "row 4 has a scale pad");
-        u32 quant = 99;
-        for (u32 c = 0; c < opxy::platform::pattern_cc::kQuantizationChoices; ++c)
-            require(pn::settings_quant_cell(c, 2, quant) && quant == c,
-                    "a quantization pad named the wrong choice");
-        require(!pn::settings_quant_cell(8, 2, quant) && !pn::settings_quant_cell(0, 3, quant),
-                "a cell outside quantization row was taken");
+        require(pn::kSettingsGroupColumns == 2 && pn::kSettingsGroupRows == 3 &&
+                pn::kSettingsGroups >= 3, "the 2x3 page-setting groups moved");
+        require(pn::settings_quant_cell(0, 2) &&
+                !pn::settings_quant_cell(1, 2) &&
+                !pn::settings_quant_cell(0, 3), "the launch quantization button moved");
+        require(pn::settings_scene_quant_cell(0, 1) &&
+                !pn::settings_scene_quant_cell(1, 1) &&
+                !pn::settings_scene_quant_cell(0, 2),
+                "scene launch quantization is not below launch quantization");
+        require(pn::settings_scene_order_cell(1, 1) &&
+                !pn::settings_scene_order_cell(0, 1) &&
+                !pn::settings_scene_order_cell(1, 0),
+                "scene order is not next to scene launch quantization");
         require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
                 !pn::settings_enable_cell(0, 1), "the enable pad moved");
-        require(pn::settings_scene_order_cell(1, 0) &&
-                !pn::settings_scene_order_cell(0, 0) &&
-                !pn::settings_scene_order_cell(1, 1), "the scene order pad is wrong");
+        for (u32 row_up = 0; row_up < pn::kSettingsGroupRows; ++row_up)
+            for (u32 column = pn::kSettingsGroupColumns;
+                 column < 8; column += pn::kSettingsGroupColumns) {
+                require(!pn::settings_quant_cell(column, row_up) &&
+                        !pn::settings_scene_quant_cell(column, row_up) &&
+                        !pn::settings_scene_order_cell(column, row_up) &&
+                        !pn::settings_enable_cell(column, row_up),
+                        "a reserved 2x3 page-setting group has a control");
+            }
     }
     // Scene mode pad mapping: default descending starts scene 1 top-left and
     // runs left to right; ascending starts scene 1 bottom-left and ends top-right.
@@ -332,12 +352,6 @@ int main() {
                 "a second fader button did not switch page");
         require(pn::fader_toggle_after(pn::kPatternSendModeFx1, 19) == pn::kPatternSendModeFx1,
                 "pattern select changed the fader page");
-        require(pn::hold_fader_column_for_track(0) == 1 &&
-                pn::hold_fader_column_for_track(6) == 7 &&
-                pn::hold_fader_column_for_track(7) == 6 &&
-                pn::hold_fader_column_for_track(15) == 6 &&
-                pn::hold_fader_column_for_track(16) == 0xffffffffu,
-                "held fader column is wrong");
         require(pn::fader_restore_allowed(0x1000, 7, 0x1000, 7) &&
                 !pn::fader_restore_allowed(0x2000, 7, 0x1000, 7) &&
                 !pn::fader_restore_allowed(0x1000, 8, 0x1000, 7) &&
