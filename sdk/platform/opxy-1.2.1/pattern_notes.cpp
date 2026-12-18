@@ -23,6 +23,7 @@ opxy::u32 sdk_pattern_notes_note_on(opxy::u8* record) __asm__("sdk_pattern_notes
 opxy::u32 sdk_pattern_notes_note_off(opxy::u8* record) __asm__("sdk_pattern_notes_note_off");
 void sdk_pattern_notes_control_change_hook(opxy::u8* record)
     __asm__("sdk_pattern_notes_control_change_hook");
+void sdk_pattern_notes_midi_in(opxy::u8* record) __asm__("sdk_pattern_notes_midi_in");
 opxy::u32 sdk_pattern_notes_page() __asm__("sdk_pattern_notes_page");
 void sdk_pattern_notes_set_page(opxy::u32 value) __asm__("sdk_pattern_notes_set_page");
 opxy::u32 sdk_pattern_notes_track_bank() __asm__("sdk_pattern_notes_track_bank");
@@ -761,14 +762,14 @@ namespace probe {
 const u32 kFileOpen = 0x8fed0348, kFileWrite = 0x8fed0780, kFileClose = 0x8fed00ae;
 const char kPath[] = "user/keys_probe.txt";
 const u32 kPlaying = 0x860c9b39;
-const u32 kRingSize = 128, kRingMask = 127, kBufferSize = 65536;
-enum Kind { kNoteOn = 1, kNoteOff = 2, kBrain = 3 };
+const u32 kRingSize = 256, kRingMask = 255, kBufferSize = 65536;
+enum Kind { kNoteOn = 1, kNoteOff = 2, kBrain = 3, kMidiIn = 4 };
 struct Event {
     u8 kind, mode, selected, pad;
     u8 held_before, held_after, htr_before, htr_after;
     u8 in_status, in_note, in_vel, in_flags;
     u8 out_note, out_vel, out_flags, ret;
-    u8 map_before, tbl_before, brain_held;
+    u8 map_before, tbl_before, brain_held, flags10;
     u32 clock, seq;
 };
 struct NotePre {
@@ -837,6 +838,7 @@ void push(const Event& e) {
     slot.out_note = e.out_note; slot.out_vel = e.out_vel; slot.out_flags = e.out_flags;
     slot.ret = e.ret; slot.map_before = e.map_before; slot.tbl_before = e.tbl_before;
     slot.brain_held = e.brain_held;
+    slot.flags10 = e.flags10;
     slot.clock = clock_us;
     slot.seq = ++seq_no;
     head = next;
@@ -888,6 +890,26 @@ void post_note(u8 kind, const NotePre& pre, const u8* record, u32 track) {
     }
     push(e);
 }
+void midi_in(const u8* record) {
+    if (!record) return;
+    Event e = {};
+    e.kind = kMidiIn;
+    e.mode = current_mode;
+    e.selected = current_track;
+    e.pad = 0xff;
+    e.htr_before = kCurrentTrackPad;
+    e.htr_after = kCurrentTrackPad;
+    e.in_status = record[0];
+    e.in_note = record[1];
+    e.in_vel = record[2];
+    e.flags10 = record[0x10];
+    e.in_flags = record[0x11];
+    u32 column, row_up;
+    if ((e.in_status == 0x90 || e.in_status == 0x80) &&
+        grid_cell(e.in_note, column, row_up))
+        e.pad = static_cast<u8>(pad_index(column, row_up));
+    push(e);
+}
 u32 brain_last_in[16], brain_last_out[16];
 u8 brain_last_held[16], brain_valid[16];
 void brain_event(u32 track, u32 note_in, u32 note_out) {
@@ -906,6 +928,24 @@ void brain_event(u32 track, u32 note_in, u32 note_out) {
     push(e);
 }
 void format_event(Line& l, const Event& e) {
+    if (e.kind == kMidiIn) {
+        l.str("kp midi");
+        label_ms(l, e.clock);
+        l.key("s"); l.num(e.seq);
+        l.key("m"); l.num(e.mode);
+        l.key("sel"); l.num(e.selected);
+        l.key("st"); l.hex(e.in_status, 2);
+        l.key("d1"); l.num(e.in_note);
+        l.key("d2"); l.num(e.in_vel);
+        l.key("f10"); l.hex(e.flags10, 2);
+        l.key("f11"); l.hex(e.in_flags, 2);
+        l.key("pad");
+        if (e.pad < kPads) {
+            l.num(e.pad); l.ch('('); l.num(e.pad % 8u); l.ch(',');
+            l.num(e.pad / 8u); l.ch(')');
+        } else l.str("-");
+        return;
+    }
     l.str("kp ev ");
     if (e.kind == kNoteOn) l.str("on");
     else if (e.kind == kNoteOff) l.str("off");
@@ -1061,7 +1101,7 @@ void tick(u32 now_us) {
         last_play = static_cast<u8>(playing_now());
         last_stock_sel = byte(0x840a0534);
         Line l;
-        l.str("kp start v2");
+        l.str("kp start v3");
         label_ms(l, now_us);
         l.key("m"); l.num(current_mode);
         l.key("sel"); l.num(current_track);
@@ -1082,7 +1122,8 @@ void tick(u32 now_us) {
         e.in_vel = slot.in_vel; e.in_flags = slot.in_flags;
         e.out_note = slot.out_note; e.out_vel = slot.out_vel; e.out_flags = slot.out_flags;
         e.ret = slot.ret; e.map_before = slot.map_before; e.tbl_before = slot.tbl_before;
-        e.brain_held = slot.brain_held; e.clock = slot.clock; e.seq = slot.seq;
+        e.brain_held = slot.brain_held; e.flags10 = slot.flags10;
+        e.clock = slot.clock; e.seq = slot.seq;
         tail = static_cast<u8>((t + 1u) & kRingMask);
         Line l;
         format_event(l, e);
@@ -1666,6 +1707,16 @@ opxy::u32 sdk_pattern_notes_note_off(opxy::u8* record) {
 // 8d58e4b6, stock's note-on hook: returns the channel/track to use.
 opxy::u32 sdk_pattern_notes_note_on(opxy::u8* record) {
     return opxy::platform::pattern_notes::note_on(record);
+}
+
+// 8d579cfe, stock's MIDI-in callback: log every message before the status
+// filter, dispatcher and note handlers.
+void sdk_pattern_notes_midi_in(opxy::u8* record) {
+#if defined(__bfin__)
+    opxy::platform::pattern_notes::probe::midi_in(record);
+#else
+    (void)record;
+#endif
 }
 
 // 8d58ec90, stock's dispatcher call of its control-change handler (8d58e708):

@@ -2970,6 +2970,17 @@
     },
     {
       "kind": "hook",
+      "name": "Probe only: log every incoming MIDI message before the note handlers",
+      "address": "0x8d579cfe",
+      "file_offset": "0x1b0f5a",
+      "length": 4,
+      "before": "1832866f",
+      "symbol": "sdk_pattern_notes_midi_in_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
       "name": "Brain note map on note start: drum-track sample notes stay chromatic",
       "address": "0x8d595c26",
       "file_offset": "0x1cce82",
