@@ -1274,14 +1274,14 @@ a pitch that is not active or held. `note_on` leaves a velocity-0 status `0x90` 
 held table alone, clears flag bit 0 and lets stock's note-on handler call the release handler with the
 same record; the note-off hook then maps and marks it as the selected track. Keys layouts: chromatic offset `column + 5*row_up`;
 major/minor offset `12*(degree/7) + intervals[degree%7]` with `degree = column + 3*row_up`, so each
-row starts on the 4th scale degree above the root. The `brain` scale uses the seven pitch classes of
+row starts on the 4th scale degree above the root. The Brain setting uses the seven pitch classes of
 stock's resolved Brain triple: parent root at word 0, key at word 1, family at word 2 (major mask
 `0xab5`, minor-family mask `0xb35` at `840aa1f8`; `8d5aafcc` and `8d5aaeb8` name the mode from the
 key's offset in that family table). Rotating that mask to the Brain key gives the same notes stock's
 Brain uses, in the same one-degree-right, three-degrees-up layout. Up/Down arrows shift the octave by
-12 semitones per press (clamped to MIDI 0 to 127). Root `brain` and scale `brain` read the Brain's resolved triple
-(`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and +8) exactly as `live_input_menu.cpp`
-does; if unavailable they fall back to C and chromatic. On a
+12 semitones per press (clamped to MIDI 0 to 127). The Brain setting replaces both root and scale and
+reads the Brain's resolved triple (`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and
++8) exactly as `live_input_menu.cpp` does; if unavailable it falls back to C and chromatic. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
 bottom-left 6-column by 4-row box to MIDI notes 53 to 76 and silences other cells, except its
 top-left 4-column by 3-row group, which maps to the first 12 percussion punch-in FX (MIDI 53 to
@@ -1318,14 +1318,16 @@ are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `
 `key_states` (declared in `<opxy/pattern_notes.hpp>`) for extensions. `key_states` fills all 64
 states in one pass, resolving the track's drum or scale data once instead of once per pad.
 
-Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 2:
-version byte, Launch XY, quantization, root, scale and a checksum; version 1 files are read and migrated
-to `1/32`) through stock's file API (`8fed0348`, `8fed0780`, `8fed05bc`, `8fed00ae`). Launch XY defaults
-on, quantization defaults to `1/32` (12 ticks), root C and scale chromatic. Quantization choices are
-`off` (immediate), 12, 24, 48, 96, 192, 384 ticks and `pattern end`; root choices C to B plus `brain`;
-scale choices chromatic, major, minor, brain, dorian, phrygian, lydian, mixo and locrian. The seven
-mode names and masks match stock's Brain mode names (`840aa1b0`, `8d5aafcc`, `8d5aaeb8`); old saved
-values 0 to 3 keep their meanings. Off, `pattern_notes` leaves every record unchanged (except User
+Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 3:
+version byte, Launch XY, quantization, root, scale, Brain and a checksum; version 2 files migrate old
+Brain root/scale values to the Brain setting, and version 1 files are read and migrated to `1/32`)
+through stock's file API (`8fed0348`, `8fed0780`, `8fed05bc`, `8fed00ae`). Launch XY defaults on,
+quantization defaults to `1/32` (12 ticks), root C, scale chromatic and Brain off. Quantization choices
+are `off` (immediate), 12, 24, 48, 96, 192, 384 ticks and `pattern end`; root choices C to B; scale
+choices chromatic, major, minor, dorian, phrygian, lydian, mixo and locrian. Brain is one separate
+setting that replaces both root and scale. The seven mode names and masks match stock's Brain mode
+names (`840aa1b0`, `8d5aafcc`, `8d5aaeb8`); old saved scale values 0 to 3 keep their meanings, with
+value 3 migrated to the Brain setting. Off, `pattern_notes` leaves every record unchanged (except User
 settings pads) and `pattern_cc` ignores CC 108 to 123. On, the MIDI task puts a request in a 32-slot
 ring; the controller update drains it, schedules one pending launch per track against `86bd0080` ticks
 (or the track's position `8d592a94` for `pattern end`), and pastes at the boundary. A launch clears the

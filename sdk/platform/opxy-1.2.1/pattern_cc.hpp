@@ -36,17 +36,18 @@ inline u32 next_tick(u32 tick, u32 quantum) {
     return (tick / quantum + 1u) * quantum;
 }
 
-// Keys mode: root pitch class 0..11 (C..B), or brain (12). Scale: chromatic,
-// major, minor, brain, or the other Brain mode names (dorian, phrygian,
-// lydian, mixo, locrian). Values 0..3 keep the old saved file meanings.
-enum Root { kRootBrain = 12, kRootChoices = 13 };
+// Keys mode: root pitch class 0..11 (C..B). Scale: chromatic, major, minor,
+// or the Brain mode names (dorian, phrygian, lydian, mixo, locrian). Brain is
+// one separate setting that replaces both root and scale. Value 3 was the old
+// saved Brain scale and is migrated to the Brain setting.
+enum Root { kRootChoices = 12 };
 enum Scale {
     kScaleChromatic = 0, kScaleMajor = 1, kScaleMinor = 2, kScaleBrain = 3,
     kScaleDorian = 4, kScalePhrygian = 5, kScaleLydian = 6, kScaleMixo = 7,
     kScaleLocrian = 8, kScaleChoices = 9
 };
 inline bool valid_root(u32 root) { return root < kRootChoices; }
-inline bool valid_scale(u32 scale) { return scale < kScaleChoices; }
+inline bool valid_scale(u32 scale) { return scale < kScaleChoices && scale != kScaleBrain; }
 // Seven-note pitch-class mask relative to the root (bit 0 = root), or 0 for
 // chromatic and brain (brain resolves its mask from the stock Brain triple).
 inline u32 scale_mask(u32 scale) {
@@ -92,7 +93,8 @@ u32 root_note();
 void set_root_note(u32 value);
 u32 scale();
 void set_scale(u32 value);
-void set_root_and_scale(u32 root, u32 scale);
+bool brain();
+void set_brain(bool on);
 
 // The track's pattern count, or 0 without a loaded project.
 u32 pattern_count(u32 track);

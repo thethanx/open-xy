@@ -65,10 +65,9 @@ int main() {
     require(pc::valid_quantization(pc::kQuantPatternEnd), "pattern end was refused");
     require(!pc::valid_quantization(pc::kQuantizationChoices), "a choice above the range was taken");
     require(pc::valid_quantization(pc::kQuantOff), "off was refused");
-    require(pc::kRootChoices == 13 && pc::valid_root(11) && pc::valid_root(pc::kRootBrain),
+    require(pc::kRootChoices == 12 && pc::valid_root(11) && !pc::valid_root(12),
             "root choices moved");
-    require(!pc::valid_root(13), "a root above B and brain was taken");
-    require(pc::kScaleChoices == 9 && pc::valid_scale(pc::kScaleBrain) &&
+    require(pc::kScaleChoices == 9 && !pc::valid_scale(pc::kScaleBrain) &&
             pc::valid_scale(pc::kScaleLocrian), "scale choices moved");
     require(!pc::valid_scale(pc::kScaleChoices), "a scale above the range was taken");
     // Old saved scale values keep their meanings; the Brain mode names have

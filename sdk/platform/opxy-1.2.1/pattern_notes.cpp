@@ -160,17 +160,17 @@ bool brain_state(u32& root, u32& mask, u32& mode) {
 
 // The resolved root and scale mask used by Keys mode. Mask 0 is chromatic.
 u32 resolved_root(u32& mask) {
-    const u32 root_setting = pattern_cc::root_note();
-    const u32 scale_setting = pattern_cc::scale();
-    u32 brain_root = 0, brain_mask = 0, brain_scale = 0;
-    const bool brain = brain_state(brain_root, brain_mask, brain_scale);
-    const u32 root = root_setting < 12 ? root_setting : brain ? brain_root : 0;
-    if (scale_setting == pattern_cc::kScaleBrain) {
-        mask = brain ? rotate_mask(brain_mask, (root + 12u - brain_root) % 12u) : 0;
-    } else {
-        mask = pattern_cc::scale_mask(scale_setting);
+    if (pattern_cc::brain()) {
+        u32 brain_root = 0, brain_mask = 0, brain_scale = 0;
+        if (brain_state(brain_root, brain_mask, brain_scale)) {
+            mask = brain_mask;
+            return brain_root;
+        }
+        mask = 0;
+        return 0;
     }
-    return root;
+    mask = pattern_cc::scale_mask(pattern_cc::scale());
+    return pattern_cc::root_note();
 }
 
 void append_text(char* out, u32 size, const char* text) {
@@ -238,15 +238,15 @@ u32 settings_state(u32 role, bool selected) {
 }
 
 u32 settings_key_state(u32 column, u32 row_up) {
+    const bool brain = pattern_cc::brain();
     u32 value = 0;
     if (settings_root_cell(column, row_up, value))
         return settings_state(row_up == 6 ? kLedWhiteKey : kLedBlackKey,
-                              pattern_cc::root_note() == value);
+                              !brain && pattern_cc::root_note() == value);
     if (settings_brain_cell(column, row_up))
-        return settings_state(kLedBrain, pattern_cc::root_note() == pattern_cc::kRootBrain ||
-                                            pattern_cc::scale() == pattern_cc::kScaleBrain);
+        return settings_state(kLedBrain, brain);
     if (settings_scale_cell(column, row_up, value))
-        return settings_state(kLedScale, pattern_cc::scale() == value);
+        return settings_state(kLedScale, !brain && pattern_cc::scale() == value);
     if (settings_quant_cell(column, row_up, value))
         return settings_state(kLedQuant, pattern_cc::quantization() == value);
     if (settings_enable_cell(column, row_up))
@@ -699,7 +699,7 @@ void settings_poll() {
                            value < pattern_cc::kScaleChoices ? kScaleLabels[value] : nullptr);
                 break;
             case kActionBrain:
-                pattern_cc::set_root_and_scale(pattern_cc::kRootBrain, pattern_cc::kScaleBrain);
+                pattern_cc::set_brain(true);
                 copy_text(text, "key/scale: brain", sizeof(text));
                 break;
             case kActionQuant:

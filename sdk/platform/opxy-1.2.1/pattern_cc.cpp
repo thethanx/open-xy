@@ -67,45 +67,58 @@ volatile u8 launch_enabled = 1;       // default: Launch XY on
 volatile u8 launch_quantization = kQuant32;  // default: 1/32 note
 volatile u8 launch_root = 0;          // default: C
 volatile u8 launch_scale = kScaleChromatic;
+volatile u8 launch_brain = 0;         // default: off
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
 u32 count(u32 project, u32 track) { return word(block(project, track) + kPatterns * kPatternBytes); }
 bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
 
-u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale) {
-    return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^ (scale * 43u) ^ 0x5au);
+u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain) {
+    return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^
+                           (scale * 43u) ^ (brain * 59u) ^ 0x5au);
 }
 
 void load_settings() {
     if (settings_loaded) return;
     settings_loaded = true;
-    u8 bytes[10];
+    u8 bytes[11];
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
     if (!file) return;
     const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
     stock<int(void*)>(kClose)(file);
     if (got < 8 || bytes[0] != 'O' || bytes[1] != 'X' || bytes[2] != 'L' || bytes[3] != 'P') return;
-    if (bytes[4] == 1 && got >= 8 && bytes[5] <= 1 && bytes[6] < 7) {
+    if (bytes[4] == 1 && bytes[5] <= 1 && bytes[6] < 7) {
         const u8 check = static_cast<u8>(bytes[5] ^ (bytes[6] * 17u) ^ 0x5au);
         if (bytes[7] != check) return;
         launch_enabled = bytes[5];
         launch_quantization = static_cast<u8>(bytes[6] + 1u);
         return;
     }
-    if (bytes[4] != 2 || got < 10 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
-        !valid_root(bytes[7]) || !valid_scale(bytes[8])) return;
-    if (bytes[9] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8])) return;
+    if (bytes[4] == 2 && got >= 10 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
+        bytes[7] <= 12 && bytes[8] < kScaleChoices) {
+        if (bytes[9] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], 0)) return;
+        launch_enabled = bytes[5];
+        launch_quantization = bytes[6];
+        launch_brain = (bytes[7] == 12 || bytes[8] == kScaleBrain) ? 1 : 0;
+        launch_root = bytes[7] == 12 ? 0 : bytes[7];
+        launch_scale = bytes[8] == kScaleBrain ? kScaleChromatic : bytes[8];
+        return;
+    }
+    if (bytes[4] != 3 || got < 11 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
+        !valid_root(bytes[7]) || !valid_scale(bytes[8]) || bytes[9] > 1) return;
+    if (bytes[10] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9])) return;
     launch_enabled = bytes[5];
     launch_quantization = bytes[6];
     launch_root = bytes[7];
     launch_scale = bytes[8];
+    launch_brain = bytes[9];
 }
 
 void save_settings() {
-    u8 bytes[10] = {'O', 'X', 'L', 'P', 2, launch_enabled, launch_quantization,
-                    launch_root, launch_scale, 0};
-    bytes[9] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8]);
+    u8 bytes[11] = {'O', 'X', 'L', 'P', 3, launch_enabled, launch_quantization,
+                    launch_root, launch_scale, launch_brain, 0};
+    bytes[10] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9]);
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
     if (!file) return;
     stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
@@ -279,29 +292,32 @@ u32 root_note() {
 void set_root_note(u32 value) {
     load_settings();
     if (!valid_root(value)) return;
-    if (launch_root == value) return;
+    if (launch_root == value && !launch_brain) return;
     launch_root = static_cast<u8>(value);
+    launch_brain = 0;
     save_settings();
 }
 
 u32 scale() {
-    return launch_scale < kScaleChoices ? launch_scale : kScaleChromatic;
+    return launch_scale < kScaleChoices && launch_scale != kScaleBrain ? launch_scale : kScaleChromatic;
 }
 
 void set_scale(u32 value) {
     load_settings();
     if (!valid_scale(value)) return;
-    if (launch_scale == value) return;
+    if (launch_scale == value && !launch_brain) return;
     launch_scale = static_cast<u8>(value);
+    launch_brain = 0;
     save_settings();
 }
 
-void set_root_and_scale(u32 root, u32 scale) {
+bool brain() { return launch_brain != 0; }
+
+void set_brain(bool on) {
     load_settings();
-    if (!valid_root(root) || !valid_scale(scale)) return;
-    if (launch_root == root && launch_scale == scale) return;
-    launch_root = static_cast<u8>(root);
-    launch_scale = static_cast<u8>(scale);
+    const u8 value = on ? 1 : 0;
+    if (launch_brain == value) return;
+    launch_brain = value;
     save_settings();
 }
 

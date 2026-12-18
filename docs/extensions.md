@@ -519,7 +519,10 @@ root pitch class and the arrows shift the octave by 12 semitones per press
 (clamped to MIDI 0 to 127 and octave limits -4 to +6). Chromatic moves one
 semitone right and five semitones up each row; `major` and `minor` move one
 scale degree right and three scale degrees up, so each row starts on the 4th
-scale degree above the root. The root setting is C to B or `brain`. The scale setting is one of the seven Brain mode names (`major`, `dorian`, `phrygian`, `lydian`, `mixo`, `minor`, `locrian`), `chromatic`, or `brain`. Brain reads stock's
+scale degree above the root. The root setting is C to B. The scale setting is
+`chromatic` or one of the seven Brain mode names (`major`, `dorian`,
+`phrygian`, `lydian`, `mixo`, `minor`, `locrian`). `Brain` is one separate
+setting that replaces both root and scale. When it is on, both follow stock's
 resolved Brain triple (`860bf520`, selecting the +0x0c, +0x40 or +0x74 triple
 by the bytes at +0 and +8, the same choice as stock's getter `8d58b324`): the
 words are the parent scale root, the song key and the parent family (0 major,
@@ -527,11 +530,12 @@ words are the parent scale root, the song key and the parent family (0 major,
 pitch classes (major mask `0xab5`, minor-family mask `0xb35`, as at
 `840aa1f8` and `8d5ab190`); the key word chooses the mode (`major`, `dorian`,
 `phrygian`, `lydian`, `mixo`, `minor`, `locrian` as at `8d5aafcc` and
-`8d5aaeb8`). Keys mode rotates those exact seven pitch classes to the Brain
-key and uses the same isomorphic scale-degree layout as its major/minor modes,
-so every Keys pad plays the same notes as stock's Brain. If the triple is
-unavailable (parent or key -1/out of range, or the key outside the parent
-scale), root falls back to C and scale to chromatic. On a drum track (stock's drum predicate
+`8d5aaeb8`). Keys mode uses those exact seven pitch classes and the same
+isomorphic scale-degree layout as its major/minor modes, so every Keys pad
+plays the same notes as stock's Brain. Selecting a root key or scale pad turns
+Brain off and uses the manual root and scale. If the triple is unavailable
+(parent or key -1/out of range, or the key outside the parent scale), root
+falls back to C and scale to chromatic. On a drum track (stock's drum predicate
 `8d5b79f0` is true for the selected track's engine from `track_engine`; engine
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
@@ -567,11 +571,12 @@ the top row down:
   B` in columns 0 to 6. Row 1 (top) has the black keys in a 2 and 3 group: `C#`
   and `D#` in columns 0 and 1, a gap at column 2, `F#`, `G#` and `A#` in columns
   3 to 5, a gap at column 6, and `Brain` at column 7. Pressing a key sets the
-  root note; pressing `Brain` sets root and scale to `brain` and shows
+  root note and turns Brain off. Pressing `Brain` turns Brain on and replaces
+  both root and scale with the Brain's current root and scale; it shows
   `key/scale: brain`.
 - **Scales**: row 3 columns 0 to 6 are the seven Brain mode names `major`,
   `dorian`, `phrygian`, `lydian`, `mixo`, `minor` and `locrian`; row 4 column
-  0 is `chromatic`.
+  0 is `chromatic`. Pressing a scale pad sets the scale and turns Brain off.
 - **Launch quantization**: row 6 columns 0 to 7 are `off`, `1/32`, `1/16`,
   `1/8`, `1/4`, `1/2`, `1 bar` and `pattern`.
 - **Enable**: bottom-left (row 8, column 0) toggles Launch XY on or off. It is
@@ -579,9 +584,10 @@ the top row down:
 - Other pads are dark and do nothing.
 
 The selected root is green on the piano keys, the selected scale green, the
-selected quantization green, and the active `Brain` pad green when root or scale
-is `brain`. White keys are white, black keys purple, scale pads light blue,
-quantization pads dim white, Brain amber and the enable pad green or red.
+selected quantization green, and the `Brain` pad green when Brain is on. While
+Brain is on, the root and scale pads are not selected. White keys are white,
+black keys purple, scale pads light blue, quantization pads dim white, Brain
+amber and the enable pad green or red.
 
 Each pad press is handled on the MIDI task and queued in order; the extension's
 update callback calls `settings_poll()` on the controller path, which saves the
@@ -590,9 +596,11 @@ seconds: `root note: C`, `scale: dorian`, `key/scale: brain`,
 `launch quantization: 1/8` or `launch XY: off`. Quick presses apply in order;
 leaving settings mode clears queued actions. The enable pad queues a toggle,
 applied after settings load. The settings are saved in `user/launchpad.cfg`
-(`OXLP`, version 2; version 1 files are read and migrated to 1/32). Old scale
-values keep their meanings: `chromatic`, `major`, `minor`, `brain`, then the
-added `dorian`, `phrygian`, `lydian`, `mixo` and `locrian`. Turning Launch XY
+(`OXLP`, version 3; version 2 files migrate old Brain root/scale values to the
+Brain setting, and version 1 files are read and migrated to 1/32). Old scale
+values keep their meanings: `chromatic`, `major`, `minor`, then the added
+`dorian`, `phrygian`, `lydian`, `mixo` and `locrian`; old Brain value 3 and old
+root value 12 become the Brain setting. Turning Launch XY
 off releases held notes, resets page, bank and octave, and keeps User settings
 mode visible so the enable pad can turn it on again. The extension blanks all
 other modes while Launch XY is off, except the User button stays dim white so

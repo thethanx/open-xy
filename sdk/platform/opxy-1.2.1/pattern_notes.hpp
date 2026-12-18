@@ -205,13 +205,6 @@ inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mas
     return true;
 }
 
-// Rotate a seven-note pitch-class mask to a new root.
-inline u32 rotate_mask(u32 mask, u32 semitones) {
-    semitones %= 12u;
-    if (!semitones) return mask & 0x0fffu;
-    return ((mask >> semitones) | (mask << (12u - semitones))) & 0x0fffu;
-}
-
 // The MIDI note on a Keys pad with an arbitrary seven-note scale mask relative
 // to root (bit 0 is the root). Chromatic uses the semitone layout. The root
 // starts at MIDI 48 + root pitch class and octave shifts it by 12 semitones;
