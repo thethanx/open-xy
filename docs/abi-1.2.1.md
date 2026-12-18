@@ -1299,11 +1299,13 @@ offset + 12 * octave) and leaves velocity and flags for stock; it returns the se
 stock's release handler then compares it with the selected-track byte `840a0534` and routes the release
 there. For a status `0x80` grid note or a status `0x90` velocity-0 release, C++ writes back the mapped
 note saved by the note-on (a per-pad table) so stock releases the right held note. The table stores
-mapped note + 1 so MIDI note 0 is representable. Pads that map to the same pitch on a track share one
-stock note: it starts on the first held pad and releases when the last of those pads releases.
-Duplicate press messages and releases that started no note are turned into a no-op stock note-off on
-a pitch that is not active, not in stock's sounding-note table and not held; each pad has its own
-pending-suppression marker, so overlapping messages cannot consume another pad's suppression. `note_on` leaves a velocity-0 status `0x90` release's note and
+mapped note + 1 so MIDI note 0 is representable. If another pad maps to the same pitch on a track
+while the note is sounding, its press is suppressed and it does not own the note: the release of the
+pad that started the note always releases the stock note, even if the suppressed pad's release is
+missing, and the suppressed pad's own release is a no-op. Duplicate press messages, suppressed
+releases and releases that started no note are turned into a no-op stock note-off on a pitch that is
+not active, not in stock's sounding-note table and not held; each pad has its own pending-suppression
+marker, so overlapping messages cannot consume another pad's suppression. `note_on` leaves a velocity-0 status `0x90` release's note and
 held table alone, clears flag bit 0 and lets stock's note-on handler call the release handler with the
 same record; the note-off hook then maps and marks it as the selected track. Keys layouts: chromatic offset `column + 5*row_up`;
 major/minor offset `12*(degree/7) + intervals[degree%7]` with `degree = column + 3*row_up`, so each

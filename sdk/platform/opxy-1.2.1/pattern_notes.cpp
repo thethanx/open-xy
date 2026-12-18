@@ -72,6 +72,10 @@ volatile i8 key_octaves[kTracksSelectable] = {0, 0, -1, 0, 0, 0, 0, 0};
 // pads store the punch-in FX track or the tape track.
 volatile u8 held[kPads];
 volatile u8 held_track[kPads];
+// 1 when this pad's press started a stock note, 0 when its note-on was
+// suppressed. A suppressed duplicate must not keep the note alive when the
+// pad that started the note releases.
+volatile u8 held_owner[kPads];
 const u8 kCurrentTrackPad = 0xff;
 u32 held_track_for(u32 pad) {
     const u8 track = held_track[pad];
@@ -264,6 +268,7 @@ void clear_pad_holds() {
         muted_hold[i] = 0;
         suppress_pending[i] = 0;
         held_track[i] = kCurrentTrackPad;
+        held_owner[i] = 0;
     }
     volume_pad = kNoPad;
 }
@@ -685,12 +690,23 @@ u32 send_fader_value(u32 track) {
 
 u8 held_code(u32 note) { return static_cast<u8>(note + 1u); }
 u32 held_mapped(u8 code) { return code ? static_cast<u32>(code) - 1u : 0xffffffffu; }
-// True when another held pad maps to the same pitch on the same track. Pads
-// that share a pitch share one stock note so overlapping starts and releases
-// never leave a note held.
+// True when any held pad maps to this pitch on this track. Used to pick a
+// safe no-op release pitch that cannot collide with a physically held pad.
 bool held_pitch_elsewhere(u32 pad, u32 track, u32 note) {
     for (u32 i = 0; i < kPads; ++i) {
         if (i == pad) continue;
+        const u8 code = held[i];
+        if (!code || held_mapped(code) != note) continue;
+        if (held_track_for(i) == track) return true;
+    }
+    return false;
+}
+// True when another held pad on this track owns a sounding stock note for the
+// same pitch. Suppressed duplicate pads do not own a note, so they never block
+// a new press on the same pitch.
+bool pitch_owned_elsewhere(u32 pad, u32 track, u32 note) {
+    for (u32 i = 0; i < kPads; ++i) {
+        if (i == pad || !held_owner[i]) continue;
         const u8 code = held[i];
         if (!code || held_mapped(code) != note) continue;
         if (held_track_for(i) == track) return true;
@@ -730,6 +746,7 @@ u32 suppress_note_on(u8* record, u32 pad) {
 
 bool held_on_track(u32 track, u32 note) {
     for (u32 i = 0; i < kPads; ++i) {
+        if (!held_owner[i]) continue;
         const u8 code = held[i];
         if (!code || held_mapped(code) != note) continue;
         if (held_track_for(i) == track) return true;
@@ -1134,6 +1151,7 @@ u32 note_on_impl(u8* record) {
             if (held[pad]) return suppress_note_on(record, pad);
             held[pad] = held_code(note);
             held_track[pad] = static_cast<u8>(kPunchInTrack);
+            held_owner[pad] = 1;
             record[1] = static_cast<u8>(note);
             return kPunchInTrack;
         }
@@ -1141,6 +1159,7 @@ u32 note_on_impl(u8* record) {
             if (held[pad]) return suppress_note_on(record, pad);
             held[pad] = held_code(note);
             held_track[pad] = static_cast<u8>(kTapeTrack);
+            held_owner[pad] = 1;
             record[1] = static_cast<u8>(note);
             return kTapeTrack;
         }
@@ -1188,8 +1207,10 @@ u32 note_on_impl(u8* record) {
         if (held[pad]) return suppress_note_on(record, pad);
         held[pad] = held_code(mapped);
         held_track[pad] = punch ? static_cast<u8>(kPunchInTrack) : kCurrentTrackPad;
-        if (!punch && held_pitch_elsewhere(pad, track, mapped))
+        held_owner[pad] = 0;
+        if (!punch && pitch_owned_elsewhere(pad, track, mapped))
             return suppress_note_on(record, pad);
+        held_owner[pad] = 1;
         record[1] = static_cast<u8>(mapped);
         return track;
     }
@@ -1262,19 +1283,24 @@ u32 note_off_impl(u8* record) {
     }
     const u32 mapped = held_mapped(code);
     const u8 fixed_track = held_track[pad];
+    const bool owner = held_owner[pad] != 0;
     held[pad] = 0;
     held_track[pad] = kCurrentTrackPad;
+    held_owner[pad] = 0;
     record[1] = static_cast<u8>(mapped);
+    if (!owner) {
+        // This pad's note-on was suppressed because another pad owned the
+        // pitch. Its release must not cut that note or a newer note.
+        suppress_release(record);
+        return current_track;
+    }
     if (fixed_track != kCurrentTrackPad) {
         // Release a punch-in FX or tape key note on its fixed track.
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
         return fixed_track;
     }
-    // Another pad still holds this pitch: keep the shared stock note sounding.
-    if (held_pitch_elsewhere(pad, current_track, mapped)) {
-        suppress_release(record);
-        return current_track;
-    }
+    // The pad that started the note always releases it, even if a suppressed
+    // duplicate pad still maps to the same pitch (and its release is missing).
     // Keep the selected-track path so the stub sets P1 to 840a0534, as
     // stock's 8d58e2fa does for a track-routed record.
     record[0x11] = static_cast<u8>(record[0x11] | 1u);
@@ -1337,8 +1363,11 @@ void release_held_notes() {
         if (!code) continue;
         const u8 mapped = static_cast<u8>(held_mapped(code));
         const u8 fixed_track = held_track[i];
+        const bool owner = held_owner[i] != 0;
         held[i] = 0;
         held_track[i] = kCurrentTrackPad;
+        held_owner[i] = 0;
+        if (!owner) continue;
         record[1] = mapped;
         record[0x11] = fixed_track == kCurrentTrackPad ? 1 : 0;
         releasing_track = fixed_track == kCurrentTrackPad ? current_track : fixed_track;

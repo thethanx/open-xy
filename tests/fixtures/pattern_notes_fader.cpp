@@ -370,19 +370,29 @@ int main() {
     require(sdk_pattern_notes_brain_start(0, 60, nullptr) == 61);
     release_pad(81);
     require(sdk_pattern_notes_brain_start(0, 83, nullptr) == 84);
-    // Two pads that map to the same pitch share one note: the first release
-    // is suppressed and the last release maps the held note back.
+    // Two pads that map to the same pitch: the second press is suppressed and
+    // does not own the note. The owner's release must release the note even
+    // when the suppressed pad's release is missing.
+    reset_memory();
     tap_cc(pn::kKeys);
     require(pad(21) == 0);  // column 0, row_up 1: MIDI 53
-    require(pad(16) == 0);  // column 5, row_up 0: MIDI 53 (same pitch)
+    require(pad(16) == 0 && last_on_velocity == 0);  // same pitch, suppressed
     {
         u8 record[0x14] = {};
         record[0] = 0x80;
         record[1] = 21;
         require(sdk_pattern_notes_note_off(record) == 0);
-        require(record[1] != 53);
+        require(record[1] == 53);
+        require((record[0x11] & 1u) != 0);
+        // Pad 16 is still down with no release. A new press of pad 21 must
+        // start the note, and pad 16's late release must not cut it.
+        require(pad(21) == 0 && last_on_velocity == 127 && last_on_note == 53);
         record[0] = 0x80;
         record[1] = 16;
+        require(sdk_pattern_notes_note_off(record) == 0);
+        require(record[1] != 53);
+        record[0] = 0x80;
+        record[1] = 21;
         require(sdk_pattern_notes_note_off(record) == 0);
         require(record[1] == 53);
     }

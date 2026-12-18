@@ -593,13 +593,15 @@ purple when active; arrows and the right column are dark in Scene mode.
 
 In Keys mode a grid note is mapped to an isomorphic key note and passed to
 stock's live note path on the selected track; the release hook maps the release
-back to the same MIDI note. Pads that map to the same pitch on a track share
-one stock note: it starts on the first held pad and releases when the last of
-those pads releases. Duplicate press and release messages, and releases that
-started no stock note, go through stock's release path on a pitch that is not
-active, not held and not in stock's sounding-note table; each pad keeps its own
-pending-suppression marker so overlapping messages cannot consume another
-pad's suppression. The root starts in the bottom-left pad at MIDI 48 +
+back to the same MIDI note. If another pad maps to the same pitch on a track
+while the note is sounding, its press is suppressed and it does not own the
+note: the release of the pad that started the note always releases the stock
+note, even if the suppressed pad's release is missing, and the suppressed
+pad's own release is a no-op. Duplicate press and release messages, suppressed
+releases and releases that started no stock note go through stock's release
+path on a pitch that is not active, not held and not in stock's sounding-note
+table; each pad keeps its own pending-suppression marker so overlapping
+messages cannot consume another pad's suppression. The root starts in the bottom-left pad at MIDI 48 +
 root pitch class and the arrows shift the selected track's octave by 12
 semitones per press (clamped to MIDI 0 to 127 and octave limits -4 to +6).
 Each track keeps its own octave; track 3 starts one octave down and the others
