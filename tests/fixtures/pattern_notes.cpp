@@ -24,9 +24,6 @@ bool taken_bank(u32 note, u32 page, u32 bank, u32 expected_track, u32 expected_p
     if (!pn::request_for_bank(note, page, bank, track, pattern)) return false;
     return track == expected_track && pattern == expected_pattern;
 }
-u32 key_note(u32 column, u32 row_up, u32 root, u32 scale, i32 octave = 0) {
-    return pn::key_note_mask(column, row_up, root, pc::scale_mask(scale), octave);
-}
 }
 
 int main() {
@@ -163,22 +160,22 @@ int main() {
     require(pn::mode_after(91, 127, pn::kModePatterns) == pn::kModePatterns,
             "an arrow changed the mode");
     // Keys mode chromatic layout: root bottom-left, +1 semitone right, +5 up.
-    require(key_note(0, 0, 0, pc::kScaleChromatic) == 48, "bottom-left is not root C");
-    require(key_note(1, 0, 0, pc::kScaleChromatic) == 49, "right of root is not C#");
-    require(key_note(0, 1, 0, pc::kScaleChromatic) == 53, "the row above is not a fourth");
-    require(key_note(7, 0, 0, pc::kScaleChromatic) == 55, "the row end is not G");
-    require(key_note(0, 0, 11, pc::kScaleChromatic) == 59, "root B is not 59");
-    require(key_note(7, 7, 11, pc::kScaleChromatic) == 101, "top-right chromatic note moved");
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 48, "bottom-left is not root C");
+    require(pn::key_note_mask(1, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 49, "right of root is not C#");
+    require(pn::key_note_mask(0, 1, 0, pc::scale_mask(pc::kScaleChromatic)) == 53, "the row above is not a fourth");
+    require(pn::key_note_mask(7, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 55, "the row end is not G");
+    require(pn::key_note_mask(0, 0, 11, pc::scale_mask(pc::kScaleChromatic)) == 59, "root B is not 59");
+    require(pn::key_note_mask(7, 7, 11, pc::scale_mask(pc::kScaleChromatic)) == 101, "top-right chromatic note moved");
     // Major and minor layouts move by scale degrees: +1 degree right, +3 degrees
     // up, so each row starts on the 4th scale degree above the root (C -> F).
-    require(key_note(0, 0, 0, pc::kScaleMajor) == 48, "major root is not C");
-    require(key_note(1, 0, 0, pc::kScaleMajor) == 50, "major next degree is not D");
-    require(key_note(7, 0, 0, pc::kScaleMajor) == 60, "major octave is not C");
-    require(key_note(0, 1, 0, pc::kScaleMajor) == 53, "major row above is not the fourth F");
-    require(key_note(1, 0, 0, pc::kScaleMinor) == 50, "minor second is not D");
-    require(key_note(2, 0, 0, pc::kScaleMinor) == 51, "minor third is not Eb");
-    require(key_note(0, 1, 0, pc::kScaleMinor) == 53, "minor row above is not the fourth F");
-    require(key_note(7, 7, 11, pc::kScaleMinor) == 107, "top-right minor note moved");
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleMajor)) == 48, "major root is not C");
+    require(pn::key_note_mask(1, 0, 0, pc::scale_mask(pc::kScaleMajor)) == 50, "major next degree is not D");
+    require(pn::key_note_mask(7, 0, 0, pc::scale_mask(pc::kScaleMajor)) == 60, "major octave is not C");
+    require(pn::key_note_mask(0, 1, 0, pc::scale_mask(pc::kScaleMajor)) == 53, "major row above is not the fourth F");
+    require(pn::key_note_mask(1, 0, 0, pc::scale_mask(pc::kScaleMinor)) == 50, "minor second is not D");
+    require(pn::key_note_mask(2, 0, 0, pc::scale_mask(pc::kScaleMinor)) == 51, "minor third is not Eb");
+    require(pn::key_note_mask(0, 1, 0, pc::scale_mask(pc::kScaleMinor)) == 53, "minor row above is not the fourth F");
+    require(pn::key_note_mask(7, 7, 11, pc::scale_mask(pc::kScaleMinor)) == 107, "top-right minor note moved");
     // Brain's stored triple: parent root C, key D, major parent -> D dorian.
     {
         u32 root = 99, mask = 0, mode = 99;
@@ -197,9 +194,9 @@ int main() {
         require(!pn::brain_mode(0, 1, 0, root, mask, mode), "a key outside its parent was accepted");
     }
     // Octave shift: +/-12 semitones, clamped to MIDI range and mode range.
-    require(key_note(0, 0, 0, pc::kScaleMajor, 1) == 60, "octave up is not +12");
-    require(key_note(0, 0, 0, pc::kScaleMajor, -1) == 36, "octave down is not -12");
-    require(key_note(7, 7, 11, pc::kScaleMinor, 2) > 127u, "out-of-range note was accepted");
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleMajor), 1) == 60, "octave up is not +12");
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleMajor), -1) == 36, "octave down is not -12");
+    require(pn::key_note_mask(7, 7, 11, pc::scale_mask(pc::kScaleMinor), 2) > 127u, "out-of-range note was accepted");
     require(pn::octave_after(pn::kArrowUp, 127, 0) == 1, "up arrow did not raise an octave");
     require(pn::octave_after(pn::kArrowDown, 127, 0) == -1, "down arrow did not lower an octave");
     require(pn::octave_after(pn::kArrowUp, 0, 0) == 0, "up arrow release changed the octave");
@@ -266,8 +263,8 @@ int main() {
     require(pn::volume_row(0) == 3 && pn::volume_row(6) == 0 && pn::volume_row(-4) == 4,
             "slider marker row is wrong");
     require(pn::volume_row(pn::kVolumeMutedDb) == 7, "muted marker is not the bottom pad");
-    require(key_note(8, 0, 0, pc::kScaleChromatic) == 0xffffffffu, "a column outside was taken");
-    require(key_note(0, 0, 12, pc::kScaleChromatic) == 0xffffffffu, "root brain is not a pitch class");
+    require(pn::key_note_mask(8, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 0xffffffffu, "a column outside was taken");
+    require(pn::key_note_mask(0, 0, 12, pc::scale_mask(pc::kScaleChromatic)) == 0xffffffffu, "root brain is not a pitch class");
     require(!pc::valid_scale(pc::kScaleChoices), "a scale outside was accepted");
     require(pn::key_note_mask(0, 0, 0, 0x6adu, 0) == 48, "Brain mask root is not C");
     require(pn::key_note_mask(0, 0, 0, 0x0) == 48, "chromatic mask root is not C");
