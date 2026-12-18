@@ -761,7 +761,7 @@ namespace probe {
 const u32 kFileOpen = 0x8fed0348, kFileWrite = 0x8fed0780, kFileClose = 0x8fed00ae;
 const char kPath[] = "user/keys_probe.txt";
 const u32 kPlaying = 0x860c9b39;
-const u32 kRingSize = 128, kRingMask = 127, kBufferSize = 32768;
+const u32 kRingSize = 128, kRingMask = 127, kBufferSize = 65536;
 enum Kind { kNoteOn = 1, kNoteOff = 2, kBrain = 3 };
 struct Event {
     u8 kind, mode, selected, pad;
@@ -781,7 +781,7 @@ volatile u32 seq_no, dropped;
 char text[kBufferSize];
 u32 used, boot_us, last_snap_us, last_flush_us;
 u8 last_mode = 0xff, last_sel = 0xff, last_play = 0xff, last_stock_sel = 0xff;
-bool started, dirty, full;
+bool started, dirty;
 struct Line {
     char b[360];
     u32 n;
@@ -804,8 +804,20 @@ struct Line {
     void key(const char* name) { ch(' '); str(name); ch('='); }
 };
 void append(const Line& l) {
-    if (full) return;
-    if (used + l.n + 1u >= kBufferSize) { full = true; return; }
+    if (l.n + 1u > kBufferSize) return;
+    if (used + l.n + 1u > kBufferSize) {
+        // Rolling window: drop the oldest lines so the newest stay in RAM.
+        const u32 target = kBufferSize / 2u;
+        u32 drop = 0;
+        while (drop < used && drop < target) {
+            while (drop < used && text[drop] != '\n') ++drop;
+            if (drop < used) ++drop;
+        }
+        if (drop == 0 || drop >= used) drop = used;
+        for (u32 i = drop; i < used; ++i) text[i - drop] = text[i];
+        used -= drop;
+    }
+    if (used + l.n + 1u > kBufferSize) return;
     for (u32 i = 0; i < l.n; ++i) text[used++] = l.b[i];
     text[used++] = '\n';
     dirty = true;
@@ -965,7 +977,8 @@ void snapshot(u32 now) {
         if (!held[i]) continue;
         if (held_count < 6u) {
             l.ch(' '); l.num(i); l.ch(':'); l.num(held_track_for(i)); l.ch(':');
-            l.num(held_mapped(held[i]));
+            l.num(held_mapped(held[i])); l.ch(':');
+            l.num(held_owner[i] ? 1u : 0u);
         }
         ++held_count;
     }
@@ -1030,7 +1043,7 @@ bool state_active() {
 void flush(u32 now, bool force) {
     if (!dirty || !used) return;
     const u32 since = now - last_flush_us;
-    if (!force && since < 300000u && since < 0x80000000u) return;
+    if (!force && since < 1000000u && since < 0x80000000u) return;
     void* file = stock<void*(const char*, const char*)>(kFileOpen)(kPath, "wb");
     if (!file) { last_flush_us = now; return; }
     stock<u32(const void*, u32, u32, void*)>(kFileWrite)(text, 1, used, file);
@@ -1048,7 +1061,7 @@ void tick(u32 now_us) {
         last_play = static_cast<u8>(playing_now());
         last_stock_sel = byte(0x840a0534);
         Line l;
-        l.str("kp start v1");
+        l.str("kp start v2");
         label_ms(l, now_us);
         l.key("m"); l.num(current_mode);
         l.key("sel"); l.num(current_track);
@@ -1057,7 +1070,6 @@ void tick(u32 now_us) {
         l.key("gen"); l.hex(word(kProjectGeneration), 8);
         append(l);
     }
-    bool had = false;
     for (;;) {
         const u8 t = tail;
         if (t == head) break;
@@ -1075,7 +1087,6 @@ void tick(u32 now_us) {
         Line l;
         format_event(l, e);
         append(l);
-        had = true;
     }
     const u8 play = static_cast<u8>(playing_now());
     const u8 stock_sel = byte(0x840a0534);
@@ -1085,7 +1096,7 @@ void tick(u32 now_us) {
         last_mode = current_mode; last_sel = current_track;
         last_play = play; last_stock_sel = stock_sel;
     }
-    bool do_snapshot = had || changed;
+    bool do_snapshot = changed;
     if (!do_snapshot && state_active()) {
         const u32 since = now_us - last_snap_us;
         if (since >= 1000000u && since < 0x80000000u) do_snapshot = true;
