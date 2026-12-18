@@ -10,8 +10,8 @@
 // button (89) being track 1. Session selects Pattern view, Keys selects Keys
 // mode (an isomorphic 8x8 note grid), and User selects the pad settings mode:
 // the top two rows are root-note piano keys (white keys on the second row,
-// black keys in 2 and 3 groups on the top row, Brain at top-right), rows 3 and
-// 4 select scales, row 6 selects launch quantization, and bottom-left toggles
+// black keys in one group of five on the top row, Brain at top-right), row 3
+// selects chromatic and the seven scale modes, row 6 selects launch quantization, and bottom-left toggles
 // Launch XY enable. A selected setting queues a stock popup. On a drum track
 // in Keys mode the bottom-left 6x4 box
 // plays the 24 drum sample notes, the top-left 4x3 group triggers the first
@@ -126,9 +126,10 @@ const u32 kNoteOffHandler = 0x8d58e44a;
 volatile bool releasing_held;
 volatile u8 releasing_track;
 
-// Stock's popup call (8d549168(text, 1, 0, seconds_bits)); 0x3f000000 is 2.0
-// seconds in binary32 bits.
-const u32 kPopup = 0x8d549168, kPopupSeconds = 0x3f000000u;
+// Stock's popup call (8d549168(text, line, 0, seconds_bits)); line 0 centers
+// the text and line 1 puts it at the top. 0x3f000000 is 2.0 seconds in
+// binary32 bits.
+const u32 kPopup = 0x8d549168, kPopupLine = 0, kPopupSeconds = 0x3f000000u;
 const char* const kQuantLabels[pattern_cc::kQuantizationChoices] = {
     "off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "pattern"
 };
@@ -137,7 +138,7 @@ const char* const kRootLabels[12] = {
 };
 const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
     "chromatic", "major", "minor", "brain", "dorian", "phrygian",
-    "lydian", "mixo", "locrian"
+    "lydian", "mixolydian", "locrian"
 };
 // The MIDI task queues settings actions; the controller path applies them and
 // shows the popup in settings_poll().
@@ -719,7 +720,8 @@ void settings_poll() {
         }
         have_popup = true;
     }
-    if (have_popup) stock<void(const char*, u32, u32, u32)>(kPopup)(text, 1, 0, kPopupSeconds);
+    if (have_popup)
+        stock<void(const char*, u32, u32, u32)>(kPopup)(text, kPopupLine, 0, kPopupSeconds);
 }
 
 }}}

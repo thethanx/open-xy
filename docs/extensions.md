@@ -521,7 +521,7 @@ semitone right and five semitones up each row; `major` and `minor` move one
 scale degree right and three scale degrees up, so each row starts on the 4th
 scale degree above the root. The root setting is C to B. The scale setting is
 `chromatic` or one of the seven Brain mode names (`major`, `dorian`,
-`phrygian`, `lydian`, `mixo`, `minor`, `locrian`). `Brain` is one separate
+`phrygian`, `lydian`, `mixolydian`, `minor`, `locrian`). `Brain` is one separate
 setting that replaces both root and scale. When it is on, both follow stock's
 resolved Brain triple (`860bf520`, selecting the +0x0c, +0x40 or +0x74 triple
 by the bytes at +0 and +8, the same choice as stock's getter `8d58b324`): the
@@ -529,7 +529,7 @@ words are the parent scale root, the song key and the parent family (0 major,
 1 minor). Stock's Brain note set is the parent root plus that family's seven
 pitch classes (major mask `0xab5`, minor-family mask `0xb35`, as at
 `840aa1f8` and `8d5ab190`); the key word chooses the mode (`major`, `dorian`,
-`phrygian`, `lydian`, `mixo`, `minor`, `locrian` as at `8d5aafcc` and
+`phrygian`, `lydian`, `mixolydian`, `minor`, `locrian` as at `8d5aafcc` and
 `8d5aaeb8`). Keys mode uses those exact seven pitch classes and the same
 isomorphic scale-degree layout as its major/minor modes, so every Keys pad
 plays the same notes as stock's Brain. Selecting a root key or scale pad turns
@@ -568,15 +568,15 @@ settings without the COM screen or any GUI input hook. Pads are counted from
 the top row down:
 
 - **Root keys**: row 2 (second from the top) has the seven white keys `C D E F G A
-  B` in columns 0 to 6. Row 1 (top) has the black keys in a 2 and 3 group: `C#`
-  and `D#` in columns 0 and 1, a gap at column 2, `F#`, `G#` and `A#` in columns
-  3 to 5, a gap at column 6, and `Brain` at column 7. Pressing a key sets the
+  B` in columns 0 to 6. Row 1 (top) has the black keys in one group of five:
+  `C#` and `D#` in columns 1 and 2, `F#`, `G#` and `A#` in columns 3 to 5, gaps
+  at columns 0 and 6, and `Brain` at column 7. Pressing a key sets the
   root note and turns Brain off. Pressing `Brain` turns Brain on and replaces
   both root and scale with the Brain's current root and scale; it shows
   `key/scale: brain`.
-- **Scales**: row 3 columns 0 to 6 are the seven Brain mode names `major`,
-  `dorian`, `phrygian`, `lydian`, `mixo`, `minor` and `locrian`; row 4 column
-  0 is `chromatic`. Pressing a scale pad sets the scale and turns Brain off.
+- **Scales**: row 3 columns 0 to 7 are `chromatic`, then `major`, `dorian`,
+  `phrygian`, `lydian`, `mixolydian`, `minor` and `locrian`. Pressing a scale
+  pad sets the scale and turns Brain off.
 - **Launch quantization**: row 6 columns 0 to 7 are `off`, `1/32`, `1/16`,
   `1/8`, `1/4`, `1/2`, `1 bar` and `pattern`.
 - **Enable**: bottom-left (row 8, column 0) toggles Launch XY on or off. It is
@@ -599,7 +599,7 @@ applied after settings load. The settings are saved in `user/launchpad.cfg`
 (`OXLP`, version 3; version 2 files migrate old Brain root/scale values to the
 Brain setting, and version 1 files are read and migrated to 1/32). Old scale
 values keep their meanings: `chromatic`, `major`, `minor`, then the added
-`dorian`, `phrygian`, `lydian`, `mixo` and `locrian`; old Brain value 3 and old
+`dorian`, `phrygian`, `lydian`, `mixolydian` and `locrian`; old Brain value 3 and old
 root value 12 become the Brain setting. Turning Launch XY
 off releases held notes, resets page, bank and octave, and keeps User settings
 mode visible so the enable pad can turn it on again. The extension blanks all

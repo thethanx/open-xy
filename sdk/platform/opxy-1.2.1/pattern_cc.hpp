@@ -37,7 +37,7 @@ inline u32 next_tick(u32 tick, u32 quantum) {
 }
 
 // Keys mode: root pitch class 0..11 (C..B). Scale: chromatic, major, minor,
-// or the Brain mode names (dorian, phrygian, lydian, mixo, locrian). Brain is
+// or the Brain mode names (dorian, phrygian, lydian, mixolydian, locrian). Brain is
 // one separate setting that replaces both root and scale. Value 3 was the old
 // saved Brain scale and is migrated to the Brain setting.
 enum Root { kRootChoices = 12 };

@@ -117,9 +117,9 @@ int main() {
             "Keys release changed the mode");
     require(pn::mode_after(98, 0, pn::kModePatterns) == pn::kModePatterns,
             "User release changed the mode");
-    // User settings layout: white keys on row_up 6, black keys in 2 and 3
-    // groups on row_up 7, Brain top-right, seven modes on row_up 5,
-    // chromatic on row_up 4 col 0, quantization on row_up 2, enable bottom-left.
+    // User settings layout: white keys on row_up 6, black keys in one group of
+    // five on row_up 7, Brain top-right, chromatic and the seven modes on
+    // row_up 5, quantization on row_up 2, enable bottom-left.
     {
         static const u32 white[7] = {0, 2, 4, 5, 7, 9, 11};
         for (u32 c = 0; c < 7; ++c) {
@@ -129,25 +129,22 @@ int main() {
         }
         u32 pitch = 99;
         require(!pn::settings_root_cell(7, 6, pitch), "a cell right of the white keys was taken");
-        static const u32 black_col[5] = {0, 1, 3, 4, 5};
+        static const u32 black_col[5] = {1, 2, 3, 4, 5};
         static const u32 black_pitch[5] = {1, 3, 6, 8, 10};
         for (u32 i = 0; i < 5; ++i) {
             require(pn::settings_root_cell(black_col[i], 7, pitch) && pitch == black_pitch[i],
                     "a black key named the wrong pitch");
         }
-        require(!pn::settings_root_cell(2, 7, pitch) && !pn::settings_root_cell(6, 7, pitch) &&
+        require(!pn::settings_root_cell(0, 7, pitch) && !pn::settings_root_cell(6, 7, pitch) &&
                 !pn::settings_root_cell(7, 7, pitch), "a gap in the black keys was taken");
         require(pn::settings_brain_cell(7, 7), "Brain is not top-right");
         require(!pn::settings_brain_cell(6, 7), "Brain was taken twice");
-        static const u32 modes[7] = {1, 4, 5, 6, 7, 2, 8};
+        static const u32 modes[8] = {0, 1, 4, 5, 6, 7, 2, 8};
         u32 scale = 99;
-        for (u32 c = 0; c < 7; ++c)
+        for (u32 c = 0; c < 8; ++c)
             require(pn::settings_scale_cell(c, 5, scale) && scale == modes[c],
                     "a scale pad named the wrong scale");
-        require(!pn::settings_scale_cell(7, 5, scale), "an empty scale cell was taken");
-        require(pn::settings_scale_cell(0, 4, scale) && scale == 0,
-                "chromatic is not row 4 col 0");
-        require(!pn::settings_scale_cell(1, 4, scale), "a scale was placed past col 0 on row 4");
+        require(!pn::settings_scale_cell(0, 4, scale), "row 4 has a scale pad");
         u32 quant = 99;
         for (u32 c = 0; c < opxy::platform::pattern_cc::kQuantizationChoices; ++c)
             require(pn::settings_quant_cell(c, 2, quant) && quant == c,

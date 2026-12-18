@@ -1324,7 +1324,7 @@ Brain root/scale values to the Brain setting, and version 1 files are read and m
 through stock's file API (`8fed0348`, `8fed0780`, `8fed05bc`, `8fed00ae`). Launch XY defaults on,
 quantization defaults to `1/32` (12 ticks), root C, scale chromatic and Brain off. Quantization choices
 are `off` (immediate), 12, 24, 48, 96, 192, 384 ticks and `pattern end`; root choices C to B; scale
-choices chromatic, major, minor, dorian, phrygian, lydian, mixo and locrian. Brain is one separate
+choices chromatic, major, minor, dorian, phrygian, lydian, mixolydian and locrian. Brain is one separate
 setting that replaces both root and scale. The seven mode names and masks match stock's Brain mode
 names (`840aa1b0`, `8d5aafcc`, `8d5aaeb8`); old saved scale values 0 to 3 keep their meanings, with
 value 3 migrated to the Brain setting. Off, `pattern_notes` leaves every record unchanged (except User
@@ -1334,10 +1334,11 @@ ring; the controller update drains it, schedules one pending launch per track ag
 track's mute flag with `8d5934fc(controller, track, 0)` when it was set. `sdk_pattern_cc_queued(track)`
 returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. The User button selects mode 2: the top two pad rows
-are root piano keys with Brain at top-right, row 3 holds the seven Brain modes, row 4 col 0 is
-chromatic, row 6 holds quantization and bottom-left toggles Launch XY enable. A pad press queues a
-small settings action on the MIDI task; `sdk_pattern_notes_settings_poll` applies it on the controller
-path, saves the setting and calls stock's popup `8d549168(text, 1, 0, 0x3f000000)` with text such as
+are root piano keys (black keys in one group of five) with Brain at top-right, row 3 holds
+chromatic first and then the seven Brain modes, row 6 holds quantization and bottom-left toggles
+Launch XY enable. A pad press queues a small settings action on the MIDI task;
+`sdk_pattern_notes_settings_poll` applies it on the controller path, saves the setting and calls
+stock's popup `8d549168(text, 0, 0, 0x3f000000)` (line 0 centers the text) with text such as
 `root note: C`, `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8` or `launch XY: off`.
 Turning enable off releases held notes, resets page, bank and octave and keeps settings mode visible
 so the enable pad can turn it on again; other modes blank Launchpad LEDs. No COM or GUI input hook is

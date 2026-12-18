@@ -129,11 +129,10 @@ inline i32 octave_after(u32 number, u32 value, i32 current) {
 const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
 
 // User pad settings mode (row_up 0 is the bottom row):
-//   top row 7   : C# D# blank F# G# A# blank Brain (col 7)
+//   top row 7   : blank C# D# F# G# A# blank Brain (col 7)
 //   row 6       : white keys C D E F G A B in cols 0..6
-//   row 5       : seven Brain mode names major, dorian, phrygian, lydian,
-//                 mixo, minor, locrian in cols 0..6
-//   row 4       : chromatic in col 0
+//   row 5       : chromatic, major, dorian, phrygian, lydian, mixolydian,
+//                 minor, locrian in cols 0..7
 //   row 2       : quantization off, 1/32, 1/16, 1/8, 1/4, 1/2, 1 bar,
 //                 pattern in cols 0..7
 //   row 0 col 0 : Launch XY enable toggle
@@ -147,8 +146,8 @@ inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
         return true;
     }
     if (row_up == 7) {
-        if (column == 0) pitch = 1;
-        else if (column == 1) pitch = 3;
+        if (column == 1) pitch = 1;
+        else if (column == 2) pitch = 3;
         else if (column == 3) pitch = 6;
         else if (column == 4) pitch = 8;
         else if (column == 5) pitch = 10;
@@ -161,20 +160,14 @@ inline bool settings_brain_cell(u32 column, u32 row_up) {
     return column == kSettingsBrainColumn && row_up == kSettingsBrainRow;
 }
 inline bool settings_scale_cell(u32 column, u32 row_up, u32& scale) {
-    if (row_up == 5 && column < 7) {
-        static const u8 modes[7] = {
-            pattern_cc::kScaleMajor, pattern_cc::kScaleDorian, pattern_cc::kScalePhrygian,
-            pattern_cc::kScaleLydian, pattern_cc::kScaleMixo, pattern_cc::kScaleMinor,
-            pattern_cc::kScaleLocrian
-        };
-        scale = modes[column];
-        return true;
-    }
-    if (row_up == 4 && column == 0) {
-        scale = pattern_cc::kScaleChromatic;
-        return true;
-    }
-    return false;
+    if (row_up != 5 || column >= 8) return false;
+    static const u8 modes[8] = {
+        pattern_cc::kScaleChromatic, pattern_cc::kScaleMajor, pattern_cc::kScaleDorian,
+        pattern_cc::kScalePhrygian, pattern_cc::kScaleLydian, pattern_cc::kScaleMixo,
+        pattern_cc::kScaleMinor, pattern_cc::kScaleLocrian
+    };
+    scale = modes[column];
+    return true;
 }
 inline bool settings_quant_cell(u32 column, u32 row_up, u32& quantization) {
     if (row_up != kSettingsQuantRow || column >= pattern_cc::kQuantizationChoices) return false;
