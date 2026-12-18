@@ -423,5 +423,7 @@ bool drum_track();
 bool enabled();
 u32 brain_note(u32 track, u32 note, const void* flags);
 void settings_poll(u32 now_us = 0);
+void compact_usb_midi_packets(u8* data, u32 length);
+void filter_usb_midi_packets(u8* request);
 
 }}}

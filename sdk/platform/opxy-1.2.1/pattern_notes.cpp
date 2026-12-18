@@ -1176,7 +1176,7 @@ void tick(u32 now_us) {
         last_play = static_cast<u8>(playing_now());
         last_stock_sel = byte(0x840a0534);
         Line l;
-        l.str("kp start v4");
+        l.str("kp start v5");
         label_ms(l, now_us);
         l.key("m"); l.num(current_mode);
         l.key("sel"); l.num(current_track);
@@ -1771,6 +1771,52 @@ void settings_poll(u32 now_us) {
         stock<void(const char*, u32, u32, u32)>(kPopup)(text, kPopupLine, 0, kPopupSeconds);
 }
 
+// Stock's USB-MIDI parser stops at the first packet with a non-zero cable
+// nibble. The Launchpad sends a cable 1 duplicate after each cable 0 event, so
+// a 16-byte transfer with two events loses the second event. Keep only cable 0
+// packets and put a cable 1 sentinel after them so stock stops after the kept
+// events.
+void compact_usb_midi_packets(u8* data, u32 length) {
+    if (!data || length < 4u || (length & 3u) != 0u) return;
+    const u32 packets = length / 4u;
+    u32 kept = 0;
+    for (u32 i = 0; i < packets; ++i) {
+        const u8* src = data + i * 4u;
+        if ((src[0] >> 4) != 0u) continue;
+        if (kept != i) {
+            u8* dst = data + kept * 4u;
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = src[3];
+        }
+        ++kept;
+    }
+    if (kept < packets) {
+        u8* sentinel = data + kept * 4u;
+        sentinel[0] = 0x19;
+        sentinel[1] = 0;
+        sentinel[2] = 0;
+        sentinel[3] = 0;
+    }
+}
+
+void filter_usb_midi_packets(u8* request) {
+#if defined(__bfin__)
+    if (!request) return;
+    const u32 base = reinterpret_cast<u32>(request);
+    if (word(base + 0x10u) != 0u) return;
+    u32 actual = word(base + 0x18u);
+    const u32 buffer = word(base + 0x2cu);
+    if (!buffer || actual < 4u) return;
+    if (actual > 64u) actual = 64u;
+    compact_usb_midi_packets(
+        reinterpret_cast<u8*>(static_cast<u32>(buffer)), actual);
+#else
+    (void)request;
+#endif
+}
+
 }}}
 
 // 8d58e452, stock's note release handler: our hook replaces its call to the
@@ -1795,10 +1841,11 @@ void sdk_pattern_notes_midi_in(opxy::u8* record) {
 }
 
 // 8c06a5a0, stock's USB-MIDI bulk IN completion: log raw 4-byte USB-MIDI
-// packets before stock's parser sees them.
+// packets, then drop cable 1 duplicates before stock's parser sees them.
 void sdk_pattern_notes_usb_midi(opxy::u8* request) {
 #if defined(__bfin__)
     opxy::platform::pattern_notes::probe::usb_midi(request);
+    opxy::platform::pattern_notes::filter_usb_midi_packets(request);
 #else
     (void)request;
 #endif

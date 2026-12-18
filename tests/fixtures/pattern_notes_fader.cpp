@@ -397,6 +397,27 @@ int main() {
         require(record[1] == 53);
     }
 
+    // USB-MIDI cable 1 duplicates: keep cable 0 events and put a cable 1
+    // sentinel after them so stock's parser stops after the kept events.
+    {
+        u8 data[16] = {0x09, 0x90, 0x18, 0x00, 0x19, 0x90, 0x18, 0x00,
+                       0x09, 0x90, 0x1a, 0x00, 0x19, 0x90, 0x1a, 0x00};
+        pn::compact_usb_midi_packets(data, sizeof data);
+        require(data[0] == 0x09 && data[1] == 0x90 && data[2] == 0x18 && data[3] == 0x00);
+        require(data[4] == 0x09 && data[5] == 0x90 && data[6] == 0x1a && data[7] == 0x00);
+        require(data[8] == 0x19 && data[9] == 0x00 && data[10] == 0x00 && data[11] == 0x00);
+        u8 one[8] = {0x09, 0x90, 0x1a, 0x7f, 0x19, 0x90, 0x1a, 0x7f};
+        pn::compact_usb_midi_packets(one, sizeof one);
+        require(one[0] == 0x09 && one[1] == 0x90 && one[2] == 0x1a && one[3] == 0x7f);
+        require(one[4] == 0x19 && one[5] == 0x00 && one[6] == 0x00 && one[7] == 0x00);
+        u8 clean[8] = {0x09, 0x90, 0x18, 0x00, 0x09, 0x90, 0x1a, 0x00};
+        pn::compact_usb_midi_packets(clean, sizeof clean);
+        require(clean[0] == 0x09 && clean[4] == 0x09 && clean[6] == 0x1a);
+        u8 none[8] = {0x19, 0x90, 0x18, 0x00, 0x19, 0x90, 0x1a, 0x00};
+        pn::compact_usb_midi_packets(none, sizeof none);
+        require(none[0] == 0x19 && none[1] == 0x00 && none[2] == 0x00 && none[3] == 0x00);
+    }
+
     std::puts("ok");
     return 0;
 }

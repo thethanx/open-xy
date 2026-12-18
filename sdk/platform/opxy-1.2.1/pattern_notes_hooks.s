@@ -21,8 +21,8 @@
  * MIDI message before stock's status filter, dispatcher and note handlers.
  *
  * 8c06a5a0 is stock's USB-MIDI bulk IN completion callback. The stub redoes its
- * entry frame, logs the raw 4-byte USB-MIDI packets, then continues at
- * 8c06a5a8 (SP += -0x10).
+ * entry frame, logs the raw 4-byte USB-MIDI packets, drops cable 1 duplicates,
+ * then continues at 8c06a5a8 (SP += -0x10).
  */
 .section .text
 .include "sdk/platform/opxy-1.2.1/hook.inc"
