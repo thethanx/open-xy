@@ -484,16 +484,16 @@ In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
 selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is track 8.
 In Pattern view the right column is the track column: the top four buttons
 (CC 89, 79, 69, 59) set the active pattern's length to 1 to 4 bars (the top
-button is bar 1), the fifth (CC 49) and sixth (CC 39) are the FX I and FX II
-send buttons, the seventh (CC 29) is red and toggles the active pattern's track
-mute on a tap and turns the grid columns into track volume faders while held,
-and the bottom
+button is bar 1), the fifth (CC 49) and sixth (CC 39) are the green FX I and
+light blue FX II send buttons, the seventh (CC 29) is the amber mixer button
+and turns the grid columns into track volume faders with mute pads on the
+bottom row while held, and the bottom
 button (CC 19) is purple and saves the current scene. The active pattern is the
 last pattern triggered from the pad, or else the current pattern of stock's
 selected track. The top four LEDs always show the active pattern's length (off
 when there is no active pattern), and the bar playing now pulses light blue.
-The fifth and sixth LEDs are dim white, or light blue while their send button
-is held; mute is red and the bottom scene save button is purple. In User
+The fifth and sixth LEDs are green and light blue; the mixer button is amber
+and the bottom scene save button is purple. In User
 settings mode the arrows and right column do nothing; Session, Scene, Keys and
 User still change mode. While Launch XY is on, the mode buttons, arrows and
 right-column CCs are consumed instead of reaching stock's control-change
@@ -506,10 +506,13 @@ to stock's selected-track byte `840a0534`, so stock's routing and GUI follow it.
 `selected_track()`, `active_pattern()`, `held_pattern()` (alias of
 `active_pattern()`), `send_mode()`, `send_fader(track)`, `scene_overlay()`,
 `pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
-`key_state(column, row_up)` and `key_states(states)`; the Launchpad extension
-resets the page, bank and mode to 0 at connect and reads all 64 pad states in one
-pass per frame. `settings_poll(now_us)` takes the low 32 bits of motion time in
-microseconds for the scene save hold timer.
+`key_state(column, row_up)`, `key_states(states)`, `settings_poll(now_us)` and
+`reset()`; the Launchpad extension resets the page, bank and mode to 0 at
+connect, reads all 64 pad states in one pass per frame, and calls `reset()` on
+disconnect (ending any active fader and restoring saved send levels when the
+same project and generation remain loaded). `settings_poll(now_us)` takes the
+low 32 bits of motion time in microseconds for the scene save hold timer and
+refreshes a held send fader.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
@@ -527,33 +530,36 @@ pattern's length. Holding a bar button and pressing a pattern pad still sets
 that pressed pattern's length instead of launching it. The length is the
 record's first byte in 16th steps (`bars * 16`); bit 3 of byte `+0x14` is
 cleared, the project is marked changed and the track is refreshed and published.
-Tapping the red mute button on release toggles the active pattern's track mute
-in the current scene. Holding it turns the grid columns into per-track volume
+Holding the amber mixer button turns the grid columns into per-track volume
 faders for the current track bank: the top row is maximum volume, the third row
 from the top (row_up 5) is 0 dB, the seventh row from the top (row_up 1) is
--60 dB, and the bottom row (row_up 0) is a red mute pad for that column's
-track. Rows 1 to 7 use +6-ish maximum (`0x7fffffff`), +3, 0, -15, -30, -45 and
--60 dB in stock's live track parameter 41 at fixed `0x86bd027c + 0x4080` (Q31 gain,
-`0.5` is 0 dB) with stock's persistent setter `8d5acf28(0x86bd027c, ...)`, as
-stock's CC 7 handler does. Pressing a
-fader pad sets that track's volume; pressing the bottom pad toggles that
-track's mute with `8d5934fc`. `send_mode()` returns `kSendModeVolume` (3) and
-`send_fader(track)` returns the nearest fader row_up 1 to 7 while mute is held;
-the bottom row is not returned as a level. Releasing mute returns to Pattern
+-60 dB, and the bottom row (row_up 0) is a mute pad for that column's track.
+A tap on the mixer button changes no mute. Rows 1 to 7 use +6-ish maximum
+(`0x7fffffff`), +3, 0, -15, -30, -45 and -60 dB in stock's track parameter 41
+at fixed `0x86bd027c + 0x4080` (Q31 gain, `0.5` is 0 dB) with stock's
+persistent setter `8d5acf28(0x86bd027c, ...)`, as stock's CC 7 handler does.
+Pressing a fader pad sets that track's volume; pressing the bottom pad toggles
+that track's mute with `8d5934fc`. `send_mode()` returns `kSendModeVolume` (3)
+and `send_fader(track)` returns the nearest fader row_up 1 to 7 while the mixer
+is held; the bottom row is not returned as a level. Release returns to Pattern
 view and keeps the volumes. The scene
 flag byte is at `+16+track` (bit `0x02`; stock writes `2` muted and `0`
 unmuted). The capability calls stock's mute setter `8d5934fc`, the same call
 stock's CC 9 handler makes, which writes the flag (`8d585394`) and publishes the
-mute state to the audio side (`8d4dc8d2`). Press the red bottom pad again while
-mute is held, or tap mute again, to unmute. Pressing a playing pad without a modifier no
-longer mutes it. Holding the fifth (CC 49) or sixth (CC 39) send button turns
-every track column into an 8-step temporary send fader (bottom pad off/0%, top
-pad 100%): pressing a pad writes that track's live FX I or FX II send word
-(stock track parameter words 22 and 23 at fixed `0x86bd027c + 0x4080`) with
-`8d5acea8(0x86bd027c, ...)`, which publishes it without changing the base value.
-Releasing the send button restores all 16 tracks' saved live words for that
-send; changing mode, turning Launch XY off or changing project ends the fader
-without writing to another project.
+mute state to the audio side (`8d4dc8d2`). Press the bottom mute pad again to
+unmute. Pressing a playing pad without a modifier does not mute it. Holding the
+fifth (CC 49) or sixth (CC 39) send button turns every track column into an
+8-step temporary send fader (bottom pad off/0%, top pad 100%): pressing a pad
+writes that track's FX I or FX II send word (stock track parameter words 22 and
+23 at fixed `0x86bd027c + 0x4080`) with the live setter
+`8d5acea8(0x86bd027c, ...)`, which publishes without changing the stored base
+word. Pressing a send button saves all 16 tracks' live words and their target
+levels. Every controller update while held (`settings_poll`) reapplies a target
+whose live word stock's per-bar reload reset, so the level stays across bar
+boundaries. Releasing the send button restores the 16 saved live words with
+`8d5acea8`; changing mode, turning Launch XY off or changing project ends the
+fader. A changed project pointer (`840a0524`) or generation (`840a0538`) skips
+the restore, and stored project data is never changed by the send fader.
 
 The purple bottom button (CC 19) saves the current scene snapshot (the live
 33-byte scene record: each track's pattern and mute flags) and there is no
@@ -580,9 +586,10 @@ through stock's scene select path from its CC 85 handler: `8d5857ac(scene, 0)`,
 descending by default: scene 1 at the top-left, left to right across rows, to
 scene 64 at the bottom-right. A User setting switches to ascending: scene 1 at
 the bottom-left and scene 64 at the top-right. `key_state` in Scene mode (and
-in the scene picker) returns bit 0 for a valid scene pad, bit 16 for the current
-scene and bit 17 for a used or saved scene. The Scene button is purple when
-active; arrows and the right column are dark in Scene mode.
+in the scene picker) returns 0 for an unused scene, and for a used scene sets
+bit 0, bit 16 for the current scene and bit 17 for a used or saved scene. Only
+used scenes are lit; an unused current scene stays dark. The Scene button is
+purple when active; arrows and the right column are dark in Scene mode.
 
 In Keys mode a grid note is mapped to an isomorphic key note and passed to
 stock's live note path on the selected track; the release hook maps the release
@@ -707,8 +714,8 @@ pulsing in its notes colour (`status 0x92`): light blue on tracks 1 to 8 and
 purple on tracks 9 to 16. Other patterns with notes are solid light blue or
 purple; empty patterns and patterns the track does not hold are dark; on a
 muted track the whole grid column is red, including the create pad and
-missing pads (a queued or playing pad pulses red). In Scene mode the current
-scene is green, used scenes purple and free scenes dim white; the confirm/cancel
+missing pads (a queued or playing pad pulses red). In Scene mode the used
+current scene is green, other used scenes purple and unused scenes dark; the confirm/cancel
 overlay shows green on the confirm pad and red on the cancel pad. In Keys mode root pads are
 light blue, other notes white, chromatic notes outside the stock Brain scale
 off, drum pads light blue (red when muted), volume slider pads dim purple
@@ -722,10 +729,12 @@ green and the other three are dim white. In Keys mode the right column shows
 the selected track green and the other seven dim white; in Pattern view its top
 four length pads show the active pattern's bars 1 to 4 (white, with the playing
 bar pulsing light blue; dark without an active pattern), the fifth and sixth
-send buttons are dim white (light blue while held), mute is red on the seventh
-(and held mute shows volume faders with a red mute pad on the bottom row) and
-the scene save button is purple on the bottom; in Scene mode the right
-column is dark; in User settings mode the right column is dark.
+send buttons are green and light blue, the seventh is the amber mixer button
+(held, it shows volume faders with dim/bright red mute pads on the bottom row)
+and the scene save button is purple on the bottom; in Scene mode the right
+column is dark; in User settings mode the right column is dark. In Scene mode
+and the scene picker, unused scenes are dark, the used current scene is green
+and other used scenes are purple.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

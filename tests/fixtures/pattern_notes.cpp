@@ -197,6 +197,14 @@ int main() {
                     seen[scene] = true;
                 }
         }
+        require(pn::scene_led_state(false, false) == 0 &&
+                pn::scene_led_state(true, false) == 0,
+                "an unused scene was lit");
+        require(pn::scene_led_state(true, true) ==
+                    (1u | pn::kLedSceneUsed | pn::kLedSceneCurrent) &&
+                pn::scene_led_state(false, true) ==
+                    (1u | pn::kLedSceneUsed),
+                "a used scene has the wrong LED state");
         require(pn::scene_confirm_pad(pn::kSceneConfirmColumn, 0) &&
                 !pn::scene_confirm_pad(pn::kSceneCancelColumn, 0) &&
                 pn::scene_cancel_pad(pn::kSceneCancelColumn, 0) &&
@@ -288,7 +296,7 @@ int main() {
                 "a right-column release changed the track");
     }
     // Pattern view track-column buttons: bars 1 to 4 are top four (89..59),
-    // send 1/2 are 49/39, mute is 29 and the purple scene save button is 19.
+    // send 1/2 are 49/39, mixer is 29 and the purple scene save button is 19.
     for (u32 bars = 1; bars <= pn::kPatternLengthBars; ++bars) {
         u32 got = 99;
         require(pn::pattern_length_bar(99 - 10 * bars, got) && got == bars,
@@ -298,20 +306,44 @@ int main() {
         u32 got = 99;
         require(!pn::pattern_length_bar(49, got) && !pn::pattern_length_bar(39, got),
                 "a send button acted as a length button");
-        require(pn::kPatternMuteCc == 29 && pn::kPatternSend1Cc == 49 &&
+        require(pn::kPatternMixerCc == 29 && pn::kPatternSend1Cc == 49 &&
                 pn::kPatternSend2Cc == 39 && pn::kSceneSaveCc == 19,
                 "the track-column CC numbers are wrong");
     }
-    // Send buttons 5 and 6 select FX I and FX II; the eight fader rows map
-    // between Q31 words and rows round trip.
+    // Fader buttons: send 1 (CC 49), send 2 (CC 39) and mixer (CC 29). A
+    // press selects only its fader mode; a matching release ends it; other
+    // releases and unrelated buttons do not change it. A send restore is
+    // allowed only while the same project is still loaded.
     {
-        u32 mode = 0;
-        require(pn::pattern_send_button_cc(49, mode) && mode == pn::kPatternSendModeFx1,
+        require(pn::fader_mode_for_cc(49) == pn::kPatternSendModeFx1,
                 "CC 49 is not the FX I send button");
-        require(pn::pattern_send_button_cc(39, mode) && mode == pn::kPatternSendModeFx2,
+        require(pn::fader_mode_for_cc(39) == pn::kPatternSendModeFx2,
                 "CC 39 is not the FX II send button");
-        require(!pn::pattern_send_button_cc(29, mode) && !pn::pattern_send_button_cc(19, mode),
-                "mute or save scene acted as a send button");
+        require(pn::fader_mode_for_cc(29) == pn::kPatternSendModeVolume,
+                "CC 29 is not the mixer button");
+        require(pn::fader_mode_for_cc(19) == pn::kPatternSendModeOff &&
+                pn::fader_mode_for_cc(89) == pn::kPatternSendModeOff,
+                "a non-fader button selected a fader mode");
+        require(pn::fader_mode_after(pn::kPatternSendModeOff, 29, 127) == pn::kPatternSendModeVolume,
+                "mixer press did not enter volume mode");
+        require(pn::fader_mode_after(pn::kPatternSendModeVolume, 29, 0) == pn::kPatternSendModeOff,
+                "mixer release did not leave volume mode");
+        require(pn::fader_mode_after(pn::kPatternSendModeOff, 49, 127) == pn::kPatternSendModeFx1 &&
+                pn::fader_mode_after(pn::kPatternSendModeFx1, 49, 0) == pn::kPatternSendModeOff,
+                "send 1 press or release failed");
+        require(pn::fader_mode_after(pn::kPatternSendModeOff, 39, 127) == pn::kPatternSendModeFx2 &&
+                pn::fader_mode_after(pn::kPatternSendModeFx2, 39, 0) == pn::kPatternSendModeOff,
+                "send 2 press or release failed");
+        require(pn::fader_mode_after(pn::kPatternSendModeFx1, 39, 127) == pn::kPatternSendModeFx2,
+                "a second fader button did not switch mode");
+        require(pn::fader_mode_after(pn::kPatternSendModeFx1, 29, 0) == pn::kPatternSendModeFx1 &&
+                pn::fader_mode_after(pn::kPatternSendModeVolume, 49, 0) == pn::kPatternSendModeVolume,
+                "a non-matching release changed the fader mode");
+        require(pn::fader_restore_allowed(0x1000, 7, 0x1000, 7) &&
+                !pn::fader_restore_allowed(0x2000, 7, 0x1000, 7) &&
+                !pn::fader_restore_allowed(0x1000, 8, 0x1000, 7) &&
+                !pn::fader_restore_allowed(0, 0, 0, 0),
+                "send restore guard allowed a changed project or generation");
         require(pn::pattern_send_level_word(0) == 0 &&
                 static_cast<u32>(pn::pattern_send_level_word(7)) == 0x7fffffffu,
                 "send fader endpoints are not 0 and full scale");
@@ -378,22 +410,6 @@ int main() {
         require(!pn::punch_cell(6, 7, note) && !pn::punch_cell(0, 5, note) &&
                 !pn::punch_cell(0, 8, note),
                 "a cell outside the punch-in group was taken");
-    }
-    // Pattern view right column: top four buttons are bars 1 to 4, the seventh
-    // is the mute modifier, the bottom is the purple scene save button.
-    {
-        static const u32 cc_bar[4] = {89, 79, 69, 59};
-        for (u32 i = 0; i < 4; ++i) {
-            u32 bars = 0;
-            require(pn::pattern_length_bar(cc_bar[i], bars) && bars == i + 1,
-                    "a length button named the wrong bar count");
-        }
-        u32 bars = 0;
-        require(!pn::pattern_length_bar(49, bars) && !pn::pattern_length_bar(39, bars) &&
-                !pn::pattern_length_bar(19, bars) && !pn::pattern_length_bar(88, bars),
-                "a button outside the length buttons was taken");
-        require(pn::kSceneSaveCc == 19 && pn::kPatternMuteCc == 29,
-                "scene save or mute button moved");
     }
     // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
     // off/muted; the bottom toggles a muted pad back to 0 dB.

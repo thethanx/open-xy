@@ -3,41 +3,22 @@
 #include <opxy/pattern_notes.hpp>
 #include "pattern_cc.hpp"
 
-// The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes):
-// a Launchpad Mini MK3 in Programmer mode sends each pad as a MIDI note. One
-// pad note names one track and one pattern, like a pattern_cc control change:
-// column c (0 to 7) is track c + 1 in the current bank, row r (0 to 7, top row
-// first) is pattern r + 1 on the current page. The top arrows select pages and
-// banks in Pattern view: Up (CC 91) and Down (CC 92) select page 0 (patterns 1
-// to 8) or page 1 (patterns 9 to 16), and Left (CC 93) and Right (CC 94)
-// select track bank 0 (tracks 1 to 8) or bank 1 (tracks 9 to 16); in Keys mode
-// Up and Down shift the selected track's own octave (track 3 starts one octave
-// down). The right column (CC 19 to 89 by tens) selects track 1 to 8 in Keys
-// mode; the top button (89) is track 1. In Pattern view the right column is
-// the track column: the top four buttons (CC 89, 79, 69, 59) show and set the
-// active pattern's length to 1 to 4 bars (the bar playing now pulses light
-// blue), the fifth (CC 49) and sixth (CC 39) are FX I and FX II send faders for
-// the track columns while held, the seventh (CC 29) is red and toggles the
-// active pattern's track mute on a tap and turns the grid into track volume
-// faders while held, and the bottom button (CC 19) is purple: a tap shows confirm/cancel
-// (green/red) on the two bottom-grid pads to its left and saves the current
-// scene to the lowest free scene on confirm, while holding it shows the scene
-// screen and a pad press saves the current snapshot to that scene. Scene mode
-// (Drums button CC 96, purple) turns all 64 pads into scenes 1 to 64; a User
-// setting toggles scene order descending (default, scene 1 top-left) or
-// ascending (scene 1 bottom-left). The active pattern is the last pattern
-// triggered on the pad, or else the current pattern of the XY's selected track.
-// A pad for the pattern already current on its track does not mute; a pad just
-// below the track's last pattern creates and launches the next pattern.
-// Session (CC 95) selects Pattern view, the purple Drums/Scene button (CC 96)
-// selects Scene mode, Keys (CC 97) selects Keys mode, and User (CC 98) selects
-// the pad settings mode. On a drum track in Keys mode the rightmost column is a
-// volume slider for held drum pads and muted drum pads are red. Keys mode keeps
-// one octave per track (track 3 starts one octave down); chromatic scale shows
-// notes outside the stock Brain scale off. A pattern change keeps a track's
-// mute state; a muted track shows its whole grid column red. When Launch XY
-// is off, notes and controls pass through to stock unchanged, except the User
-// button can still open the settings mode to turn Launch XY on again.
+// The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes).
+// A pad note names one track and pattern: column c is track c + 1 in the
+// current bank, row r (top first) is pattern r + 1 on the current page.
+// Pattern view: Up/Down (CC 91/92) select pages 1..8 or 9..16; Left/Right
+// (CC 93/94) select track banks 1..8 or 9..16; top four track-column buttons
+// (CC 89, 79, 69, 59) set the active pattern's length; fifth and sixth
+// (CC 49/39) hold FX I/II send faders; seventh (CC 29) is the amber mixer
+// button, holding volume faders with bottom-row mute pads, and a tap changes no
+// mute; bottom (CC 19) saves the current scene (tap confirm/cancel, hold
+// picker). A pad below the track's last pattern creates and launches the next.
+// Scene mode (CC 96, purple) shows all 64 scenes; only used scenes are lit.
+// Keys mode (CC 97) maps an isomorphic grid, with per-track octave and a volume
+// slider on drum tracks. User (CC 98) selects settings: root, scale, Brain,
+// quantization, enable and scene order. A mute affects the whole track and
+// survives pattern changes; the column shows red. With Launch XY off, controls
+// pass to stock except User can still open settings to enable Launch XY.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -51,28 +32,40 @@ const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
 // In Pattern view the track column shows/sets the active pattern's length (top
 // four bars 1 to 4), is a temporary send fader while the fifth (FX I) or sixth
-// (FX II) button is held, toggles mute red (seventh) and shows track volume
-// faders while mute is held, and saves the scene from
-// the purple bottom button (19).
-const u32 kSceneSaveCc = 19, kPatternMuteCc = 29, kPatternSend1Cc = 49,
+// (FX II) button is held, is the amber mixer button (seventh), and saves the
+// scene from the purple bottom button (19).
+const u32 kSceneSaveCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
           kPatternSend2Cc = 39, kPatternLengthBars = 4;
 const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
           kPatternSendModeOff = 0, kPatternSendModeFx1 = 1,
           kPatternSendModeFx2 = 2, kPatternSendModeVolume = 3,
           kPatternSendLevels = 8;
-// While mute is held, the grid columns are track volume faders in stock's live
-// track parameter 41 (Q31 gain, as stock's CC 7 handler sets it). row_up 0 is
-// the bottom row and is red: it toggles that track's mute. Rows 1 to 7 from
-// the bottom are -60, -45, -30, -15, 0, +3 dB and maximum volume; row_up 5
-// (the third row from the top) is 0 dB and row_up 1 (the seventh from the top)
-// is -60 dB.
+// While the mixer button is held, the grid columns are track volume faders in
+// stock's track parameter 41 (Q31 gain, as stock's CC 7 handler sets it).
+// row_up 0 is the bottom row and is a mute pad: dim red unmuted, bright red
+// muted. Rows 1 to 7 from the bottom are -60, -45, -30, -15, 0, +3 dB and
+// maximum volume; row_up 5 (the third row from the top) is 0 dB and row_up 1
+// (the seventh from the top) is -60 dB.
 const u32 kPatternVolumeParam = 41, kPatternVolumeRowMute = 0;
 const u32 kPatternVolumeLevels = 8;
-inline bool pattern_send_button_cc(u32 number, u32& mode) {
-    if (number == kPatternSend1Cc) mode = kPatternSendModeFx1;
-    else if (number == kPatternSend2Cc) mode = kPatternSendModeFx2;
-    else return false;
-    return true;
+inline u32 fader_mode_for_cc(u32 number) {
+    if (number == kPatternMixerCc) return kPatternSendModeVolume;
+    if (number == kPatternSend1Cc) return kPatternSendModeFx1;
+    if (number == kPatternSend2Cc) return kPatternSendModeFx2;
+    return kPatternSendModeOff;
+}
+// The fader mode after a button press or release: a matching release turns the
+// fader off, another button changes mode, and no other CC changes it.
+inline u32 fader_mode_after(u32 current, u32 number, u32 value) {
+    const u32 mode = fader_mode_for_cc(number);
+    if (!mode) return current;
+    if (!value) return current == mode ? kPatternSendModeOff : current;
+    return mode;
+}
+inline bool fader_restore_allowed(u32 current_project, u32 current_generation,
+                                   u32 saved_project, u32 saved_generation) {
+    return current_project && current_project == saved_project &&
+           current_generation == saved_generation;
 }
 // The eight fader rows from bottom (0, off) to top (7, 100%) in stock's Q31
 // track-parameter units.
@@ -93,7 +86,7 @@ inline u32 pattern_send_fader_row(u32 value) {
     }
     return best;
 }
-// Volume fader rows by row_up (0 bottom to 7 top). Row 0 is the red mute,
+// Volume fader rows by row_up (0 bottom to 7 top). Row 0 is the mute pad,
 // row 1 is -60 dB, row 5 (third from top) is 0 dB and row 7 (top) is maximum.
 inline i32 pattern_volume_level_word(u32 row_up) {
     static const i32 words[kPatternVolumeLevels] = {
@@ -112,7 +105,6 @@ inline u32 pattern_volume_fader_row(u32 value) {
     }
     return best;
 }
-const u32 kPatternModifierMute = 2;
 inline bool pattern_length_bar(u32 number, u32& bars) {
     if (number > kTrackTopCc || (kTrackTopCc - number) % kTrackStep) return false;
     const u32 index = (kTrackTopCc - number) / kTrackStep;
@@ -156,6 +148,12 @@ inline bool scene_for_pad(u32 column, u32 row_up, u32 order, u32& scene) {
     const u32 row = order ? row_up : 7u - row_up;
     scene = row * 8u + column;
     return true;
+}
+// Pad state for a scene slot: 0 when unused, so an empty scene stays dark;
+// otherwise bit 0 is set, with bit 16 for the current and bit 17 for used.
+inline u32 scene_led_state(bool current, bool used) {
+    if (!used) return 0;
+    return 1u | kLedSceneUsed | (current ? kLedSceneCurrent : 0u);
 }
 // Confirm and cancel pads in the Pattern view scene save overlay: the two
 // bottom-row pads to the left of the purple save button.
@@ -434,9 +432,10 @@ inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
 // changed to a release so stock plays nothing: in the scene save picker it
 // saves the current snapshot to that scene; while confirm/cancel waits, the
 // two bottom-row pads save to the lowest free scene or close the overlay; while
-// a send button is held it sets that column's send level temporarily; with the
-// mute button held it sets that column's track volume (rows 1..7) or toggles
-// the track mute (bottom row 0); with a length button held it sets the
+// a send button is held it sets that column's live send level temporarily; the
+// level is refreshed each update so stock's per-bar value reload does not reset
+// it; with the mixer button held it sets that column's track volume (rows 1..7)
+// or toggles the track mute (bottom row 0); with a length button held it sets the
 // pattern's length; on the create pad it creates and launches the next
 // pattern; otherwise it queues a launch on the current page. In Scene mode a
 // grid note selects that scene. In Keys mode the grid note is mapped to its key
@@ -465,7 +464,8 @@ u32 selected_track();
 // settings: bit 9 white piano key, bit 10 black piano key, bit 11 scale pad,
 // bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad, bit 18 scene
 // order pad; bit 1 marks the selected (or enabled) pad. Scene mode and the
-// scene picker: bit 0 valid pad, bit 16 current scene, bit 17 used scene.
+// scene picker: 0 for an unused scene; otherwise bit 0 set, bit 16 current
+// scene, bit 17 used scene.
 // key_states fills 64 states indexed row_up * 8 + column in one pass, so the
 // track's drum or scale state is resolved once per frame.
 u32 key_state(u32 column, u32 row_up);

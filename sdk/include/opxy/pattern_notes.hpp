@@ -8,9 +8,11 @@
 // (0..7, chosen by the right column CCs 19..89 in Keys mode), and the pad LED
 // state. In Pattern view the right column is the track column: the top four
 // buttons show/set the active pattern's length (bars 1 to 4), the fifth and
-// sixth are the FX I and FX II send buttons (temporary faders while held), the
-// seventh toggles mute red, and the bottom is purple and saves the current
-// scene. Scene mode turns all 64 pads into scenes 1 to 64. An extension that
+// sixth are the FX I and FX II send buttons (temporary faders while held; the
+// level stays across bar boundaries while held), the
+// seventh is the amber mixer button (hold for track volume faders and mute
+// pads), and the bottom is purple and saves the current scene. Scene mode
+// turns all 64 pads into scenes 1 to 64; only used scenes are lit. An extension that
 // turns on pattern_notes can show/reset the page, bank, mode and track, read the
 // active pattern, send fader and scene overlay state, read one or all 64 pad
 // states, and poll queued User settings actions.
@@ -19,7 +21,7 @@ namespace opxy { namespace pattern_notes {
 // Mode values for mode() and set_mode().
 const u32 kModePatterns = 0, kModeKeys = 1, kModeScenes = 2, kModeSettings = 3;
 // Pattern view fader modes for send_mode(): FX I and FX II send faders while
-// their buttons are held, and track volume faders while mute (CC 29) is held.
+// their buttons are held, and track volume faders while the mixer (CC 29) is held.
 const u32 kSendModeOff = 0, kSendModeFx1 = 1, kSendModeFx2 = 2, kSendModeVolume = 3;
 // Keys mode state bit: a chromatic-mode note outside the stock Brain scale
 // (shown off; the root stays light blue).
@@ -74,8 +76,8 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // level as a fader row, or 0xffffffff when unavailable or no fader button is
 // held. Send faders use rows 0 (bottom, off) to 7 (top, 100%). Volume faders
 // use rows 1 (-60 dB, seventh row from the top) to 7 (top, maximum volume),
-// with row 5 the third row from the top at 0 dB; row 0 (bottom) is the red
-// mute pad and is not returned as a level.
+// with row 5 the third row from the top at 0 dB; row 0 (bottom) is the mute
+// pad and is not returned as a level.
 u32 send_mode() __asm__("sdk_pattern_notes_send_mode");
 u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 
@@ -95,8 +97,9 @@ u32 scene_overlay() __asm__("sdk_pattern_notes_scene_overlay");
 // bit 10 = black piano key, bit 11 = scale pad, bit 12 = quantization pad,
 // bit 13 = Brain pad, bit 14 = enable pad; bit 1 marks the selected or
 // enabled pad; bit 18 = scene order pad (bit 1 marks ascending). Scene mode
-// (and the Pattern view scene picker overlay): bit 0 = valid scene pad,
-// bit 16 = current scene, bit 17 = used/saved scene. Other pads are dark.
+// (and the Pattern view scene picker overlay): 0 for an unused scene;
+// otherwise bit 0 is set, bit 16 = current scene, bit 17 = used/saved scene.
+// Other pads are dark.
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
 // Fills all 64 pad states in one pass (index row_up * 8 + column). Use this
 // instead of 64 key_state calls when redrawing a frame.
@@ -107,5 +110,10 @@ void key_states(u32* states) __asm__("sdk_pattern_notes_key_states");
 // it, shows the stock popup and advances the hold timer for the purple scene
 // save button.
 void settings_poll(u32 now_us = 0) __asm__("sdk_pattern_notes_settings_poll");
+
+// Reset page, bank, held notes and any active fader (restoring saved send
+// words when the same project and generation are still loaded). Call on
+// disconnect or before reinitialising the pad.
+void reset() __asm__("sdk_pattern_notes_reset");
 
 }}

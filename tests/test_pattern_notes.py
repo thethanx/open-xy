@@ -134,6 +134,34 @@ class OffUnlessAsked(unittest.TestCase):
 
 class Grid(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_fader_and_mixer_paths_against_stock_doubles(self):
+        with tempfile.TemporaryDirectory(prefix='pattern-notes-fader-') as folder:
+            work = Path(folder)
+            stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+            stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
+                                  'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
+            for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
+                stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
+                                      'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
+            (work / 'stock.hpp').write_text(stock, encoding='utf-8')
+            for name in ('pattern_notes.cpp', 'pattern_notes.hpp', 'pattern_cc.hpp'):
+                text = (PLATFORM / name).read_text(encoding='utf-8')
+                (work / ('pattern_notes_impl.cpp' if name == 'pattern_notes.cpp' else name)).write_text(
+                    text, encoding='utf-8')
+            binary = work / ('pattern_notes_fader.exe' if os.name == 'nt' else 'pattern_notes_fader')
+            hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                       '-I' + str(work), '-I' + str(ROOT / 'sdk/include'),
+                       '-I' + str(ROOT / 'sdk/platform'), '-I' + str(PLATFORM),
+                       str(ROOT / 'tests/fixtures/pattern_notes_fader.cpp'),
+                       str(work / 'pattern_notes_impl.cpp'), '-o', str(binary)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), 'ok')
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_grid_mapping_and_the_refused_notes(self):
         with tempfile.TemporaryDirectory(prefix='pattern-notes-') as folder:
             binary = Path(folder) / ('pattern_notes.exe' if os.name == 'nt' else 'pattern_notes')
