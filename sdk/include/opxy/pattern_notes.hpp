@@ -16,7 +16,7 @@ namespace opxy { namespace pattern_notes {
 // Mode values for mode() and set_mode().
 const u32 kModePatterns = 0, kModeKeys = 1, kModeSettings = 2;
 // Keys mode state bit: a chromatic-mode note outside the stock Brain scale
-// (shown dim white; the root stays light blue).
+// (shown off; the root stays light blue).
 const u32 kLedOutOfScale = 32768;
 // User settings pad role bits in key_state().
 const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048,
@@ -57,7 +57,7 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
 // volume slider pad, bit 7 = current volume slider position, bit 8 = a note is
 // sounding on the selected track, bit 15 = a chromatic note outside the stock
-// Brain scale (dim white). User settings mode: bit 9 = white piano key,
+// Brain scale (off). User settings mode: bit 9 = white piano key,
 // bit 10 = black piano key, bit 11 = scale pad, bit 12 = quantization pad,
 // bit 13 = Brain pad, bit 14 = enable pad; bit 1 marks the selected or
 // enabled pad.

@@ -1312,7 +1312,7 @@ gate map at `86bda258` for the selected track. That map is set on every note sta
 or live (`8d5b7d54`), and cleared on note-off (`8d5b7d2c`), so Keys mode can turn an actively
 playing pad red and a sounding drum pad white without a new hook or audio-side state. In chromatic
 scale, `key_state` sets bit 15 (`kLedOutOfScale`) for a non-root note outside stock's resolved
-Brain scale (the Brain triple at `860bf520`), so the extension can show those notes dim white while
+Brain scale (the Brain triple at `860bf520`), so the extension can turn those notes off while
 notes in the Brain scale stay bright white.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
@@ -1322,7 +1322,7 @@ while Launch XY is off so settings mode can re-enable it. In Keys mode the right
 selects tracks 1 to 8 (89 is track 1), updates the stored selected track and writes stock's
 selected-track byte `840a0534`. In Pattern view the top four right-column buttons (89, 79, 69, 59)
 set a held pattern's length to bars 1 to 4; their LEDs are off unless a pattern pad is held, then
-show the held pattern's length bars white with the active playing bar pulsing. The sixth (39) is
+show the held pattern's length bars white with the active playing bar pulsing light blue. The sixth (39) is
 amber and held to mute or unmute a track, and the bottom (19) is red and held to delete a pressed
 pattern; the other two are dark. CC 91/92 select the page in Pattern view or shift the selected
 track's Keys octave; CC 93/94 select the Pattern view track bank (0 for tracks 1 to 8, 1 for

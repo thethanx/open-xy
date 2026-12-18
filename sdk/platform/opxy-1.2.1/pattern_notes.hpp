@@ -25,8 +25,7 @@
 // mode, and User (CC 98) selects the pad settings mode. On a drum track in Keys
 // mode the rightmost column is a volume slider for held drum pads and muted
 // drum pads are red. Keys mode keeps one octave per track (track 3 starts one
-// octave down); chromatic scale shows notes outside the stock Brain scale dim
-// white. A pattern change keeps a track's mute state; all its existing pattern
+// octave down); chromatic scale shows notes outside the stock Brain scale off. A pattern change keeps a track's mute state; all its existing pattern
 // pads show amber while muted. When Launch XY is off, notes and controls pass
 // through to stock unchanged, except the User button can still open the
 // settings mode to turn Launch XY on again.
@@ -346,7 +345,7 @@ u32 selected_track();
 // bit 3 drum pad, bit 4 punch-in FX pad, bit 5 muted drum pad (red),
 // bit 6 volume slider pad, bit 7 current volume slider position, bit 8 a note
 // sounding on the selected track (red on a keys pad, white on a drum pad), bit
-// 15 a chromatic-mode note outside the stock Brain scale (dim white). User
+// 15 a chromatic-mode note outside the stock Brain scale (off). User
 // settings: bit 9 white piano key, bit 10 black piano key, bit 11 scale pad,
 // bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad; bit 1 marks
 // the selected (or enabled) pad.

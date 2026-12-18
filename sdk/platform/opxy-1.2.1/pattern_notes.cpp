@@ -25,7 +25,7 @@
 // default, bottom off/muted red pad; stock's per-key pad level byte at +0x1d is
 // written and published, and a muted live hit is silenced). In chromatic scale
 // the keys state marks non-root notes outside stock's brain scale so the
-// extension can show them dim white. Keys pads report the stock note gate map
+// extension can turn them off. Keys pads report the stock note gate map
 // for the selected track, so the extension can light active notes red and
 // active drum pads white. User settings pads report new LED state bits for
 // piano keys, scales, quantization, Brain and enable.

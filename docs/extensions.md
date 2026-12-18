@@ -486,7 +486,7 @@ In Pattern view the right column has its own controls: the top four buttons
 bar 1), the sixth button (CC 39) is amber and held to mute or unmute a track,
 and the bottom button (CC 19) is red and held to delete a pressed pattern. The
 top four LEDs are off unless a pattern pad is held; while a pattern pad is
-held they show its length, and the bar playing now pulses white. The other two
+held they show its length, and the bar playing now pulses light blue. The other two
 right-column buttons are dark. In User settings mode the arrows and right
 column do nothing; Session, Keys and User still change mode. The selected
 track is stored and written to stock's selected-track byte `840a0534`, so
@@ -579,7 +579,7 @@ bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
 muted drum pad, bit 6 volume slider pad, bit 7 the current slider position,
 bit 8 a note sounding on the selected track (from stock's note gate map, set by
 sequenced and live note starts and cleared on note-off) and bit 15 a chromatic-
-mode note outside the stock Brain scale, for LED feedback.
+mode note outside the stock Brain scale (shown off), for LED feedback.
 
 ### User settings mode
 
@@ -642,8 +642,8 @@ purple on tracks 9 to 16. Other patterns with notes are solid light blue or
 purple; empty patterns and patterns the track does not hold are dark; on a
 muted track every existing pattern pad is amber (a queued or playing pad
 pulses amber); the create pad is dim white. In Keys mode root pads are light
-blue, other notes white, chromatic notes outside the stock Brain scale dim
-white, drum pads light blue (red when muted), volume slider pads dim purple
+blue, other notes white, chromatic notes outside the stock Brain scale off,
+drum pads light blue (red when muted), volume slider pads dim purple
 with the current position bright purple, punch-in FX pads amber, and pads
 outside the grid or MIDI range dark. A note actively playing on the selected
 track turns its keys pad red; on a drum track the sounding drum pad flashes
@@ -653,7 +653,7 @@ others dim white. In User settings mode the active mode button is green and the
 other two are dim white. In Keys mode the right column shows the selected track
 green and the other seven dim white; in Pattern view its top four length pads
 are off unless a pattern pad is held (then bars 1 to the held pattern's length
-are white and the active bar pulses white), mute is amber on the sixth and
+are white and the active bar pulses light blue), mute is amber on the sixth and
 delete red on the bottom, with the others dark; in User settings mode the right
 column is dark.
 
