@@ -583,17 +583,20 @@ selected quantization green, and the active `Brain` pad green when both root and
 scale are `brain`. White keys are white, black keys purple, scale pads light
 blue, quantization pads dim white, Brain amber and the enable pad green or red.
 
-Each pad press is handled on the MIDI task and queued; the extension's update
-callback calls `settings_poll()` on the controller path, which saves the chosen
-value in `user/launchpad.cfg` and shows a stock popup for about 2 seconds:
-`root note: C`, `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8`
-or `launch XY: off`. The settings are saved in `user/launchpad.cfg` (`OXLP`,
-version 2; version 1 files are read and migrated to 1/32). Old scale values
-keep their meanings: `chromatic`, `major`, `minor`, `brain`, then the added
-`dorian`, `phrygian`, `lydian`, `mixo` and `locrian`. Turning Launch XY off
-releases held notes, resets page, bank and octave, and keeps User settings mode
-visible so the enable pad can turn it on again. The extension blanks all other
-modes while Launch XY is off. The stock COM and System menus are untouched.
+Each pad press is handled on the MIDI task and queued in order; the extension's
+update callback calls `settings_poll()` on the controller path, which saves the
+chosen values in `user/launchpad.cfg` and shows a stock popup for about 2
+seconds: `root note: C`, `scale: dorian`, `key/scale: brain`,
+`launch quantization: 1/8` or `launch XY: off`. Quick presses apply in order;
+leaving settings mode clears queued actions. The enable pad queues a toggle,
+applied after settings load. The settings are saved in `user/launchpad.cfg`
+(`OXLP`, version 2; version 1 files are read and migrated to 1/32). Old scale
+values keep their meanings: `chromatic`, `major`, `minor`, `brain`, then the
+added `dorian`, `phrygian`, `lydian`, `mixo` and `locrian`. Turning Launch XY
+off releases held notes, resets page, bank and octave, and keeps User settings
+mode visible so the enable pad can turn it on again. The extension blanks all
+other modes while Launch XY is off, except the User button stays dim white so
+settings can be opened again. The stock COM and System menus are untouched.
 
 A launch follows the selected quantization. For a note division (`1/32` to
 `1 bar`) the switch waits for the next boundary of that division in the
@@ -617,7 +620,8 @@ white unless it is muted. The active mode button is green and the
 other dim white. In Pattern view the active page and bank arrows are green and
 the others dim white. In User settings mode the active mode button is green and
 the other two are dim white. The right column shows the selected track green and
-the other seven dim white.
+the other seven dim white, except in User settings mode where the right column
+is dark.
 
 This capability uses the `pattern_cc` queue and controller update, so an
 extension turns on both:

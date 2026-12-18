@@ -179,13 +179,23 @@ void append_text(char* out, u32 size, const char* text) {
     if (text) copy_text(out + n, text, n < size ? size - n : 0);
 }
 
+// The MIDI task queues settings actions and the controller path drains them.
+// Each slot packs the action in the high nibble and its value in the low nibble.
 enum SettingsAction {
-    kActionNone = 0, kActionRoot, kActionScale, kActionBrain, kActionQuant, kActionEnable
+    kActionRoot = 1, kActionScale, kActionBrain, kActionQuant, kActionEnable
 };
-volatile u8 pending_action, pending_value;
+const u32 kSettingsQueue = 16;
+volatile u8 settings_queue[kSettingsQueue];
+volatile u8 settings_head, settings_tail;
 void queue_action(u8 action, u8 value) {
-    pending_value = value;
-    pending_action = action;
+    const u8 head = settings_head;
+    const u8 next = static_cast<u8>((head + 1u) % kSettingsQueue);
+    if (next == settings_tail) return;  // full: drop this action
+    settings_queue[head] = static_cast<u8>((action << 4) | (value & 0x0fu));
+    settings_head = next;
+}
+void clear_settings_queue() {
+    settings_head = settings_tail = 0;
 }
 
 void reset_launchpad_state() {
@@ -212,7 +222,7 @@ void settings_pad(u32 column, u32 row_up) {
     } else if (settings_quant_cell(column, row_up, value)) {
         queue_action(kActionQuant, static_cast<u8>(value));
     } else if (settings_enable_cell(column, row_up)) {
-        queue_action(kActionEnable, pattern_cc::enabled() ? 0 : 1);
+        queue_action(kActionEnable, 0);
     }
 }
 
@@ -546,6 +556,7 @@ void set_mode(u32 value) {
     if (value >= kModes || value == current_mode) return;
     release_held_notes();
     current_mode = static_cast<u8>(value);
+    clear_settings_queue();
 }
 
 u32 selected_track() { return current_track; }
@@ -664,44 +675,59 @@ void key_states(u32* states) {
 
 void settings_poll() {
     pattern_cc::ensure_settings();
-    const u8 action = pending_action;
-    if (!action) return;
-    const u8 value = pending_value;
-    pending_action = kActionNone;
-    char text[48] = {};
-    switch (action) {
-        case kActionRoot:
-            pattern_cc::set_root_note(value);
-            copy_text(text, "root note: ", sizeof(text));
-            if (value < 12) append_text(text, sizeof(text), kRootLabels[value]);
-            break;
-        case kActionScale:
-            pattern_cc::set_scale(value);
-            copy_text(text, "scale: ", sizeof(text));
-            if (value < pattern_cc::kScaleChoices) append_text(text, sizeof(text), kScaleLabels[value]);
-            break;
-        case kActionBrain:
-            pattern_cc::set_root_note(pattern_cc::kRootBrain);
-            pattern_cc::set_scale(pattern_cc::kScaleBrain);
-            copy_text(text, "key/scale: brain", sizeof(text));
-            break;
-        case kActionQuant:
-            pattern_cc::set_quantization(value);
-            copy_text(text, "launch quantization: ", sizeof(text));
-            if (value < pattern_cc::kQuantizationChoices)
-                append_text(text, sizeof(text), kQuantLabels[value]);
-            break;
-        case kActionEnable: {
-            const bool was = pattern_cc::enabled();
-            pattern_cc::set_enabled(value != 0);
-            if (was && !pattern_cc::enabled()) reset_launchpad_state();
-            copy_text(text, pattern_cc::enabled() ? "launch XY: on" : "launch XY: off", sizeof(text));
-            break;
-        }
-        default:
-            return;
+    if (current_mode != kModeSettings) {
+        clear_settings_queue();
+        return;
     }
-    stock<void(const char*, u32, u32, u32)>(kPopup)(text, 1, 0, kPopupSeconds);
+    char text[48] = {};
+    bool have_popup = false;
+    for (u32 count = 0; count < kSettingsQueue; ++count) {
+        if (current_mode != kModeSettings) {
+            clear_settings_queue();
+            return;
+        }
+        const u8 tail = settings_tail;
+        if (tail == settings_head) break;
+        const u8 packed = settings_queue[tail];
+        settings_tail = static_cast<u8>((tail + 1u) % kSettingsQueue);
+        const u8 action = packed >> 4;
+        const u8 value = packed & 0x0fu;
+        switch (action) {
+            case kActionRoot:
+                pattern_cc::set_root_note(value);
+                copy_text(text, "root note: ", sizeof(text));
+                if (value < 12) append_text(text, sizeof(text), kRootLabels[value]);
+                break;
+            case kActionScale:
+                pattern_cc::set_scale(value);
+                copy_text(text, "scale: ", sizeof(text));
+                if (value < pattern_cc::kScaleChoices)
+                    append_text(text, sizeof(text), kScaleLabels[value]);
+                break;
+            case kActionBrain:
+                pattern_cc::set_root_note(pattern_cc::kRootBrain);
+                pattern_cc::set_scale(pattern_cc::kScaleBrain);
+                copy_text(text, "key/scale: brain", sizeof(text));
+                break;
+            case kActionQuant:
+                pattern_cc::set_quantization(value);
+                copy_text(text, "launch quantization: ", sizeof(text));
+                if (value < pattern_cc::kQuantizationChoices)
+                    append_text(text, sizeof(text), kQuantLabels[value]);
+                break;
+            case kActionEnable: {
+                const bool was = pattern_cc::enabled();
+                pattern_cc::set_enabled(!was);
+                if (was && !pattern_cc::enabled()) reset_launchpad_state();
+                copy_text(text, pattern_cc::enabled() ? "launch XY: on" : "launch XY: off", sizeof(text));
+                break;
+            }
+            default:
+                continue;
+        }
+        have_popup = true;
+    }
+    if (have_popup) stock<void(const char*, u32, u32, u32)>(kPopup)(text, 1, 0, kPopupSeconds);
 }
 
 }}}
