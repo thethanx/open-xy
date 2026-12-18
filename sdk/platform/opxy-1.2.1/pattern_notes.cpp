@@ -24,6 +24,7 @@ opxy::u32 sdk_pattern_notes_note_off(opxy::u8* record) __asm__("sdk_pattern_note
 void sdk_pattern_notes_control_change_hook(opxy::u8* record)
     __asm__("sdk_pattern_notes_control_change_hook");
 void sdk_pattern_notes_midi_in(opxy::u8* record) __asm__("sdk_pattern_notes_midi_in");
+void sdk_pattern_notes_usb_midi(opxy::u8* request) __asm__("sdk_pattern_notes_usb_midi");
 opxy::u32 sdk_pattern_notes_page() __asm__("sdk_pattern_notes_page");
 void sdk_pattern_notes_set_page(opxy::u32 value) __asm__("sdk_pattern_notes_set_page");
 opxy::u32 sdk_pattern_notes_track_bank() __asm__("sdk_pattern_notes_track_bank");
@@ -763,7 +764,7 @@ const u32 kFileOpen = 0x8fed0348, kFileWrite = 0x8fed0780, kFileClose = 0x8fed00
 const char kPath[] = "user/keys_probe.txt";
 const u32 kPlaying = 0x860c9b39;
 const u32 kRingSize = 256, kRingMask = 255, kBufferSize = 65536;
-enum Kind { kNoteOn = 1, kNoteOff = 2, kBrain = 3, kMidiIn = 4 };
+enum Kind { kNoteOn = 1, kNoteOff = 2, kBrain = 3, kMidiIn = 4, kUsbMidi = 5 };
 struct Event {
     u8 kind, mode, selected, pad;
     u8 held_before, held_after, htr_before, htr_after;
@@ -910,6 +911,60 @@ void midi_in(const u8* record) {
         e.pad = static_cast<u8>(pad_index(column, row_up));
     push(e);
 }
+void usb_midi(const u8* request) {
+    if (!request) return;
+    const u32 base = reinterpret_cast<u32>(request);
+    const u32 status = word(base + 0x10u);
+    u32 actual = word(base + 0x18u);
+    const u32 buffer = word(base + 0x2cu);
+    if (actual > 64u) actual = 64u;
+    if (status != 0u || !buffer || actual == 0u) {
+        Event e = {};
+        e.kind = kUsbMidi;
+        e.mode = current_mode;
+        e.selected = current_track;
+        e.pad = 0xff;
+        e.htr_before = kCurrentTrackPad;
+        e.htr_after = kCurrentTrackPad;
+        e.out_note = static_cast<u8>(status & 0xffu);
+        e.out_vel = static_cast<u8>(actual);
+        e.ret = 0xff;
+        e.flags10 = 1;
+        push(e);
+        return;
+    }
+    const u8* data = reinterpret_cast<const u8*>(static_cast<u32>(buffer));
+    const u32 packets = actual / 4u;
+    for (u32 i = 0; i < packets; ++i) {
+        Event e = {};
+        e.kind = kUsbMidi;
+        e.mode = current_mode;
+        e.selected = current_track;
+        e.pad = 0xff;
+        e.htr_before = kCurrentTrackPad;
+        e.htr_after = kCurrentTrackPad;
+        e.in_status = data[i * 4u];
+        e.in_note = data[i * 4u + 1u];
+        e.in_vel = data[i * 4u + 2u];
+        e.in_flags = data[i * 4u + 3u];
+        e.out_vel = static_cast<u8>(actual);
+        e.ret = static_cast<u8>(i);
+        push(e);
+    }
+    if (actual % 4u) {
+        Event e = {};
+        e.kind = kUsbMidi;
+        e.mode = current_mode;
+        e.selected = current_track;
+        e.pad = 0xff;
+        e.htr_before = kCurrentTrackPad;
+        e.htr_after = kCurrentTrackPad;
+        e.out_vel = static_cast<u8>(actual);
+        e.ret = 0xfe;
+        e.flags10 = static_cast<u8>(actual % 4u);
+        push(e);
+    }
+}
 u32 brain_last_in[16], brain_last_out[16];
 u8 brain_last_held[16], brain_valid[16];
 void brain_event(u32 track, u32 note_in, u32 note_out) {
@@ -928,6 +983,26 @@ void brain_event(u32 track, u32 note_in, u32 note_out) {
     push(e);
 }
 void format_event(Line& l, const Event& e) {
+    if (e.kind == kUsbMidi) {
+        l.str("kp usb");
+        label_ms(l, e.clock);
+        l.key("s"); l.num(e.seq);
+        l.key("len"); l.num(e.out_vel);
+        if (e.ret == 0xff) {
+            l.key("err"); l.hex(e.out_note, 2);
+            return;
+        }
+        if (e.ret == 0xfe) {
+            l.key("tail"); l.num(e.flags10);
+            return;
+        }
+        l.key("i"); l.num(e.ret);
+        l.key("b"); l.hex(e.in_status, 2); l.ch(' ');
+        l.hex(e.in_note, 2); l.ch(' ');
+        l.hex(e.in_vel, 2); l.ch(' ');
+        l.hex(e.in_flags, 2);
+        return;
+    }
     if (e.kind == kMidiIn) {
         l.str("kp midi");
         label_ms(l, e.clock);
@@ -1101,7 +1176,7 @@ void tick(u32 now_us) {
         last_play = static_cast<u8>(playing_now());
         last_stock_sel = byte(0x840a0534);
         Line l;
-        l.str("kp start v3");
+        l.str("kp start v4");
         label_ms(l, now_us);
         l.key("m"); l.num(current_mode);
         l.key("sel"); l.num(current_track);
@@ -1716,6 +1791,16 @@ void sdk_pattern_notes_midi_in(opxy::u8* record) {
     opxy::platform::pattern_notes::probe::midi_in(record);
 #else
     (void)record;
+#endif
+}
+
+// 8c06a5a0, stock's USB-MIDI bulk IN completion: log raw 4-byte USB-MIDI
+// packets before stock's parser sees them.
+void sdk_pattern_notes_usb_midi(opxy::u8* request) {
+#if defined(__bfin__)
+    opxy::platform::pattern_notes::probe::usb_midi(request);
+#else
+    (void)request;
 #endif
 }
 
