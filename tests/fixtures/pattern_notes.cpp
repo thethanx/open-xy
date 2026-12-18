@@ -102,17 +102,23 @@ int main() {
         require(!pn::grid_cell(10, c, r) && !pn::grid_cell(89, c, r),
                 "a note outside the grid was taken");
     }
-    // Mode buttons: Session selects Pattern view and Keys selects Keys mode;
+    // Mode buttons: Session selects Pattern view, the Drums/Scene button (96)
+    // selects Scene mode, Keys selects Keys mode and User selects settings;
     // releases and every other control keep the mode.
     require(pn::mode_after(95, 127, pn::kModeKeys) == pn::kModePatterns,
             "Session did not select Pattern view");
+    require(pn::mode_after(96, 127, pn::kModePatterns) == pn::kModeScenes,
+            "Drums did not select Scene mode");
     require(pn::mode_after(97, 127, pn::kModePatterns) == pn::kModeKeys,
             "Keys did not select Keys mode");
     require(pn::mode_after(98, 127, pn::kModePatterns) == pn::kModeSettings,
             "User did not select settings mode");
-    require(pn::kUser == 98 && pn::kModes == 3, "User mode constant moved");
+    require(pn::kScene == 96 && pn::kUser == 98 && pn::kModes == 4,
+            "mode constants moved");
     require(pn::mode_after(95, 0, pn::kModeKeys) == pn::kModeKeys,
             "Session release changed the mode");
+    require(pn::mode_after(96, 0, pn::kModeKeys) == pn::kModeKeys,
+            "Scene release changed the mode");
     require(pn::mode_after(97, 0, pn::kModePatterns) == pn::kModePatterns,
             "Keys release changed the mode");
     require(pn::mode_after(98, 0, pn::kModePatterns) == pn::kModePatterns,
@@ -153,6 +159,51 @@ int main() {
                 "a cell outside quantization row was taken");
         require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
                 !pn::settings_enable_cell(0, 1), "the enable pad moved");
+        require(pn::settings_scene_order_cell(1, 0) &&
+                !pn::settings_scene_order_cell(0, 0) &&
+                !pn::settings_scene_order_cell(1, 1), "the scene order pad is wrong");
+    }
+    // Scene mode pad mapping: default descending starts scene 1 top-left and
+    // runs left to right; ascending starts scene 1 bottom-left and ends top-right.
+    {
+        u32 scene = 99;
+        require(pn::scene_for_pad(0, 7, pc::kSceneDescending, scene) && scene == 0,
+                "descending top-left is not scene 1");
+        require(pn::scene_for_pad(7, 7, pc::kSceneDescending, scene) && scene == 7,
+                "descending top-right is not scene 8");
+        require(pn::scene_for_pad(0, 6, pc::kSceneDescending, scene) && scene == 8,
+                "descending second row left is not scene 9");
+        require(pn::scene_for_pad(0, 0, pc::kSceneDescending, scene) && scene == 56,
+                "descending bottom-left is not scene 57");
+        require(pn::scene_for_pad(7, 0, pc::kSceneDescending, scene) && scene == 63,
+                "descending bottom-right is not scene 64");
+        require(pn::scene_for_pad(0, 0, pc::kSceneAscending, scene) && scene == 0,
+                "ascending bottom-left is not scene 1");
+        require(pn::scene_for_pad(7, 0, pc::kSceneAscending, scene) && scene == 7,
+                "ascending bottom-right is not scene 8");
+        require(pn::scene_for_pad(0, 7, pc::kSceneAscending, scene) && scene == 56,
+                "ascending top-left is not scene 57");
+        require(pn::scene_for_pad(7, 7, pc::kSceneAscending, scene) && scene == 63,
+                "ascending top-right is not scene 64");
+        require(!pn::scene_for_pad(8, 0, 0, scene) && !pn::scene_for_pad(0, 8, 0, scene) &&
+                !pn::scene_for_pad(0, 0, 2, scene), "an invalid scene pad was taken");
+        for (u32 order = 0; order < 2; ++order) {
+            bool seen[64] = {};
+            for (u32 row_up = 0; row_up < 8; ++row_up)
+                for (u32 column = 0; column < 8; ++column) {
+                    require(pn::scene_for_pad(column, row_up, order, scene) && scene < 64,
+                            "a scene pad named an out-of-range scene");
+                    require(!seen[scene], "two scene pads named the same scene");
+                    seen[scene] = true;
+                }
+        }
+        require(pn::scene_confirm_pad(pn::kSceneConfirmColumn, 0) &&
+                !pn::scene_confirm_pad(pn::kSceneCancelColumn, 0) &&
+                pn::scene_cancel_pad(pn::kSceneCancelColumn, 0) &&
+                !pn::scene_cancel_pad(pn::kSceneConfirmColumn, 0) &&
+                !pn::scene_confirm_pad(pn::kSceneConfirmColumn, 1) &&
+                !pn::scene_cancel_pad(pn::kSceneCancelColumn, 1),
+                "confirm/cancel pads are wrong");
     }
     require(pn::mode_after(91, 127, pn::kModePatterns) == pn::kModePatterns,
             "an arrow changed the mode");
@@ -214,6 +265,20 @@ int main() {
     require(pn::pitch_in_mask(50, 2, 0x6adu), "D is not in D dorian");
     require(!pn::pitch_in_mask(51, 2, 0x6adu), "D# was accepted in D dorian");
     require(!pn::pitch_in_mask(48, 12, 0x0ab5u), "an invalid root was accepted");
+    // Launchpad control CCs: the right column 19..89, arrows 91..94 and mode
+    // buttons 95..98. Other CCs (including pattern_cc 108..123) pass through.
+    for (u32 number = 19; number <= 89; number += 10) {
+        require(pn::right_column_cc(number) && pn::launchpad_cc(number),
+                "a right-column CC was not a Launchpad control");
+    }
+    require(!pn::right_column_cc(20) && !pn::launchpad_cc(20),
+            "a non-column CC was taken as a Launchpad control");
+    for (u32 number = 91; number <= 98; ++number)
+        require(!pn::right_column_cc(number) && pn::launchpad_cc(number),
+                "an arrow or mode CC was not a Launchpad control");
+    require(!pn::launchpad_cc(18) && !pn::launchpad_cc(99) &&
+            !pn::launchpad_cc(108) && !pn::launchpad_cc(123),
+            "a non-Launchpad CC was consumed");
     // Right column selects tracks 1 to 8, top (89) is track 1.
     for (u32 track = 0; track < pn::kTracksSelectable; ++track) {
         u32 got = 99;
@@ -221,6 +286,66 @@ int main() {
                 "a right-column CC selected the wrong track");
         require(!pn::track_for_cc(89 - 10 * track, 0, got) && got == track,
                 "a right-column release changed the track");
+    }
+    // Pattern view track-column buttons: bars 1 to 4 are top four (89..59),
+    // send 1/2 are 49/39, mute is 29 and the purple scene save button is 19.
+    for (u32 bars = 1; bars <= pn::kPatternLengthBars; ++bars) {
+        u32 got = 99;
+        require(pn::pattern_length_bar(99 - 10 * bars, got) && got == bars,
+                "a track-column bar button selected the wrong length");
+    }
+    {
+        u32 got = 99;
+        require(!pn::pattern_length_bar(49, got) && !pn::pattern_length_bar(39, got),
+                "a send button acted as a length button");
+        require(pn::kPatternMuteCc == 29 && pn::kPatternSend1Cc == 49 &&
+                pn::kPatternSend2Cc == 39 && pn::kSceneSaveCc == 19,
+                "the track-column CC numbers are wrong");
+    }
+    // Send buttons 5 and 6 select FX I and FX II; the eight fader rows map
+    // between Q31 words and rows round trip.
+    {
+        u32 mode = 0;
+        require(pn::pattern_send_button_cc(49, mode) && mode == pn::kPatternSendModeFx1,
+                "CC 49 is not the FX I send button");
+        require(pn::pattern_send_button_cc(39, mode) && mode == pn::kPatternSendModeFx2,
+                "CC 39 is not the FX II send button");
+        require(!pn::pattern_send_button_cc(29, mode) && !pn::pattern_send_button_cc(19, mode),
+                "mute or save scene acted as a send button");
+        require(pn::pattern_send_level_word(0) == 0 &&
+                static_cast<u32>(pn::pattern_send_level_word(7)) == 0x7fffffffu,
+                "send fader endpoints are not 0 and full scale");
+        for (u32 level = 0; level < pn::kPatternSendLevels; ++level)
+            require(pn::pattern_send_fader_row(
+                        static_cast<u32>(pn::pattern_send_level_word(level))) == level,
+                    "a send fader row did not round trip");
+        require(pn::pattern_send_fader_row(0xffffffffu) == 7,
+                "an above-full-scale send did not clamp to the top row");
+        require(pn::pattern_send_fader_row(1) == 0,
+                "a near-zero send did not map to the bottom row");
+    }
+    // Held mute volume faders: stock track parameter 41, row_up 0 (bottom) is
+    // the red mute pad, row_up 1 (seventh from top) is -60 dB, row_up 5 (third
+    // from top) is 0 dB and row_up 7 (top) is maximum volume. The seven level
+    // rows round trip through the Q31 values.
+    {
+        require(pn::kPatternVolumeParam == 41, "track volume parameter moved");
+        require(pn::kPatternVolumeRowMute == 0, "volume mute row is not the bottom row");
+        require(pn::kPatternVolumeLevels == 8, "volume fader row count moved");
+        require(static_cast<u32>(pn::pattern_volume_level_word(5)) == 0x40000000u,
+                "third row from the top is not 0 dB");
+        require(static_cast<u32>(pn::pattern_volume_level_word(1)) == 0x0010624eu,
+                "seventh row from the top is not -60 dB");
+        require(static_cast<u32>(pn::pattern_volume_level_word(7)) == 0x7fffffffu,
+                "top volume row is not maximum volume");
+        for (u32 row_up = 1; row_up < pn::kPatternVolumeLevels; ++row_up)
+            require(pn::pattern_volume_fader_row(
+                        static_cast<u32>(pn::pattern_volume_level_word(row_up))) == row_up,
+                    "a volume fader row did not round trip");
+        require(pn::pattern_volume_fader_row(0) == 1,
+                "a zero volume did not map to the -60 dB row");
+        require(pn::pattern_volume_fader_row(0xffffffffu) == 7,
+                "an above-maximum volume did not clamp to the top row");
     }
     {
         u32 got = 99;
@@ -254,8 +379,8 @@ int main() {
                 !pn::punch_cell(0, 8, note),
                 "a cell outside the punch-in group was taken");
     }
-    // Pattern view right column: top four buttons are bars 1 to 4, the sixth
-    // is the mute modifier, the bottom is the delete modifier.
+    // Pattern view right column: top four buttons are bars 1 to 4, the seventh
+    // is the mute modifier, the bottom is the purple scene save button.
     {
         static const u32 cc_bar[4] = {89, 79, 69, 59};
         for (u32 i = 0; i < 4; ++i) {
@@ -267,8 +392,8 @@ int main() {
         require(!pn::pattern_length_bar(49, bars) && !pn::pattern_length_bar(39, bars) &&
                 !pn::pattern_length_bar(19, bars) && !pn::pattern_length_bar(88, bars),
                 "a button outside the length buttons was taken");
-        require(pn::kPatternDeleteCc == 19 && pn::kPatternMuteCc == 39,
-                "pattern delete or mute button moved");
+        require(pn::kSceneSaveCc == 19 && pn::kPatternMuteCc == 29,
+                "scene save or mute button moved");
     }
     // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
     // off/muted; the bottom toggles a muted pad back to 0 dB.

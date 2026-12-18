@@ -88,15 +88,10 @@ const u32 kPatternBars = 4, kPatternStepsPerBar = 16;
 inline bool valid_pattern_bars(u32 bars) { return bars >= 1 && bars <= kPatternBars; }
 inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
 
-// A scene's pattern byte after pattern `deleted` is removed from a track that
-// held `count` patterns. Later patterns follow it down; a scene that pointed at
-// the deleted pattern points at the next shifted pattern, or the new last one.
-inline u32 scene_after_delete(u32 value, u32 deleted, u32 count) {
-    if (count <= 1 || deleted >= count || value >= count) return value;
-    if (value > deleted) return value - 1;
-    if (value == deleted) return deleted + 1 < count ? deleted : deleted - 1;
-    return value;
-}
+// Scene mode order: descending starts scene 1 at the top-left (default), and
+// ascending starts scene 1 at the bottom-left. Saved in user/launchpad.cfg.
+enum SceneOrder { kSceneDescending = 0, kSceneAscending = 1, kSceneOrderChoices = 2 };
+inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
 
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
 // selected division. Off, MIDI behaves as stock. Default on, 1/32 note.
@@ -111,6 +106,8 @@ u32 scale();
 void set_scale(u32 value);
 bool brain();
 void set_brain(bool on);
+u32 scene_order();
+void set_scene_order(u32 value);
 
 // The track's pattern count, or 0 without a loaded project.
 u32 pattern_count(u32 track);
@@ -127,9 +124,6 @@ u32 queued(u32 track);
 
 // Queue creating the next pattern on a track and launching it (MIDI task).
 void queue_create(u32 track);
-
-// Queue deleting one pattern on a track (MIDI task). The last pattern is kept.
-void queue_delete(u32 track, u32 pattern);
 
 // Queue setting one pattern's length in bars, 1 to 4 (MIDI task).
 void queue_length(u32 track, u32 pattern, u32 bars);

@@ -13,22 +13,31 @@
 // select track bank 0 (tracks 1 to 8) or bank 1 (tracks 9 to 16); in Keys mode
 // Up and Down shift the selected track's own octave (track 3 starts one octave
 // down). The right column (CC 19 to 89 by tens) selects track 1 to 8 in Keys
-// mode; the top button (89) is track 1. In Pattern view the right column has
-// its own controls: the top four buttons (CC 89, 79, 69, 59) set a held
-// pattern's length to 1 to 4 bars (their LEDs are off unless a pattern pad is
-// held, then show its length and pulse the active bar), the sixth button
-// (CC 39) is amber and held to mute or unmute a track's pattern, and the
-// bottom button (CC 19) is red and held to delete a pressed pattern. A pad for
-// the pattern already current on its track does not mute;
-// a pad just below the track's last pattern creates and launches the next
-// pattern. Session (CC 95) selects Pattern view, Keys (CC 97) selects Keys
-// mode, and User (CC 98) selects the pad settings mode. On a drum track in Keys
-// mode the rightmost column is a volume slider for held drum pads and muted
-// drum pads are red. Keys mode keeps one octave per track (track 3 starts one
-// octave down); chromatic scale shows notes outside the stock Brain scale off. A pattern change keeps a track's mute state; all its existing pattern
-// pads show amber while muted. When Launch XY is off, notes and controls pass
-// through to stock unchanged, except the User button can still open the
-// settings mode to turn Launch XY on again.
+// mode; the top button (89) is track 1. In Pattern view the right column is
+// the track column: the top four buttons (CC 89, 79, 69, 59) show and set the
+// active pattern's length to 1 to 4 bars (the bar playing now pulses light
+// blue), the fifth (CC 49) and sixth (CC 39) are FX I and FX II send faders for
+// the track columns while held, the seventh (CC 29) is red and toggles the
+// active pattern's track mute on a tap and turns the grid into track volume
+// faders while held, and the bottom button (CC 19) is purple: a tap shows confirm/cancel
+// (green/red) on the two bottom-grid pads to its left and saves the current
+// scene to the lowest free scene on confirm, while holding it shows the scene
+// screen and a pad press saves the current snapshot to that scene. Scene mode
+// (Drums button CC 96, purple) turns all 64 pads into scenes 1 to 64; a User
+// setting toggles scene order descending (default, scene 1 top-left) or
+// ascending (scene 1 bottom-left). The active pattern is the last pattern
+// triggered on the pad, or else the current pattern of the XY's selected track.
+// A pad for the pattern already current on its track does not mute; a pad just
+// below the track's last pattern creates and launches the next pattern.
+// Session (CC 95) selects Pattern view, the purple Drums/Scene button (CC 96)
+// selects Scene mode, Keys (CC 97) selects Keys mode, and User (CC 98) selects
+// the pad settings mode. On a drum track in Keys mode the rightmost column is a
+// volume slider for held drum pads and muted drum pads are red. Keys mode keeps
+// one octave per track (track 3 starts one octave down); chromatic scale shows
+// notes outside the stock Brain scale off. A pattern change keeps a track's
+// mute state; a muted track shows its whole grid column red. When Launch XY
+// is off, notes and controls pass through to stock unchanged, except the User
+// button can still open the settings mode to turn Launch XY on again.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 // Two pages of eight rows: page 0 is patterns 1 to 8 and page 1 is 9 to 16.
@@ -37,13 +46,73 @@ const u32 kPads = 64;
 
 // The Launchpad Mini MK3 top buttons in Programmer mode.
 const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
-          kSession = 95, kKeys = 97, kUser = 98;
+          kSession = 95, kScene = 96, kKeys = 97, kUser = 98;
 // The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
-// In Pattern view the right column sets pattern length (top four bars 1 to 4),
-// toggles mute while held (sixth), and deletes while held (bottom).
-const u32 kPatternDeleteCc = 19, kPatternMuteCc = 39, kPatternLengthBars = 4;
-const u32 kPatternModifierDelete = 1, kPatternModifierMute = 2;
+// In Pattern view the track column shows/sets the active pattern's length (top
+// four bars 1 to 4), is a temporary send fader while the fifth (FX I) or sixth
+// (FX II) button is held, toggles mute red (seventh) and shows track volume
+// faders while mute is held, and saves the scene from
+// the purple bottom button (19).
+const u32 kSceneSaveCc = 19, kPatternMuteCc = 29, kPatternSend1Cc = 49,
+          kPatternSend2Cc = 39, kPatternLengthBars = 4;
+const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
+          kPatternSendModeOff = 0, kPatternSendModeFx1 = 1,
+          kPatternSendModeFx2 = 2, kPatternSendModeVolume = 3,
+          kPatternSendLevels = 8;
+// While mute is held, the grid columns are track volume faders in stock's live
+// track parameter 41 (Q31 gain, as stock's CC 7 handler sets it). row_up 0 is
+// the bottom row and is red: it toggles that track's mute. Rows 1 to 7 from
+// the bottom are -60, -45, -30, -15, 0, +3 dB and maximum volume; row_up 5
+// (the third row from the top) is 0 dB and row_up 1 (the seventh from the top)
+// is -60 dB.
+const u32 kPatternVolumeParam = 41, kPatternVolumeRowMute = 0;
+const u32 kPatternVolumeLevels = 8;
+inline bool pattern_send_button_cc(u32 number, u32& mode) {
+    if (number == kPatternSend1Cc) mode = kPatternSendModeFx1;
+    else if (number == kPatternSend2Cc) mode = kPatternSendModeFx2;
+    else return false;
+    return true;
+}
+// The eight fader rows from bottom (0, off) to top (7, 100%) in stock's Q31
+// track-parameter units.
+inline i32 pattern_send_level_word(u32 level) {
+    static const i32 words[kPatternSendLevels] = {
+        0x00000000, 0x12492492, 0x24924924, 0x36db6db6,
+        0x49249249, 0x5b6db6db, 0x6db6db6d, 0x7fffffff
+    };
+    return words[level < kPatternSendLevels ? level : kPatternSendLevels - 1];
+}
+inline u32 pattern_send_fader_row(u32 value) {
+    if (value > 0x7fffffffu) value = 0x7fffffffu;
+    u32 best = 0, best_delta = 0xffffffffu;
+    for (u32 level = 0; level < kPatternSendLevels; ++level) {
+        const u32 word = static_cast<u32>(pattern_send_level_word(level));
+        const u32 delta = word > value ? word - value : value - word;
+        if (delta < best_delta) { best = level; best_delta = delta; }
+    }
+    return best;
+}
+// Volume fader rows by row_up (0 bottom to 7 top). Row 0 is the red mute,
+// row 1 is -60 dB, row 5 (third from top) is 0 dB and row 7 (top) is maximum.
+inline i32 pattern_volume_level_word(u32 row_up) {
+    static const i32 words[kPatternVolumeLevels] = {
+        0x00000000, 0x0010624e, 0x005c224e, 0x02061b8a,
+        0x0b618872, 0x40000000, 0x5a6703df, 0x7fffffff
+    };
+    return row_up < kPatternVolumeLevels ? words[row_up] : words[kPatternVolumeLevels - 1];
+}
+inline u32 pattern_volume_fader_row(u32 value) {
+    if (value > 0x7fffffffu) value = 0x7fffffffu;
+    u32 best = 1, best_delta = 0xffffffffu;
+    for (u32 row_up = 1; row_up < kPatternVolumeLevels; ++row_up) {
+        const u32 word = static_cast<u32>(pattern_volume_level_word(row_up));
+        const u32 delta = word > value ? word - value : value - word;
+        if (delta < best_delta) { best = row_up; best_delta = delta; }
+    }
+    return best;
+}
+const u32 kPatternModifierMute = 2;
 inline bool pattern_length_bar(u32 number, u32& bars) {
     if (number > kTrackTopCc || (kTrackTopCc - number) % kTrackStep) return false;
     const u32 index = (kTrackTopCc - number) / kTrackStep;
@@ -55,9 +124,10 @@ inline bool pattern_length_bar(u32 number, u32& bars) {
 // bank 1 is tracks 9 to 16.
 const u32 kTrackBanks = 2, kTracksPerBank = 8;
 
-// Pattern view, Keys mode, or User pad settings mode.
+// Pattern view, Keys mode, Scene mode, or User pad settings mode.
 using opxy::pattern_notes::kModePatterns;
 using opxy::pattern_notes::kModeKeys;
+using opxy::pattern_notes::kModeScenes;
 using opxy::pattern_notes::kModeSettings;
 using opxy::pattern_notes::kLedWhiteKey;
 using opxy::pattern_notes::kLedBlackKey;
@@ -66,8 +136,35 @@ using opxy::pattern_notes::kLedQuant;
 using opxy::pattern_notes::kLedBrain;
 using opxy::pattern_notes::kLedEnable;
 using opxy::pattern_notes::kLedOutOfScale;
-const u32 kModes = 3;
+using opxy::pattern_notes::kLedSceneCurrent;
+using opxy::pattern_notes::kLedSceneUsed;
+using opxy::pattern_notes::kLedSceneOrder;
+using opxy::pattern_notes::kSceneOverlayNone;
+using opxy::pattern_notes::kSceneOverlayConfirm;
+using opxy::pattern_notes::kSceneOverlayPicker;
+using opxy::pattern_notes::kSceneUiScenes;
+using opxy::pattern_notes::kSceneConfirmColumn;
+using opxy::pattern_notes::kSceneCancelColumn;
+const u32 kModes = 4;
 
+// Scene mode pad -> scene index (0..63). Order 0 (descending, default) starts
+// scene 1 at the top-left and runs left to right, row by row, to scene 64 at
+// the bottom-right. Order 1 (ascending) starts scene 1 at the bottom-left and
+// ends at the top-right. row_up 0 is the bottom row.
+inline bool scene_for_pad(u32 column, u32 row_up, u32 order, u32& scene) {
+    if (column >= 8 || row_up >= 8 || order > 1) return false;
+    const u32 row = order ? row_up : 7u - row_up;
+    scene = row * 8u + column;
+    return true;
+}
+// Confirm and cancel pads in the Pattern view scene save overlay: the two
+// bottom-row pads to the left of the purple save button.
+inline bool scene_confirm_pad(u32 column, u32 row_up) {
+    return row_up == 0 && column == kSceneConfirmColumn;
+}
+inline bool scene_cancel_pad(u32 column, u32 row_up) {
+    return row_up == 0 && column == kSceneCancelColumn;
+}
 // Keys mode has one octave per track. Track 3 (index 2) starts one octave down,
 // where stock usually puts a bass track; every other track starts at 0. The
 // octave range is in octaves from the root's base octave (MIDI 48).
@@ -125,16 +222,27 @@ inline u32 bank_after(u32 number, u32 value, u32 current) {
 inline u32 mode_after(u32 number, u32 value, u32 current) {
     if (!value) return current;
     if (number == kSession) return kModePatterns;
+    if (number == kScene) return kModeScenes;
     if (number == kKeys) return kModeKeys;
     if (number == kUser) return kModeSettings;
     return current;
 }
 
+// True for a right-column track button CC 19, 29, ..., 89.
+inline bool right_column_cc(u32 number) {
+    return number >= kTrackBottomCc && number <= kTrackTopCc &&
+           (number - kTrackBottomCc) % kTrackStep == 0;
+}
+// True for any Launchpad control CC: the right column, arrows and mode
+// buttons. Launch XY consumes these when enabled so stock does not also run
+// its parameter handler for CC 19, 29 and 39.
+inline bool launchpad_cc(u32 number) {
+    return right_column_cc(number) || (number >= kArrowUp && number <= kUser);
+}
 // The track a right-column control change selects (0..7), or false for any
 // other control. Value 0 is the release and keeps the track.
 inline bool track_for_cc(u32 number, u32 value, u32& track) {
-    if (!value || number < kTrackBottomCc || number > kTrackTopCc) return false;
-    if ((number - kTrackBottomCc) % kTrackStep != 0) return false;
+    if (!value || !right_column_cc(number)) return false;
     track = (kTrackTopCc - number) / kTrackStep;
     return track < kTracksSelectable;
 }
@@ -162,6 +270,7 @@ const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
 //   row 2       : quantization off, 1/32, 1/16, 1/8, 1/4, 1/2, 1 bar,
 //                 pattern in cols 0..7
 //   row 0 col 0 : Launch XY enable toggle
+//   row 0 col 1 : Scene order toggle (descending / ascending)
 // Other cells are dark and do nothing.
 const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
 const u32 kSettingsQuantRow = 2;
@@ -202,6 +311,9 @@ inline bool settings_quant_cell(u32 column, u32 row_up, u32& quantization) {
 }
 inline bool settings_enable_cell(u32 column, u32 row_up) {
     return column == 0 && row_up == 0;
+}
+inline bool settings_scene_order_cell(u32 column, u32 row_up) {
+    return column == 1 && row_up == 0;
 }
 
 // Decode stock's Brain triple (parent root, key, parent family 0/1) into the
@@ -319,21 +431,25 @@ inline bool is_muted(u32 flags) { return (flags & kMuteFlag) != 0; }
 inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
 
 // A MIDI note-on record arrived (MIDI task). In Pattern view a grid note is
-// changed to a release so stock plays nothing: with the delete button held it
-// queues deleting that pattern, with the mute button held it toggles the
-// track's mute in the current scene, with a length button held it sets the
-// pattern's length, on the create pad it creates and launches the next
-// pattern, otherwise it queues a launch on the current page. In Keys mode the
-// grid note is mapped to its key note (or drum note on a drum track) and passed
-// to stock's normal note path on the selected track. A drum track's top-left
-// 6x2 group maps to the first 12 punch-in FX (MIDI 53 to 64) on the punch-in FX
-// track (track 9). Any other message is left as it came.
+// changed to a release so stock plays nothing: in the scene save picker it
+// saves the current snapshot to that scene; while confirm/cancel waits, the
+// two bottom-row pads save to the lowest free scene or close the overlay; while
+// a send button is held it sets that column's send level temporarily; with the
+// mute button held it sets that column's track volume (rows 1..7) or toggles
+// the track mute (bottom row 0); with a length button held it sets the
+// pattern's length; on the create pad it creates and launches the next
+// pattern; otherwise it queues a launch on the current page. In Scene mode a
+// grid note selects that scene. In Keys mode the grid note is mapped to its key
+// note (or drum note on a drum track) and passed to stock's normal note path on
+// the selected track. A drum track's top-left 6x2 group maps to the first 12
+// punch-in FX (MIDI 53 to 64) on the punch-in FX track (track 9). Any other
+// message is left as it came.
 // Returns the stock channel/track to use.
 u32 note_on(u8* record);
 u32 note_off(u8* record);
 
 // The current pad page (0 or 1), track bank (0 tracks 1..8, 1 tracks 9..16),
-// view mode (0 Pattern view, 1 Keys mode, 2 User settings), and selected track (0..7).
+// view mode (0 Pattern, 1 Keys, 2 Scene, 3 User settings), and selected track (0..7).
 u32 page();
 void set_page(u32 value);
 u32 track_bank();
@@ -347,8 +463,9 @@ u32 selected_track();
 // sounding on the selected track (red on a keys pad, white on a drum pad), bit
 // 15 a chromatic-mode note outside the stock Brain scale (off). User
 // settings: bit 9 white piano key, bit 10 black piano key, bit 11 scale pad,
-// bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad; bit 1 marks
-// the selected (or enabled) pad.
+// bit 12 quantization pad, bit 13 Brain pad, bit 14 enable pad, bit 18 scene
+// order pad; bit 1 marks the selected (or enabled) pad. Scene mode and the
+// scene picker: bit 0 valid pad, bit 16 current scene, bit 17 used scene.
 // key_states fills 64 states indexed row_up * 8 + column in one pass, so the
 // track's drum or scale state is resolved once per frame.
 u32 key_state(u32 column, u32 row_up);
@@ -358,8 +475,9 @@ bool drum_track();
 bool enabled();
 u32 brain_note(u32 track, u32 note, const void* flags);
 
-// Call once per update (for example from motion): applies a queued User pad
-// settings change and shows its stock popup. Returns at once when none waits.
-void settings_poll();
+// Call once per update with motion time in microseconds: advances the scene
+// save hold timer and applies any queued User pad settings change with a stock
+// popup. Returns at once when none waits.
+void settings_poll(u32 now_us = 0);
 
 }}}

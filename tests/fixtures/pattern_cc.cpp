@@ -94,16 +94,13 @@ int main() {
             "pattern bar range is wrong");
     require(pc::pattern_length_steps(1) == 16 && pc::pattern_length_steps(4) == 64,
             "pattern length steps are wrong");
-    // Deleting a pattern moves later records and scene references down; a scene
-    // on the deleted slot points to the next shifted pattern, or the new last.
-    require(pc::scene_after_delete(2, 1, 3) == 1, "later scene pattern did not shift down");
-    require(pc::scene_after_delete(1, 1, 3) == 1, "deleted middle scene pattern did not move on");
-    require(pc::scene_after_delete(0, 1, 3) == 0, "earlier scene pattern changed");
-    require(pc::scene_after_delete(2, 2, 3) == 1, "deleted last scene pattern did not clamp");
-    require(pc::scene_after_delete(1, 2, 3) == 1, "earlier scene pattern changed on last delete");
-    require(pc::scene_after_delete(1, 0, 2) == 0, "deleted first scene pattern did not shift");
-    require(pc::scene_after_delete(0, 0, 1) == 0, "last remaining pattern changed");
-    require(pc::scene_after_delete(4, 0, 2) == 4, "out-of-range scene value changed");
+    // Scene order setting: descending (default) and ascending only.
+    require(pc::valid_scene_order(pc::kSceneDescending) &&
+            pc::valid_scene_order(pc::kSceneAscending) &&
+            !pc::valid_scene_order(pc::kSceneOrderChoices),
+            "scene order range is wrong");
+    require(pc::kSceneDescending == 0 && pc::kSceneAscending == 1,
+            "scene order values moved");
     std::printf("ok\n");
     return 0;
 }

@@ -46,7 +46,7 @@ const char kSettingsPath[] = "user/launchpad.cfg";
 
 // The MIDI task is the only producer of the ring and the controller path the
 // only consumer. Each slot is written fully before the head moves.
-enum RequestOp { kOpLaunch = 0, kOpCreate, kOpDelete, kOpLength };
+enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength };
 const u32 kQueueSize = 32;
 struct Queued {
     u8 track, index, playing, quantization;
@@ -72,21 +72,24 @@ volatile u8 launch_quantization = kQuant32;  // default: 1/32 note
 volatile u8 launch_root = 0;          // default: C
 volatile u8 launch_scale = kScaleChromatic;
 volatile u8 launch_brain = 0;         // default: off
+volatile u8 launch_scene_order = kSceneDescending;  // default: scene 1 top-left
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
 u32 count(u32 project, u32 track) { return word(block(project, track) + kPatterns * kPatternBytes); }
 bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
 
-u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain) {
+u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain,
+                  u8 scene_order = 0) {
     return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^
-                           (scale * 43u) ^ (brain * 59u) ^ 0x5au);
+                           (scale * 43u) ^ (brain * 59u) ^
+                           (scene_order * 61u) ^ 0x5au);
 }
 
 void load_settings() {
     if (settings_loaded) return;
     settings_loaded = true;
-    u8 bytes[11];
+    u8 bytes[12];
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
     if (!file) return;
     const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
@@ -109,6 +112,18 @@ void load_settings() {
         launch_scale = bytes[8] == kScaleBrain ? kScaleChromatic : bytes[8];
         return;
     }
+    if (bytes[4] == 4 && got >= 12 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
+        valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
+        valid_scene_order(bytes[10])) {
+        if (bytes[11] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10])) return;
+        launch_enabled = bytes[5];
+        launch_quantization = bytes[6];
+        launch_root = bytes[7];
+        launch_scale = bytes[8];
+        launch_brain = bytes[9];
+        launch_scene_order = bytes[10];
+        return;
+    }
     if (bytes[4] != 3 || got < 11 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
         !valid_root(bytes[7]) || !valid_scale(bytes[8]) || bytes[9] > 1) return;
     if (bytes[10] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9])) return;
@@ -120,9 +135,9 @@ void load_settings() {
 }
 
 void save_settings() {
-    u8 bytes[11] = {'O', 'X', 'L', 'P', 3, launch_enabled, launch_quantization,
-                    launch_root, launch_scale, launch_brain, 0};
-    bytes[10] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9]);
+    u8 bytes[12] = {'O', 'X', 'L', 'P', 4, launch_enabled, launch_quantization,
+                    launch_root, launch_scale, launch_brain, launch_scene_order, 0};
+    bytes[11] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10]);
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
     if (!file) return;
     stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
@@ -170,29 +185,6 @@ bool create_pattern(u32 project, u32 track, u32 stored) {
     return true;
 }
 
-// Remove one pattern: later records shift down, the count drops and every scene
-// moves its reference with the record. The last pattern cannot be deleted.
-bool delete_pattern(u32 project, u32 track, u32 index, u32 controller) {
-    const u32 base = block(project, track);
-    const u32 stored = count(project, track);
-    if (stored <= 1 || stored > kPatterns || index >= stored) return false;
-    u8* from = at<u8>(base + (index + 1) * kPatternBytes);
-    u8* to = at<u8>(base + index * kPatternBytes);
-    const u32 bytes = (stored - 1 - index) * kPatternBytes;
-    for (u32 i = 0; i < bytes; ++i) to[i] = from[i];
-    *at<u32>(base + kPatterns * kPatternBytes) = stored - 1;
-    for (u32 i = 0; i < kScenes; ++i) {
-        u8* record = at<u8>(project + kSceneOffset + i * kSceneBytes);
-        record[track] = static_cast<u8>(
-            scene_after_delete(record[track], index, stored));
-    }
-    stock<void()>(kDirty)();
-    clear_pending();
-    stock<void(u32)>(kRefresh)(track);
-    stock<void(u32, u32)>(kPublish)(controller, track);
-    return true;
-}
-
 // Set a pattern's length in bars (16 steps each) and clear its edited bit.
 bool set_pattern_length(u32 project, u32 track, u32 pattern, u32 bars, u32 controller) {
     if (!valid_pattern_bars(bars)) return false;
@@ -237,11 +229,6 @@ void drain(u32 project, u32 controller) {
         request.value = queue[tail].value;
         queue_tail = static_cast<u8>((tail + 1u) % kQueueSize);
         if (request.track >= kTracks) continue;
-        if (request.op == kOpDelete) {
-            if (delete_pattern(project, request.track, request.index, controller))
-                clear_pending();
-            continue;
-        }
         if (request.op == kOpLength) {
             set_pattern_length(project, request.track, request.index, request.value, controller);
             continue;
@@ -379,6 +366,18 @@ void set_brain(bool on) {
     save_settings();
 }
 
+u32 scene_order() {
+    return launch_scene_order <= kSceneAscending ? launch_scene_order : kSceneDescending;
+}
+
+void set_scene_order(u32 value) {
+    load_settings();
+    if (!valid_scene_order(value)) return;
+    if (launch_scene_order == value) return;
+    launch_scene_order = static_cast<u8>(value);
+    save_settings();
+}
+
 u32 pattern_count(u32 track) {
     const u32 project = word(kProject);
     if (!project || word(kProject + 4) || track >= kTracks) return 0;
@@ -423,11 +422,6 @@ u32 queued(u32 track) {
 void queue_create(u32 track) {
     if (!launch_enabled || track >= kTracks) return;
     enqueue_request(static_cast<u8>(track), static_cast<u8>(kPatterns), kOpCreate, 0);
-}
-
-void queue_delete(u32 track, u32 pattern) {
-    if (!launch_enabled || track >= kTracks || pattern >= kPatterns) return;
-    enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpDelete, 0);
 }
 
 void queue_length(u32 track, u32 pattern, u32 bars) {
