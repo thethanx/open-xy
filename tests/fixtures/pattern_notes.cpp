@@ -1,7 +1,7 @@
 // The pattern_notes capability's pure part (pattern_notes.hpp): which pad note
 // names which track and pattern on each page and track bank, which notes are
 // not grid cells, which arrow control changes select which page or bank, the
-// drum volume slider mapping, and the mute flag toggle.
+// drum volume slider mapping, the hybrid Keys layout, and the mute flag toggle.
 #include <cstdio>
 #include <cstdlib>
 #include "pattern_notes.hpp"
@@ -486,6 +486,59 @@ int main() {
         require(!pn::punch_cell(6, 7, note) && !pn::punch_cell(0, 5, note) &&
                 !pn::punch_cell(0, 8, note),
                 "a cell outside the punch-in group was taken");
+    }
+    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, 12 melodic
+    // punch-in FX MIDI 65..76 in the top 6x2 box, pitch bend pads in column 6
+    // at rows 0 (down) and 1 (up), and the track volume slider in column 7.
+    {
+        require(pn::kHybridGridColumns == 6 && pn::kHybridGridRows == 6,
+                "the hybrid grid is not 6x6");
+        for (u32 row_up = 0; row_up < 8; ++row_up)
+            for (u32 column = 0; column < 8; ++column)
+                require(pn::hybrid_grid_cell(column, row_up) ==
+                            (column < 6 && row_up < 6),
+                        "a hybrid grid cell is in the wrong place");
+        for (u32 row_up = 6; row_up < 8; ++row_up)
+            for (u32 column = 0; column < 6; ++column) {
+                u32 note = 0;
+                require(pn::hybrid_punch_cell(column, row_up, note),
+                        "a hybrid punch-in cell was not taken");
+                require(note == 65u + (7u - row_up) * 6u + column,
+                        "a hybrid punch-in cell named the wrong note");
+            }
+        u32 note = 0;
+        require(pn::hybrid_punch_cell(0, 7, note) && note == 65 &&
+                pn::hybrid_punch_cell(5, 7, note) && note == 70 &&
+                pn::hybrid_punch_cell(0, 6, note) && note == 71 &&
+                pn::hybrid_punch_cell(5, 6, note) && note == 76,
+                "hybrid punch-in corners are wrong");
+        require(!pn::hybrid_punch_cell(6, 7, note) &&
+                !pn::hybrid_punch_cell(0, 5, note) &&
+                !pn::hybrid_punch_cell(0, 8, note),
+                "a cell outside the hybrid punch-in box was taken");
+        bool up = false;
+        require(pn::hybrid_bend_cell(6, 0, up) && !up,
+                "the bottom hybrid pitch bend pad is not down");
+        require(pn::hybrid_bend_cell(6, 1, up) && up,
+                "the upper hybrid pitch bend pad is not up");
+        require(!pn::hybrid_bend_cell(5, 0, up) && !pn::hybrid_bend_cell(7, 0, up) &&
+                !pn::hybrid_bend_cell(6, 2, up),
+                "a cell outside the pitch bend pads was taken");
+        require(pn::track_volume_slider_word(0) ==
+                    pn::pattern_volume_level_word(7) &&
+                pn::track_volume_slider_word(7) ==
+                    pn::pattern_volume_level_word(0) &&
+                pn::track_volume_slider_word(2) == 0x40000000,
+                "the hybrid track volume slider levels are wrong");
+        for (u32 row = 0; row < pn::kPatternVolumeLevels; ++row)
+            require(pn::track_volume_slider_row(pn::track_volume_slider_word(row)) == row,
+                    "a hybrid track volume row did not round trip");
+        require(pn::track_volume_slider_row(0) == 7,
+                "zero track volume did not map to the bottom slider row");
+        require(pn::track_volume_slider_row(-1) == 7,
+                "a negative track volume did not map to the bottom slider row");
+        require(pn::track_volume_slider_row(0x7fffffff) == 0,
+                "maximum track volume did not map to the top slider row");
     }
     // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
     // off/muted; the bottom toggles a muted pad back to 0 dB.

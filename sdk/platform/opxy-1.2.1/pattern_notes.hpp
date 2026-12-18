@@ -19,7 +19,10 @@
 // returns to Pattern view. Holding Scene 0.5 s in Scene mode shows used scenes
 // red and pulsing; a pad press deletes that scene, and pressing Scene again or
 // another mode button leaves delete view. Keys mode (CC 97) maps an isomorphic
-// grid, with per-track octave and a volume slider on drum tracks. User (CC 98)
+// grid, with per-track octave and a volume slider on drum tracks. Pressing Keys
+// again on an instrument track toggles a hybrid layout: a 6x6 isomorphic grid,
+// a 2x6 melodic punch-in FX box at the top, two pitch bend pads in column 7 and
+// a track volume slider in column 8. User (CC 98)
 // selects settings: root, scale, Brain, launch quantization, scene launch
 // quantization, enable and scene order. Pressing Session while already in
 // Pattern view opens Performance mode with the 24 punch-in effects in the
@@ -130,6 +133,8 @@ using opxy::pattern_notes::kLedSceneUsed;
 using opxy::pattern_notes::kLedSceneOrder;
 using opxy::pattern_notes::kLedSceneQuant;
 using opxy::pattern_notes::kLedSceneDelete;
+using opxy::pattern_notes::kLedPitchBendUp;
+using opxy::pattern_notes::kLedPitchBendDown;
 using opxy::pattern_notes::kSceneUiScenes;
 const u32 kModes = 5;
 
@@ -327,6 +332,28 @@ inline bool punch_cell(u32 column, u32 row_up, u32& note) {
     note = kPunchFirstNote + (8 - 1 - row_up) * kPunchColumns + column;
     return true;
 }
+// Hybrid Keys layout on an instrument track: a 6x6 isomorphic grid at the
+// bottom-left, the 12 melodic punch-in FX (MIDI 65 to 76) in a 6x2 box at the
+// top-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), and the
+// track volume slider in column 7.
+const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
+inline bool hybrid_grid_cell(u32 column, u32 row_up) {
+    return column < kHybridGridColumns && row_up < kHybridGridRows;
+}
+const u32 kHybridPunchFirstNote = 65, kHybridPunchColumns = 6, kHybridPunchRows = 2;
+inline bool hybrid_punch_cell(u32 column, u32 row_up, u32& note) {
+    if (column >= kHybridPunchColumns || row_up < 8 - kHybridPunchRows || row_up >= 8)
+        return false;
+    note = kHybridPunchFirstNote + (7u - row_up) * kHybridPunchColumns + column;
+    return true;
+}
+const u32 kHybridBendColumn = 6, kHybridBendUpRow = 1, kHybridBendDownRow = 0;
+inline bool hybrid_bend_cell(u32 column, u32 row_up, bool& up) {
+    if (column != kHybridBendColumn) return false;
+    if (row_up == kHybridBendUpRow) { up = true; return true; }
+    if (row_up == kHybridBendDownRow) { up = false; return true; }
+    return false;
+}
 // Performance mode: the 24 punch-in FX fill the bottom three rows (row_up 0 to
 // 2) as two 4x3 groups. Columns 0 to 3 (bottom-left) are the 12 drum
 // (percussion) effects, MIDI 53 to 64; columns 4 to 7 (bottom-right) are the
@@ -405,6 +432,23 @@ inline u32 volume_row(i32 db) {
 inline i32 volume_after(u32 index, i32 current_db) {
     if (index == kVolumeRows - 1) return volume_muted(current_db) ? 0 : kVolumeMutedDb;
     return volume_db(index < kVolumeRows ? index : kVolumeDefaultRow);
+}
+// Hybrid Keys volume slider: column 7 from the top (row 0) uses the track
+// volume parameter's Q31 levels from maximum to off (pattern_volume_level_word
+// rows 7 down to 0).
+inline i32 track_volume_slider_word(u32 row) {
+    return pattern_volume_level_word(7u - (row < kVolumeRows ? row : kVolumeRows - 1u));
+}
+inline u32 track_volume_slider_row(i32 value) {
+    u32 v = value < 0 ? 0u : static_cast<u32>(value);
+    if (v > 0x7fffffffu) v = 0x7fffffffu;
+    u32 best = 0, best_delta = 0xffffffffu;
+    for (u32 row = 0; row < kVolumeRows; ++row) {
+        const u32 word = static_cast<u32>(track_volume_slider_word(row));
+        const u32 delta = word > v ? word - v : v - word;
+        if (delta < best_delta) { best = row; best_delta = delta; }
+    }
+    return best;
 }
 
 // Stock's scene flag byte marks a muted track with this bit; stock's own mute

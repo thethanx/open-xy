@@ -72,13 +72,17 @@ const u32 kProjectAt = 0xa0000000;
 const u32 kParameters = 0x86bd027c + 0x4080;
 const u32 kNoteControllerAt = 0x860c6adc, kNoteMapAt = 0x86bda258;
 u32 project_word = kProjectAt, loading, generation = 1;
+u32 engine_id;
 u8 selected = 0;
 u8 project_bytes[0x1000];
 u8 note_map[8 * 128];
 u8 note_controller[0x3100];
+u8 brain_resolved[0x100];
 i32 live_word[pattern_cc::kTracks][58], stored_word[pattern_cc::kTracks][58];
 u32 live_sets, stored_sets, mute_sets, passed_cc, dirty_marks, last_stored_index;
 u8 last_on_note, last_on_velocity;
+u32 bend_calls, bend_controller, bend_track, bend_source;
+i32 bend_pressure;
 
 void require_at(bool ok, int line) {
     if (!ok) { std::fprintf(stderr, "line %d\n", line); std::abort(); }
@@ -104,8 +108,16 @@ void stock_mute(u32 controller, u32 track, u32 flags) {
 }
 void stock_cc_pass(const void*) { ++passed_cc; }
 void stock_dirty() { ++dirty_marks; }
-u32 stock_engine(u32) { return 0; }
-u32 stock_drum(u32) { return 0; }
+u32 stock_engine(u32) { return engine_id; }
+u32 stock_drum(u32 engine) { return engine == 3u || engine == 4u; }
+void stock_pitch_bend(u32 controller, u32 track, i32 pressure, u32 source) {
+    ++bend_calls;
+    bend_controller = controller;
+    bend_track = track;
+    bend_pressure = pressure;
+    bend_source = source;
+}
+void* stock_pad_region(u32, u32, u32*, u32) { return nullptr; }
 u32 stock_brain_map(u32, u32 note, const void*) { return (note + 1u) & 0xffu; }
 void stock_popup(const char*, u32, u32, u32) {}
 
@@ -140,6 +152,14 @@ u32 release_pad(u8 note) {
     require(record[1] != note || track == pn::kPunchInTrack);
     return track;
 }
+u32 release_pad_note_on(u8 note) {
+    u8 record[0x14] = {};
+    record[0] = 0x90;
+    record[1] = note;
+    record[2] = 0;
+    sdk_pattern_notes_note_on(record);
+    return sdk_pattern_notes_note_off(record);
+}
 void hold_button(u8 number) {
     cc(number, 127);
     sdk_pattern_notes_settings_poll(1000);
@@ -154,6 +174,9 @@ void reset_memory() {
     std::memset(project_bytes, 0, sizeof project_bytes);
     std::memset(note_map, 0, sizeof note_map);
     std::memset(note_controller, 0, sizeof note_controller);
+    std::memset(brain_resolved, 0, sizeof brain_resolved);
+    brain_resolved[0x78] = 1;  // resolved key C# is not in its C major parent
+
     for (u32 track = 0; track < pattern_cc::kTracks; ++track)
         for (u32 index = 0; index < 58; ++index) {
             live_word[track][index] = static_cast<i32>(0x10000000u + track * 0x100u + index);
@@ -163,6 +186,9 @@ void reset_memory() {
     pattern_cc::launches = 0;
     pattern_cc::queued_scene_count = 0;
     pattern_cc::scene_quant = 0;
+    engine_id = 0;
+    bend_calls = bend_controller = bend_track = bend_source = 0;
+    bend_pressure = 0;
     sdk_pattern_notes_reset();
     sdk_pattern_notes_set_mode(pn::kModePatterns);
     sdk_pattern_notes_settings_poll(0);
@@ -182,6 +208,8 @@ Address opxy::platform::host_stock_address(Address address) {
         return reinterpret_cast<Address>(note_map) + (address - kNoteMapAt);
     if (address >= kNoteControllerAt && address < kNoteControllerAt + sizeof note_controller)
         return reinterpret_cast<Address>(note_controller) + (address - kNoteControllerAt);
+    if (address >= 0x860bf520 && address < 0x860bf520 + sizeof brain_resolved)
+        return reinterpret_cast<Address>(brain_resolved) + (address - 0x860bf520);
     if (address == 0x8d5acea8) return reinterpret_cast<Address>(&stock_live_set);
     if (address == 0x8d5acf28) return reinterpret_cast<Address>(&stock_stored_set);
     if (address == 0x8d5934fc) return reinterpret_cast<Address>(&stock_mute);
@@ -189,6 +217,8 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d585ee8) return reinterpret_cast<Address>(&stock_dirty);
     if (address == 0x8d58781c) return reinterpret_cast<Address>(&stock_engine);
     if (address == 0x8d5b79f0) return reinterpret_cast<Address>(&stock_drum);
+    if (address == 0x8d5974e0) return reinterpret_cast<Address>(&stock_pitch_bend);
+    if (address == 0x8d58926c) return reinterpret_cast<Address>(&stock_pad_region);
     if (address == 0x8d58c250) return reinterpret_cast<Address>(&stock_brain_map);
     if (address == 0x8d549168) return reinterpret_cast<Address>(&stock_popup);
     std::abort();
@@ -447,6 +477,113 @@ int main() {
         require(sdk_pattern_notes_note_off(record) == 0);
         require(record[1] == 53);
     }
+
+    // Hybrid Keys mode on an instrument track: pressing Keys again in Keys
+    // mode shrinks the isomorphic grid to 6x6, puts the 12 melodic punch-in
+    // FX in the top 6x2 box, sets pitch bend pads in the bottom two rows of
+    // column 7 and a track volume slider in column 8. Pressing Keys again
+    // returns to the full 8x8 grid.
+    reset_memory();
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) == 0);
+    require((sdk_pattern_notes_key_state(7, 7) & 64u) == 0);
+    tap_cc(pn::kKeys);
+    // 6x6 grid: bottom-left still C (MIDI 48), top-right of the grid MIDI 78;
+    // cells outside the grid and not controls are dark.
+    require(sdk_pattern_notes_key_state(0, 0) == 3u);
+    require(sdk_pattern_notes_key_state(5, 5) == 1u);
+    require(sdk_pattern_notes_key_state(6, 2) == 0);
+    require(sdk_pattern_notes_key_state(6, 7) == 0);
+    require((sdk_pattern_notes_key_state(7, 7) & 64u) != 0);
+    // Top 6x2 box: melodic punch-in FX MIDI 65..76 on track 9.
+    require(sdk_pattern_notes_key_state(0, 7) == (1u | 16u));
+    require(sdk_pattern_notes_key_state(5, 6) == (1u | 16u));
+    require(pad(81) == pn::kPunchInTrack && last_on_note == 65 &&
+            last_on_velocity == 127);
+    require((sdk_pattern_notes_key_state(0, 7) & 4u) != 0);
+    require(release_pad(81) == pn::kPunchInTrack);
+    require(pad(76) == pn::kPunchInTrack && last_on_note == 76);
+    require(release_pad(76) == pn::kPunchInTrack);
+    require(pad(11) == 0 && last_on_note == 48 && last_on_velocity == 127);
+    release_pad(11);
+    require(pad(66) == 0 && last_on_note == 78 && last_on_velocity == 127);
+    release_pad(66);
+    require(pad(37) == 0 && last_on_velocity == 0);  // column 6, row_up 2: dark
+    // Far right column: track volume slider uses the track volume levels;
+    // pressing a pad sets the selected track's stored and live volume.
+    live_word[0][41] = pn::track_volume_slider_word(2);
+    require(sdk_pattern_notes_key_state(7, 5) == (1u | 64u | 128u));
+    require(sdk_pattern_notes_key_state(7, 7) == (1u | 64u));
+    stored_sets = 0;
+    require(pad(88) == 0 && last_on_velocity == 0);  // top: maximum
+    require(stored_sets == 1 && last_stored_index == 41);
+    require(stored_word[0][41] == pn::track_volume_slider_word(0));
+    require(live_word[0][41] == pn::track_volume_slider_word(0));
+    require(pad(68) == 0 && last_on_velocity == 0);  // row 2: 0 dB
+    require(stored_word[0][41] == pn::track_volume_slider_word(2));
+    require(pad(18) == 0 && last_on_velocity == 0);  // bottom: off
+    require(stored_word[0][41] == pn::track_volume_slider_word(7));
+    // Column 7 bottom two pads: row 0 bends down, row 1 bends up, full range;
+    // release returns to center. Both Release forms clear the bend.
+    bend_calls = 0;
+    require(pad(17) == 0 && last_on_velocity == 0);
+    sdk_pattern_notes_settings_poll(1000);
+    require(bend_calls == 1 && bend_controller == 0x860c6adc &&
+            bend_track == 0 && bend_pressure == -8191 && bend_source == 0);
+    require(sdk_pattern_notes_key_state(6, 0) ==
+            (1u | opxy::pattern_notes::kLedPitchBendDown | 4u));
+    release_pad_note_on(17);
+    sdk_pattern_notes_settings_poll(2000);
+    require(bend_calls == 2 && bend_track == 0 && bend_pressure == 0);
+    require(sdk_pattern_notes_key_state(6, 0) ==
+            (1u | opxy::pattern_notes::kLedPitchBendDown));
+    require(pad(27) == 0 && last_on_velocity == 0);
+    sdk_pattern_notes_settings_poll(3000);
+    require(bend_calls == 3 && bend_pressure == 8191);
+    require(sdk_pattern_notes_key_state(6, 1) ==
+            (1u | opxy::pattern_notes::kLedPitchBendUp | 4u));
+    release_pad(27);
+    sdk_pattern_notes_settings_poll(4000);
+    require(bend_calls == 4 && bend_track == 0 && bend_pressure == 0);
+    require(sdk_pattern_notes_key_state(6, 1) ==
+            (1u | opxy::pattern_notes::kLedPitchBendUp));
+    // Changing track while a bend is held clears the bend on the old track.
+    require(pad(17) == 0 && last_on_velocity == 0);
+    sdk_pattern_notes_settings_poll(5000);
+    require(bend_pressure == -8191 && bend_track == 0);
+    tap_cc(79);  // select track 2 (CC 89 - 10)
+    sdk_pattern_notes_settings_poll(6000);
+    require(bend_track == 0 && bend_pressure == 0);
+    release_pad_note_on(17);
+    // Pressing Keys again returns to the full 8x8 grid; leaving Keys mode
+    // clears hybrid so the next Keys entry starts on the full grid.
+    tap_cc(pn::kKeys);
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) == 0);
+    require((sdk_pattern_notes_key_state(7, 7) & 64u) == 0);
+    require((sdk_pattern_notes_key_state(7, 7) & 1u) != 0);
+    require((sdk_pattern_notes_key_state(6, 0) &
+             (opxy::pattern_notes::kLedPitchBendDown |
+              opxy::pattern_notes::kLedPitchBendUp)) == 0);
+    require((sdk_pattern_notes_key_state(6, 0) & 1u) != 0);
+    tap_cc(pn::kKeys);  // hybrid on
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) != 0);
+    tap_cc(pn::kSession);  // leave Keys for Pattern view
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+    tap_cc(pn::kKeys);  // Keys again: normal grid
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) == 0);
+    // On a drum track pressing Keys again keeps the drum layout.
+    reset_memory();
+    engine_id = 3;
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
+    require((sdk_pattern_notes_key_state(0, 0) & 8u) != 0);
+    tap_cc(pn::kKeys);
+    require((sdk_pattern_notes_key_state(0, 0) & 8u) != 0);
+    require((sdk_pattern_notes_key_state(6, 0) &
+             (opxy::pattern_notes::kLedPitchBendDown |
+              opxy::pattern_notes::kLedPitchBendUp)) == 0);
+    require(sdk_pattern_notes_key_state(6, 0) == 0);
 
     // User settings: launch quantization and scene launch quantization are
     // single cycle buttons; scene order toggles next to scene launch quant.

@@ -66,6 +66,10 @@ volatile u8 current_page;
 volatile u8 current_bank;
 volatile u8 current_mode;
 volatile u8 current_track;
+// Keys mode on an instrument track: 1 shows the hybrid layout (6x6 grid,
+// melodic punch-in FX, pitch bend pads, track volume slider). Cleared when
+// Keys mode is left or the state resets.
+volatile u8 keys_hybrid;
 // Per-track Keys octaves; track 3 (index 2) starts one octave down.
 volatile i8 key_octaves[kTracksSelectable] = {0, 0, -1, 0, 0, 0, 0, 0};
 // Mapped MIDI note held by each pad (index row_up * 8 + column), stored as
@@ -139,6 +143,11 @@ bool note_in_table(u32 track, u32 note) {
     return false;
 }
 volatile u8 volume_pad = kNoPad;   // last drum pad pressed, for the slider marker
+// Hybrid Keys pitch bend pads: written by the MIDI task, sent to stock on the
+// controller path by apply_keys_bend(). keys_bend_track is the track the last
+// pressure went to (kNoPad when centered).
+volatile u8 keys_bend_up, keys_bend_down, keys_bend_track = kNoPad;
+volatile i32 keys_bend_sent;
 // Per-pad marker for a press that started no stock note and whose synthetic
 // release stock calls straight away. A mask per pad, not one shared marker, so
 // overlapping messages cannot clear or consume another pad's suppression.
@@ -165,6 +174,10 @@ const u32 kSetParameterLive = 0x8d5acea8, kSetParameter = 0x8d5acf28;
 // writes the scene flag (8d585394) and publishes it to the audio side (8d4dc8d2).
 // It ignores R0; pass stock's controller object as the handler does.
 const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
+// Stock's strip pitch-bend entry: 8d5974e0(controller, track, pressure, source)
+// with full deflection +/-8191 and 0 centered (as bend_keys uses it).
+const u32 kPitchBendContact = 0x8d5974e0;
+const i32 kPitchBendFullPressure = 8191;
 // Stock's resolved Brain triple at 860bf520. Stock's getter 8d58b324 reads
 // flags at +0 and +8 and copies a four-word triple's first three words from
 // +0x0c, +0x40 or +0x74. The words are the parent scale root, the song key
@@ -268,6 +281,9 @@ void clear_pattern_controls() {
     scene_press_us = 0;
     scene_delete_mode = 0;
     scene_saved_during_hold = 0;
+    keys_hybrid = 0;
+    keys_bend_up = 0;
+    keys_bend_down = 0;
 }
 void clear_pad_holds() {
     for (u32 i = 0; i < kPads; ++i) {
@@ -277,9 +293,48 @@ void clear_pad_holds() {
         held_owner[i] = 0;
     }
     volume_pad = kNoPad;
+    keys_bend_up = 0;
+    keys_bend_down = 0;
+}
+
+void apply_keys_bend() {
+    const i32 direction = (keys_bend_up ? 1 : 0) - (keys_bend_down ? 1 : 0);
+    const u32 track = current_track;
+    if (keys_bend_track != kNoPad && keys_bend_track != track) {
+        stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
+            kController, keys_bend_track, 0, 0);
+        keys_bend_track = kNoPad;
+        keys_bend_sent = 0;
+    }
+    const i32 pressure = direction * kPitchBendFullPressure;
+    if (pressure == keys_bend_sent) {
+        if (!pressure || keys_bend_track == track) return;
+    }
+    if (!pressure) {
+        if (keys_bend_track != kNoPad)
+            stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
+                kController, keys_bend_track, 0, 0);
+        keys_bend_track = kNoPad;
+        keys_bend_sent = 0;
+        return;
+    }
+    stock<void(u32, u32, i32, u32)>(kPitchBendContact)(kController, track, pressure, 0);
+    keys_bend_track = static_cast<u8>(track);
+    keys_bend_sent = pressure;
+}
+
+void release_keys_bend_now() {
+    keys_bend_up = 0;
+    keys_bend_down = 0;
+    if (keys_bend_track != kNoPad)
+        stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
+            kController, keys_bend_track, 0, 0);
+    keys_bend_track = kNoPad;
+    keys_bend_sent = 0;
 }
 
 void reset_launchpad_state() {
+    release_keys_bend_now();
     end_fader_modes();
     release_held_notes();
     clear_pad_holds();
@@ -825,6 +880,10 @@ u32 note_on_impl(u8* record) {
     if (!velocity) {
         // A Launchpad release (note on, velocity 0): stock takes its release
         // path and calls the note-off handler, which maps the held note back.
+        bool bend_up = false;
+        if (hybrid_bend_cell(column, row_up, bend_up)) {
+            if (bend_up) keys_bend_up = 0; else keys_bend_down = 0;
+        }
         if (muted_hold[pad]) muted_hold[pad] = 0;
         if (suppress_pending[pad]) suppress_pending[pad] = 0;
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
@@ -883,6 +942,34 @@ u32 note_on_impl(u8* record) {
                     muted_hold[pad] = static_cast<u8>(mapped);
                     muted_press = true;
                 }
+            }
+        } else if (keys_hybrid) {
+            u32 slider_row;
+            if (volume_cell(column, row_up, slider_row)) {
+                u32 project;
+                if (loaded_project(project))
+                    set_stored_parameter(current_track, kPatternVolumeParam,
+                                         track_volume_slider_word(slider_row));
+                return suppress_note_on(record, pad);
+            }
+            bool bend_up = false;
+            if (hybrid_bend_cell(column, row_up, bend_up)) {
+                if (bend_up) keys_bend_up = 1; else keys_bend_down = 1;
+                return suppress_note_on(record, pad);
+            }
+            u32 punch_note = 0;
+            if (hybrid_punch_cell(column, row_up, punch_note)) {
+                punch = true;
+                track = kPunchInTrack;
+                mapped = punch_note;
+            } else if (!hybrid_grid_cell(column, row_up)) {
+                return suppress_note_on(record, pad);
+            } else {
+                u32 mask = 0;
+                const u32 root = resolved_root(mask);
+                mapped = key_note_mask(column, row_up, root, mask,
+                                       static_cast<i32>(key_octaves[current_track]));
+                if (mapped > 127u) return suppress_note_on(record, pad);
             }
         } else {
             u32 mask = 0;
@@ -966,6 +1053,10 @@ u32 note_off_impl(u8* record) {
     u32 column, row_up;
     if (!grid_cell(record[1], column, row_up)) return stock_channel(record);
     const u32 pad = pad_index(column, row_up);
+    bool bend_up = false;
+    if (hybrid_bend_cell(column, row_up, bend_up) && !suppress_pending[pad]) {
+        if (bend_up) keys_bend_up = 0; else keys_bend_down = 0;
+    }
     if (suppress_pending[pad]) {
         // Synthetic release of a press that started no stock note.
         suppress_pending[pad] = 0;
@@ -1103,7 +1194,9 @@ u32 key_octave() {
 namespace {
 struct KeyFrame {
     bool drum;
+    bool hybrid;
     u32 track;
+    i32 track_volume;
     i32 octave;
     u32 root, mask, muted_mask;
     bool has_volume;
@@ -1115,6 +1208,8 @@ struct KeyFrame {
 void prepare_key_frame(KeyFrame& frame) {
     frame.track = current_track;
     frame.drum = drum_track();
+    frame.hybrid = !frame.drum && keys_hybrid != 0;
+    frame.track_volume = frame.hybrid ? track_parameter(frame.track, kPatternVolumeParam) : 0;
     frame.octave = current_track < kTracksSelectable
         ? static_cast<i32>(key_octaves[current_track]) : default_key_octave(frame.track);
     frame.root = frame.mask = frame.muted_mask = 0;
@@ -1159,6 +1254,27 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
         if (frame.muted_mask & (1u << (note - kDrumFirstNote))) state |= 32u;
         if (note_active(frame.track, note)) state |= 256u;
         return state;
+    }
+    if (frame.hybrid) {
+        u32 row;
+        if (volume_cell(column, row_up, row)) {
+            u32 state = 1u | 64u;
+            if (track_volume_slider_row(frame.track_volume) == row) state |= 128u;
+            return state;
+        }
+        bool bend_up = false;
+        if (hybrid_bend_cell(column, row_up, bend_up)) {
+            u32 state = 1u | (bend_up ? kLedPitchBendUp : kLedPitchBendDown);
+            if (bend_up ? keys_bend_up : keys_bend_down) state |= 4u;
+            return state;
+        }
+        u32 punch_note = 0;
+        if (hybrid_punch_cell(column, row_up, punch_note)) {
+            u32 state = 1u | 16u;
+            if (held[pad]) state |= 4u;
+            return state;
+        }
+        if (!hybrid_grid_cell(column, row_up)) return 0;
     }
     const u32 note = key_note_mask(column, row_up, frame.root, frame.mask, frame.octave);
     if (note > 127u) return 0;
@@ -1244,6 +1360,7 @@ void key_states(u32* states) {
 void settings_poll(u32 now_us) {
     clock_us = now_us;
     refresh_fader_hold();
+    apply_keys_bend();
     if (scene_down && !scene_hold_started && current_mode == kModeScenes && now_us) {
         if (!scene_press_us) scene_press_us = now_us;
         const u32 elapsed = now_us - scene_press_us;
@@ -1436,12 +1553,21 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                 if (selected != current_mode) {
                     set_mode(selected);
                 } else if (current_mode == kModeKeys) {
-                    opxy::u32 track = 0;
-                    if (track_for_cc(number, value, track)) {
-                        set_selected_track(track);
-                    } else if (current_track < kTracksSelectable) {
-                        key_octaves[current_track] = static_cast<opxy::i8>(
-                            octave_after(number, value, key_octaves[current_track]));
+                    if (number == kKeys) {
+                        if (!drum_track()) {
+                            keys_hybrid = keys_hybrid ? 0 : 1;
+                            release_held_notes();
+                            keys_bend_up = 0;
+                            keys_bend_down = 0;
+                        }
+                    } else {
+                        opxy::u32 track = 0;
+                        if (track_for_cc(number, value, track)) {
+                            set_selected_track(track);
+                        } else if (current_track < kTracksSelectable) {
+                            key_octaves[current_track] = static_cast<opxy::i8>(
+                                octave_after(number, value, key_octaves[current_track]));
+                        }
                     }
                 } else if (current_mode == kModePatterns) {
                     current_bank = static_cast<opxy::u8>(bank_after(number, value, current_bank));

@@ -1347,11 +1347,22 @@ or live (`8d5b7d54`), and cleared on note-off (`8d5b7d2c`), so Keys mode can tur
 playing pad red and a sounding drum pad white without a new hook or audio-side state. In chromatic
 scale, `key_state` sets bit 15 (`kLedOutOfScale`) for a non-root note outside stock's resolved
 Brain scale (the Brain triple at `860bf520`), so the extension can turn those notes off while
-notes in the Brain scale stay bright white.
+notes in the Brain scale stay bright white. On an instrument track, pressing Keys (97) again while
+already in Keys mode toggles a hybrid layout: columns 0 to 5 and rows 0 to 5 are the 6x6
+isomorphic grid, the top-left 6x2 box maps MIDI 65 to 76 (row by row from the top) and returns
+track 9 for melodic punch-in FX, column 6 rows 0 and 1 are pitch bend down and up pads (their
+press suppresses the note and sets a hold flag, and release clears it), and column 7 is an 8-step
+track volume slider. The bend is sent on the controller path (`settings_poll`) through stock's
+strip entry `8d5974e0(0x860c6adc, track, pressure, 0)` with pressure -8191, +8191 or 0; a track
+change clears the old track to 0. Volume slider presses set the selected track's persistent
+parameter 41 via `8d5acf28` to `pattern_volume_level_word(7 - row)` (top maximum to bottom off),
+and `key_state` marks the nearest current row with bit 7. Hybrid pitch bend pads set role bits 24
+(`kLedPitchBendUp`) and 25 (`kLedPitchBendDown`), with bit 2 while held; the hybrid flag clears
+when Keys mode is left or the state resets, and a drum track keeps its drum layout.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
 receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and
-track. Session (95) selects mode 0 or, when already in mode 0, toggles Performance mode 4; Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; Scene held 0.5 s in mode 2 toggles the scene delete view; User can
+track. Session (95) selects mode 0 or, when already in mode 0, toggles Performance mode 4; Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; pressing Keys while already in Keys mode on an instrument track toggles the hybrid Keys layout (leaving Keys mode or resetting clears it, and a drum track keeps its layout); Scene held 0.5 s in mode 2 toggles the scene delete view; User can
 still change mode while Launch XY is off so settings mode can re-enable it. In Keys mode the right column CC 19 to 89
 selects tracks 1 to 8 (89 is track 1), updates the stored selected track and writes stock's
 selected-track byte `840a0534`. In Pattern view the top four right-column buttons (89, 79, 69, 59)

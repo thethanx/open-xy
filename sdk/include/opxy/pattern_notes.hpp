@@ -18,12 +18,15 @@
 // tapping Session saves it to the next empty scene. Releasing Scene after a
 // save returns to Pattern view. Holding Scene 0.5 s in Scene mode turns used
 // scenes red and pulsing; a pad press deletes that scene, and pressing Scene
-// again or another mode button leaves delete view. Performance mode opens when
-// Session is pressed in Pattern view, and shows the 24 punch-in effects in the
-// bottom three rows: 12 drum effects bottom-left and 12 instrument effects
-// bottom-right. The next three rows play the 24 tape-track keys (track 14,
-// zero-based 13), and the top two rows set the send levels of tracks 1 to 8
-// (lower row 30%, top row 75%).
+// again or another mode button leaves delete view. In Keys mode on an instrument
+// track, pressing Keys again toggles a hybrid layout: a 6x6 isomorphic grid,
+// 12 melodic punch-in FX in a 2x6 box at the top, pitch bend pads in column 7
+// (bottom row down, row above up) and a track volume slider in column 8.
+// Performance mode opens when Session is pressed in Pattern view, and shows
+// the 24 punch-in effects in the bottom three rows: 12 drum effects bottom-left
+// and 12 instrument effects bottom-right. The next three rows play the 24
+// tape-track keys (track 14, zero-based 13), and the top two rows set the send
+// levels of tracks 1 to 8 (lower row 30%, top row 75%).
 namespace opxy { namespace pattern_notes {
 
 // Mode values for mode() and set_mode().
@@ -45,6 +48,10 @@ const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072,
 const u32 kLedPerformanceTape = 524288,
           kLedPerformanceSendLow = 1048576,
           kLedPerformanceSendHigh = 2097152;
+// Keys hybrid pitch bend pad role bits in key_state(): row 1 bends up, row 0
+// bends down; bit 2 marks the pad held.
+const u32 kLedPitchBendUp = 16777216,
+          kLedPitchBendDown = 33554432;
 // Scene mode shows 64 pads: scenes 1 to 64 (stock scene indices 0 to 63).
 const u32 kSceneUiScenes = 64;
 
@@ -102,7 +109,9 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
 // volume slider pad, bit 7 = current volume slider position, bit 8 = a note is
 // sounding on the selected track, bit 15 = a chromatic note outside the stock
-// Brain scale (off). Performance mode: bit 0 = in the bottom-left 4x3 drum
+// Brain scale (off); hybrid instrument Keys mode adds kLedPitchBendUp (bit 24)
+// and kLedPitchBendDown (bit 25) on the two pitch bend pads of column 6.
+// Performance mode: bit 0 = in the bottom-left 4x3 drum
 // group or bottom-right 4x3 instrument group, bit 4 = punch-in FX pad, bit 2 =
 // held; tape keys set kLedPerformanceTape (bit 8 sounding), and the top two
 // send rows set kLedPerformanceSendLow (lower row, 30%) or

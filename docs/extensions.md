@@ -650,8 +650,31 @@ are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
 muted drum pad, bit 6 volume slider pad, bit 7 the current slider position,
 bit 8 a note sounding on the selected track (from stock's note gate map, set by
-sequenced and live note starts and cleared on note-off) and bit 15 a chromatic-
-mode note outside the stock Brain scale (shown off), for LED feedback.
+sequenced and live note starts and cleared on note-off), bit 15 a chromatic-
+mode note outside the stock Brain scale (shown off), bit 24
+(`kLedPitchBendUp`) and bit 25 (`kLedPitchBendDown`) on the hybrid pitch bend
+pads, for LED feedback.
+
+On an instrument track, pressing Keys again while already in Keys mode toggles
+the hybrid Keys layout; pressing Keys again returns to the full 8x8 grid.
+Leaving Keys mode clears the hybrid flag, and a drum track keeps its drum
+layout. The hybrid layout uses the same root, scale and octave: columns 0 to 5
+and rows 0 to 5 are the 6x6 isomorphic grid; columns 0 to 5 in the top two
+rows (row_up 6 and 7) are the 12 melodic punch-in FX (MIDI 65 to 76 on the
+punch-in FX track, row by row from the top); column 6 rows 0 and 1 are the
+pitch bend pads (row 0 down, row 1 up), with bit 2 set while held and the
+corresponding role bit 24 or 25 set; column 7 is the track volume slider.
+Pressing a pitch bend pad sets a per-direction hold flag and suppresses the
+note; releasing clears the flag. On the controller path (`settings_poll`), the
+bend is sent to stock's strip entry `8d5974e0(0x860c6adc, track, pressure, 0)`
+with pressure -8191 for down, +8191 for up and 0 centered, and a changed track
+first clears the old track to 0. The volume slider has 8 pads from top to
+bottom using the track volume parameter (`41`) levels from
+`pattern_volume_level_word(7)` down to `pattern_volume_level_word(0)`; pressing
+a slider pad sets `pattern_volume_level_word(7 - row)` persistently on the
+selected track through `8d5acf28`, and the current slider row is the nearest
+level for the track's current word. Hybrid punch-in pads use bit 4 and the
+grid notes keep the root, held, active and out-of-scale bits.
 
 ### User settings mode
 
@@ -736,8 +759,9 @@ and missing pads (a queued or playing pad pulses red). In Scene mode the used
 current scene is green, other used scenes purple and unused scenes dark; in
 the delete view every written scene is red and pulsing. In Keys mode root pads are
 light blue, other notes white, chromatic notes outside the stock Brain scale
-off, drum pads light blue (red when muted), volume slider pads dim purple
-with the current position bright purple, punch-in FX pads amber, and pads
+off, drum pads light blue (red when muted), volume slider pads (drum or hybrid
+track volume) dim purple with the current position bright purple, punch-in FX
+pads amber, hybrid pitch bend pads green (pulsing while held), and pads
 outside the grid or MIDI range dark. A note actively playing on the selected
 track turns its keys pad red; on a drum track the sounding drum pad flashes
 white unless it is muted. The active mode button is green (purple for Scene mode)
