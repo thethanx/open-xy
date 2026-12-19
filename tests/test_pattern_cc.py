@@ -128,6 +128,32 @@ class OffUnlessAsked(unittest.TestCase):
 
 class Range(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_delete_shifts_records_scenes_and_pending_launches(self):
+        with tempfile.TemporaryDirectory(prefix='pattern-cc-delete-') as folder:
+            work = Path(folder)
+            stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+            stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
+                                  'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
+            for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
+                stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
+                                      'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
+            (work / 'stock.hpp').write_text(stock, encoding='utf-8')
+            for name in ('pattern_cc.cpp', 'pattern_cc.hpp', 'note_container.hpp'):
+                (work / name).write_text((PLATFORM / name).read_text(encoding='utf-8'), encoding='utf-8')
+            binary = work / ('pattern_cc_delete.exe' if os.name == 'nt' else 'pattern_cc_delete')
+            hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                       '-I' + str(work), '-I' + str(ROOT / 'sdk/include'),
+                       '-I' + str(ROOT / 'sdk/platform'), '-I' + str(PLATFORM),
+                       str(ROOT / 'tests/fixtures/pattern_cc_delete.cpp'),
+                       str(work / 'pattern_cc.cpp'), '-o', str(binary)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), 'ok')
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_range_and_the_ignore_rule(self):
         with tempfile.TemporaryDirectory(prefix='pattern-cc-') as folder:
             binary = Path(folder) / ('pattern_cc.exe' if os.name == 'nt' else 'pattern_cc')

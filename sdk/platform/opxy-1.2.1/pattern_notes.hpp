@@ -18,18 +18,22 @@
 // active scene there or to the next empty scene; releasing Scene after a save
 // returns to Pattern view. Holding Scene 0.5 s in Scene mode shows used scenes
 // red and pulsing; a pad press deletes that scene, and pressing Scene again or
-// another mode button leaves delete view. Keys mode (CC 97) maps an isomorphic
-// grid, with per-track octave and a volume slider on drum tracks. Pressing Keys
-// again on an instrument track toggles a hybrid layout: a 6x6 isomorphic grid,
-// a 2x6 melodic punch-in FX box at the top, pitch bend pads in column 7 with
-// the arpeggiator toggle and option pads above them, and the active pattern's
-// four bar pads in column 8. User (CC 98)
-// selects settings: root, scale, Brain, launch quantization, new pattern
-// length, scene launch quantization, enable and scene order. Pressing Session while already in
-// Pattern view opens Performance mode with the 24 punch-in effects in the
-// bottom three rows. A mute affects the whole track and survives pattern
-// changes; the column shows red. With Launch XY off, controls pass to stock
-// except User can still open settings to enable Launch XY.
+// another mode button leaves delete view. Holding Session 0.5 s in Pattern
+// view enters Pattern delete view; a tap on a pattern pad deletes it. Releasing
+// Session in Pattern view opens Performance mode, and from Performance or any
+// other mode opens Pattern view. Keys mode (CC 97) maps an isomorphic grid,
+// with per-track octave; on a drum track the 6x4 sample box plays the 24 drum
+// samples, column 7 holds the arpeggiator controls, column 8 holds the active
+// pattern's bar pads at the top and the red mute modifier at the bottom (hold
+// it and tap a drum pad to mute or restore that pad's saved level). Pressing
+// Keys again on an instrument track toggles a hybrid layout: a 6x6 isomorphic
+// grid, a 2x6 melodic punch-in FX box at the top, pitch bend pads in column 7
+// with the arpeggiator toggle and option pads above them, and the active
+// pattern's four bar pads in column 8. User (CC 98) selects settings: root,
+// scale, Brain, launch quantization, new pattern length, scene launch
+// quantization, enable and scene order. A mute affects the whole track and
+// survives pattern changes; the column shows red. With Launch XY off, controls
+// pass to stock except User can still open settings to enable Launch XY.
 namespace opxy { namespace platform { namespace pattern_notes {
 
 const u32 kPages = 2, kRowsPerPage = 8;
@@ -61,11 +65,9 @@ inline u32 fader_mode_for_cc(u32 number) {
     return kPatternSendModeOff;
 }
 inline u32 session_release_mode(u32 current) {
-    if (current == opxy::pattern_notes::kModePatterns)
-        return opxy::pattern_notes::kModePerformance;
-    if (current == opxy::pattern_notes::kModePerformance)
-        return opxy::pattern_notes::kModePatterns;
-    return opxy::pattern_notes::kModePatterns;
+    return current == opxy::pattern_notes::kModePatterns
+        ? opxy::pattern_notes::kModePerformance
+        : opxy::pattern_notes::kModePatterns;
 }
 // A tap on a fader button toggles its latched page: the same button closes it,
 // and another button switches to its own page.

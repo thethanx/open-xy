@@ -477,9 +477,17 @@ track has a held pad, a note in the gate map, or an entry in the sounding-note
 table, so a stuck note on a non-selected track still produces fresh snapshots.
 A stuck note shows as a note remaining in `mapTr` or `tblTr` after pads
 release; channel 5 is visible in the `st` status byte (for example `94` or
-`84`). The probe adds a probe-only MIDI-in hook at
-`8d579cfe` and calls `probe::usb_midi` before the cable-1 filter; remove the
-probe block, hook and call before an upstream pull request.
+`84`).
+
+**Temporary probe — remove before an upstream pull request.** Delete only the
+`#if defined(__bfin__)` `probe` block and its `probe::` calls in
+`pattern_notes.cpp`, the probe-only MIDI-in hook `sdk_pattern_notes_midi_in_hook`
+and `sdk_pattern_notes_midi_in` (site `8d579cfe` in `pattern_notes_hooks.s` and
+its profile patch named `Probe only: log every incoming MIDI message...`), and
+`user/keys_probe.txt` from the device. Keep the USB-MIDI hook at `8c06a5a0` and
+`filter_usb_midi_packets`: it also drops cable-1 USB-MIDI duplicates. After the
+probe is removed, keep only that filter call inside the USB-MIDI hook. Keep the
+cable-1 filter tests.
 
 The `pattern_notes` build capability maps a Launchpad Mini MK3 pad note, in
 Programmer mode, to the same launch the `pattern_cc` capability makes from a CC.

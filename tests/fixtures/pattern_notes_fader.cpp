@@ -600,6 +600,35 @@ int main() {
     cc(pn::kSession, 0);
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePerformance);
 
+    // Entering Pattern delete view drops held right-column modifiers, so the
+    // release during delete view and the next pattern pad do not set length or
+    // select. Deleting another track's pattern keeps an explicit selection on
+    // the selected track.
+    reset_memory();
+    cc(pn::kPatternSelectCc, 127);
+    pad(81);  // track 1, pattern 1
+    cc(pn::kPatternSelectCc, 0);
+    require(sdk_pattern_notes_selected_pattern() == 1);
+    cc(pn::kTrackTopCc, 127);  // hold track 1 length bar 1
+    cc(pn::kSession, 127);
+    sdk_pattern_notes_settings_poll(1000);
+    sdk_pattern_notes_settings_poll(501000);
+    require(sdk_pattern_notes_pattern_delete_view() == 1);
+    cc(pn::kTrackTopCc, 0);  // release while delete view is open
+    pad(82);  // delete track 2, pattern 1
+    require(pattern_cc::delete_calls == 1 && pattern_cc::last_delete_track == 1 &&
+            pattern_cc::last_delete_pattern == 0);
+    require(sdk_pattern_notes_active_pattern() == 1);
+    require(sdk_pattern_notes_selected_pattern() == 1);
+    cc(pn::kSession, 127);
+    cc(pn::kSession, 0);
+    require(sdk_pattern_notes_pattern_delete_view() == 0);
+    const u32 launches_before = pattern_cc::launches;
+    const u32 lengths_before = pattern_cc::length_calls;
+    pad(81);
+    require(pattern_cc::length_calls == lengths_before &&
+            pattern_cc::launches == launches_before + 1);
+
     // Drum page: no column-8 fader. The red bottom-right pad is a mute
     // modifier: hold it and tap a drum pad to mute it (save level, set to
     // off) and tap it again to restore the saved level. Hybrid pattern bars

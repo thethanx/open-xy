@@ -57,6 +57,7 @@ struct Queued {
 };
 volatile Queued queue[kQueueSize];
 volatile u8 queue_head, queue_tail;
+volatile u8 delete_pending[kTracks];
 
 // Controller-only scheduler state, one pending launch per track.
 struct Pending {
@@ -192,7 +193,10 @@ void save_settings() {
 }
 
 void clear_pending() {
-    for (u32 i = 0; i < kTracks; ++i) pending[i].active = 0;
+    for (u32 i = 0; i < kTracks; ++i) {
+        pending[i].active = 0;
+        delete_pending[i] = 0;
+    }
     pending_scene.active = 0;
     pending_project = 0;
 }
@@ -284,6 +288,15 @@ bool delete_pattern(u32 project, u32 track, u32 pattern, u32 controller) {
             u8* slot = at<u8>(project + kSceneOffset + scene * kSceneBytes + track);
             *slot = static_cast<u8>(pattern_after_delete(*slot, pattern, stored));
         }
+        Pending& p = pending[track];
+        if (p.active) {
+            if (p.index == pattern) {
+                if (pattern + 1u >= stored)
+                    p.index = static_cast<u8>(stored - 2u);
+            } else if (p.index > pattern) {
+                p.index = static_cast<u8>(p.index - 1u);
+            }
+        }
     }
     stock<void()>(kDirty)();
     stock<void(u32)>(kRefresh)(track);
@@ -365,6 +378,7 @@ void drain(u32 project, u32 controller) {
             continue;
         }
         if (request.op == kOpDelete) {
+            delete_pending[request.track] = 0;
             delete_pattern(project, request.track, request.index, controller);
             continue;
         }
@@ -420,10 +434,10 @@ void process(u32 controller, u32 project) {
     }
 }
 
-void enqueue_request(u8 track, u8 index, u8 op, u8 value) {
+bool enqueue_request(u8 track, u8 index, u8 op, u8 value) {
     const u8 head = queue_head;
     const u8 next = static_cast<u8>((head + 1u) % kQueueSize);
-    if (next == queue_tail) return;  // full: drop this request
+    if (next == queue_tail) return false;  // full: drop this request
     queue[head].track = track;
     queue[head].index = index;
     queue[head].playing = playing_now() ? 1 : 0;
@@ -432,6 +446,7 @@ void enqueue_request(u8 track, u8 index, u8 op, u8 value) {
     queue[head].op = op;
     queue[head].value = value;
     queue_head = next;
+    return true;
 }
 
 void enqueue(u8 track, u8 index) {
@@ -661,8 +676,9 @@ void queue_copy(u32 track, u32 source, u32 target) {
 }
 
 void queue_delete(u32 track, u32 pattern) {
-    if (!launch_enabled || track >= kTracks || pattern >= kPatterns) return;
-    enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpDelete, 0);
+    if (!launch_enabled || track >= kTracks || pattern >= kPatterns || delete_pending[track]) return;
+    if (enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpDelete, 0))
+        delete_pending[track] = 1;
 }
 
 void control_change(u32 number, u32 value) {
