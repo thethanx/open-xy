@@ -1380,11 +1380,11 @@ void snapshot(u32 now) {
 }
 bool state_active() {
     for (u32 i = 0; i < kPads; ++i) if (held[i]) return true;
-    const u32 sel = current_track;
-    if (sel < 8u && map_count(sel)) return true;
     u32 all_count = word(kNoteTableCount);
     if (all_count > kNoteTableEntries) all_count = kNoteTableEntries;
-    return sel < 8u && table_count(sel, all_count) != 0;
+    for (u32 t = 0; t < 8u; ++t)
+        if (map_count(t) || table_count(t, all_count)) return true;
+    return false;
 }
 void flush(u32 now, bool force) {
     if (!dirty || !used) return;

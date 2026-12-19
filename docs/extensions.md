@@ -472,9 +472,12 @@ usb`), every parsed MIDI input (`kp midi`, including status/channel), note
 on/off handling (`kp ev on/off`, including output note, returned track, held
 state, and map/table flags), Brain map calls (`kp brain`), and snapshots (`kp
 snap`) with held pads, selected-track gate-map and sounding-table notes, and
-per-track `mapTr`/`tblTr` counts. A stuck note shows as a note remaining in
-`mapTr` or `tblTr` after pads release; channel 5 is visible in the `st` status
-byte (for example `94` or `84`). The probe adds a probe-only MIDI-in hook at
+per-track `mapTr`/`tblTr` counts. Snapshots repeat once a second while any
+track has a held pad, a note in the gate map, or an entry in the sounding-note
+table, so a stuck note on a non-selected track still produces fresh snapshots.
+A stuck note shows as a note remaining in `mapTr` or `tblTr` after pads
+release; channel 5 is visible in the `st` status byte (for example `94` or
+`84`). The probe adds a probe-only MIDI-in hook at
 `8d579cfe` and calls `probe::usb_midi` before the cable-1 filter; remove the
 probe block, hook and call before an upstream pull request.
 
