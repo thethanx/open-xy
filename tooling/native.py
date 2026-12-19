@@ -3135,7 +3135,7 @@ def prepare_assets(catalog, profile, machines):
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
         if m.display != 'stock':
-            outputs[f'content/display/{m.native_name}.svg'] = screen.compose(
+            outputs[f'content/display/{m.screen_file}'] = screen.compose(
                 page_artwork(m), full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')),
                 kit=m.kind == 'drum')
         for path, preset in preset_files(m).items():

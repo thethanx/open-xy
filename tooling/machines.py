@@ -234,10 +234,15 @@ class Machine:
         sampler, and its `page` is that screen's, as a synth's is."""
         return SAMPLE_BASES['sampler'] if self.display != 'stock' else self.identity['page']
 
-    # The stock name and the symbol prefix are the machine's name.
+    # The stock name is the type the device lists: the definition's deviceName when it has one, else the ID.
     @property
     def native_name(self):
-        return self.id
+        return self.definition.get('deviceName', self.id) if self.definition else self.id
+
+    # The machine's own screen file keeps the ID, so file names never hold a space.
+    @property
+    def screen_file(self):
+        return self.id + '.svg'
 
     @property
     def prefix(self):
@@ -909,7 +914,10 @@ def machine_at(root, identity=None):
     if 'bufferBytes' in definition['resources']:
         require_sdk(version, (1, 2), 'An effect buffer (bufferBytes)')
     if definition['resources'].get('transport'):
-        require_sdk(version, (1, 2), "An effect's tempo (transport)")
+        if kind == 'synth':
+            require_sdk(version, (1, 3), "A synth's tempo (transport)")
+        else:
+            require_sdk(version, (1, 2), "An effect's tempo (transport)")
     if definition['resources'].get('busShift'):
         require_sdk(version, (1, 16), "An effect's bus shift (busShift)")
     if 'tailFrames' in definition['resources']:
@@ -1489,6 +1497,9 @@ def collection(entries=None, layout=None):
     machines = [machine_at(e['path']) for e in entries if 'path' in e]
     identities = [m.id for m in machines]
     require(len(set(identities)) == len(identities), 'Collection needs distinct machines')
+    listed = [m.native_name for m in machines]
+    require(len(set(listed)) == len(listed) and not (set(listed) - set(identities)) & set(identities),
+            'Collection needs distinct device names, none another machine\'s ID')
     machines, _numbers = assign_numbers(machines, layout)
     engines = [m.identity['engine'] for m in machines if 'engine' in m.identity]
     effects = [m.identity['effect'] for m in machines if 'effect' in m.identity]

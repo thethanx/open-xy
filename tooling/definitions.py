@@ -48,6 +48,14 @@ def stock_name(value):
             'Machine name uses a reserved symbol prefix: ' + value)
 
 
+def device_name(value):
+    """The engine or effect type the device lists when it differs from the ID."""
+    require(isinstance(value, str) and re.fullmatch(r'[a-z][a-z0-9]*( [a-z0-9]+)*', value) and len(value) <= 8,
+            'Device names are lower-case words of letters and digits, single spaces, at most 8 characters')
+    require(value not in STOCK_TYPES and value not in ('svf', 'ladder', 'z lowpass'),
+            'Device name is a stock engine or effect type: ' + value)
+
+
 def label(value):
     require(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _-]{0,63}', value),
             'Labels must be short plain text')
@@ -296,6 +304,7 @@ EFFECT_BUFFER_LIMIT = 524288
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
 CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
+SYNTH_OPTIONS = ('transport',)
 # The aux tracks (1-based) a machine may take over: those whose stock role the
 # SDK can keep silent (sdk/platform/opxy-1.2.1/aux_tracks.cpp).
 AUX_TRACKS = (12,)
@@ -357,7 +366,7 @@ def paged(definition):
 
 
 def validate_definition(value, kind):
-    optional = tuple(k for k in ('press', 'hidePages', 'shift') if k in value)
+    optional = tuple(k for k in ('press', 'hidePages', 'shift', 'deviceName') if k in value)
     keys(value, ('schema', 'id', 'name', 'parameters', 'presets', 'resources', *optional), 'definition')
     require(type(value['schema']) is int and value['schema'] == 1, 'Unknown definition schema')
     if kind == 'master': identifier(value['id'])
@@ -368,9 +377,11 @@ def validate_definition(value, kind):
         # checked where the build installs it (tooling.native.prepare_assets).
         stock_content.check_identity(value['id'])
     label(value['name'])
+    if 'deviceName' in value:
+        device_name(value['deviceName'])
     resources = value['resources']
     options = {'sample': SAMPLE_OPTIONS, 'effect': EFFECT_OPTIONS, 'drum': DRUM_OPTIONS,
-               'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
+               'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage', *SYNTH_OPTIONS), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
     if kind != 'master':
         options = (*options, 'deviceIdentity', 'romFloat')
     if kind in ('synth', 'drum', 'sample'):
@@ -462,7 +473,7 @@ def validate_definition(value, kind):
         require(4 <= size <= EFFECT_BUFFER_LIMIT and size % 4 == 0,
                 'bufferBytes is whole words, at most %d: the per-send scratch memory stock gives an effect'
                 % EFFECT_BUFFER_LIMIT)
-    if kind == 'effect':
+    if kind in ('effect', 'synth'):
         require(resources.get('transport', 0) in (0, 1), 'transport must be 0 or 1')
         require(0 <= resources.get('busShift', 0) <= EFFECT_BUS_SHIFT, 'busShift is 0..%d bits' % EFFECT_BUS_SHIFT)
         if 'tailFrames' in resources:

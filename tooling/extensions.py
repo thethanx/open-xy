@@ -228,6 +228,9 @@ class Extension:
     live_input: bool = False
     live_input_controls: bool = False
     motion: bool = False
+    live_input_button: int = 0  # Found Motive patch over #424: Aux 5 M1 encoder 2..4 pressed as a button, or 0
+    live_input_bank: tuple = ()  # Found Motive patch: (bank row, banked rows), or ()
+    live_input_tick: bool = False  # Found Motive patch (003b): input_tick() on each GUI controller update
 
     @property
     def master_filter(self):
@@ -259,9 +262,25 @@ def extension_at(folder):
             'master_processor, drumline_page, sample_studio, capabilities, settings, live_input and motion')
     name = data['id']
     input_spec = data.get('live_input')
-    input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
+    input_controls = (isinstance(input_spec, dict) and input_spec.get('controls') is True and
+                      set(input_spec) <= {'controls', 'button', 'bank', 'tick'})
+    input_button = input_spec.get('button', 0) if input_controls else 0
+    bank_spec = input_spec.get('bank') if input_controls else None
+    input_bank = ()
+    if bank_spec is not None:
+        rows = bank_spec.get('rows') if isinstance(bank_spec, dict) else None
+        row = bank_spec.get('row') if isinstance(bank_spec, dict) else None
+        require(isinstance(bank_spec, dict) and set(bank_spec) == {'row', 'rows'} and type(row) is int and
+                0 <= row < 7 and isinstance(rows, list) and rows and all(type(r) is int and 0 <= r < 7 and r != row
+                                                                         for r in rows) and len(set(rows)) == len(rows),
+                'live_input bank is {"row": 0-6, "rows": [other rows 0-6]}')
+        input_bank = (row, tuple(rows))
     require('live_input' not in data or input_spec is True or input_controls,
             'live_input must be true or declare controls: true')
+    require(type(input_button) is int and 0 <= input_button <= 4 and input_button != 1,
+            'live_input button is encoder 2, 3 or 4 (encoder 1 clicks toggle stock monitoring)')
+    input_tick = input_spec.get('tick', False) if input_controls else False
+    require(type(input_tick) is bool, 'live_input tick is true or false')
     motion = data.get('motion') is True
     require('motion' not in data or motion and linked, 'motion must be true and requires extension.cpp')
     require(isinstance(name, str) and NAME.fullmatch(name) and name not in RESERVED, f'{root}: invalid extension id')
@@ -351,7 +370,8 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion)
+                     input_spec is True or input_controls, input_controls, motion,
+                     live_input_button=input_button, live_input_bank=input_bank, live_input_tick=input_tick)
 
 
 def drumline_page_of(name, value):
@@ -503,8 +523,10 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
         publish = 'sdk_live_input_publish'
         lines.append(f'extern "C" void {tick}() __asm__("{tick}");')
         if any(e.live_input_controls for e in extensions):
+            own = 'sdk_live_input_extension_tick'
             lines += [f'extern "C" void {publish}() __asm__("{publish}");',
-                      f'void {tick}() {{ {publish}(); }}']
+                      f'extern "C" void {own}() __asm__("{own}");',
+                      f'void {tick}() {{ {publish}(); {own}(); }}']
         else:
             lines.append(f'void {tick}() {{}}')
     checkpoint = any('checkpoint' in e.actions for e in extensions)
@@ -591,7 +613,20 @@ def generate_extension(folder, extension):
             out.write('extern "C" const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");\n'
                       'extern "C" void sdk_live_input_prepare(const opxy::live_input::Parameters&) __asm__("sdk_live_input_prepare");\n'
                       f'const opxy::live_input::Controls* sdk_live_input_controls() {{ return {controls}; }}\n'
-                      f'void sdk_live_input_prepare(const opxy::live_input::Parameters& parameters) {{ {prepare} }}\n')
+                      f'void sdk_live_input_prepare(const opxy::live_input::Parameters& parameters) {{ {prepare} }}\n'
+                      'extern "C" opxy::u32 sdk_live_input_button() __asm__("sdk_live_input_button");\n'
+                      f'opxy::u32 sdk_live_input_button() {{ return {extension.live_input_button}u; }}\n'
+                      'extern "C" opxy::u32 sdk_live_input_bank() __asm__("sdk_live_input_bank");\n')
+            if extension.live_input_bank:
+                row, rows = extension.live_input_bank
+                out.write(f'static_assert(opxy::live_input::bank_fits({namespace}::input_controls, {row}u), '
+                          '"The live input bank row needs 1 to 8 choices");\n'
+                          f'opxy::u32 sdk_live_input_bank() {{ return opxy::live_input::bank_word({row}u, 0x{sum(1 << r for r in rows):x}u); }}\n')
+            else:
+                out.write('opxy::u32 sdk_live_input_bank() { return 0u; }\n')
+            tick = f'{namespace}::input_tick();' if extension.live_input_tick else ''
+            out.write('extern "C" void sdk_live_input_extension_tick() __asm__("sdk_live_input_extension_tick");\n'
+                      f'void sdk_live_input_extension_tick() {{ {tick} }}\n')
     if extension.master_processor is not None:
         legacy = 'master_filter' in document(extension.root/'extension.json')
         symbol = 'sdk_extension_' + extension.id + '_processor'

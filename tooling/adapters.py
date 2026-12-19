@@ -107,7 +107,9 @@ def voice_values(definition):
     return dict(NAMESPACE=definition['id'], VOICE_BYTES=resources['voiceBytes'],
                 VOICE_ALIGNMENT=resources['voiceAlignment'], SHARED_BYTES=resources['sharedBytes'],
                 PEAK=resources['outputPeakQ31'], CHANNELS=2 if resources.get('stereoOutput') else 1,
-                RELEASE_CALLBACK=f"{definition['id']}::release(*voice, shared, owner(voice));" if resources.get('releaseCallback') else '')
+                RELEASE_CALLBACK=f"{definition['id']}::release(*voice, shared, owner(voice));" if resources.get('releaseCallback') else '',
+                # The browser preview has no song clock: a tempo-aware synth hears 120 BPM, stopped.
+                PREVIEW_TRANSPORT=', opxy::Transport{1200u, 0u, false}' if resources.get('transport') else '')
 
 
 def idle_values(m, drum, idle, output_frames='opxy::block_frames', voice_of_held='slot->voice'):
@@ -189,6 +191,9 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         '            for (opxy::i32 i = 0; i < frames; ++i) for (opxy::i32 channel = 0; channel < 2; ++channel)\n'
         '                output[2 * i + channel] = opxy::q31::multiply(output[2 * i + channel], step * (frames - 1 - i));')
     values.update(audio_voice_values(m))
+    values.pop('PREVIEW_TRANSPORT')
+    # A tempo-aware synth reads the audio clock's transport once per block.
+    values['TRANSPORT'] = ', opxy::platform::audio_transport()' if m.definition['resources'].get('transport') else ''
     values.update(level_values(m))
     if m.kind == 'drum':
         values['MODEL_COUNT'] = m.definition['resources']['modelCount']
@@ -1162,7 +1167,7 @@ struct Machine {{
 const char* const Machine::ids[{len(ids)}] = {{
 {table}}};
 }}
-OPXY_SCREEN(opxy::screen::Drawing<Machine>, "{m.prefix}", "{m.native_name}.svg", {RELOCATED['PAGE_LIMIT']}, {screen_bytes(m)})
+OPXY_SCREEN(opxy::screen::Drawing<Machine>, "{m.prefix}", "{m.screen_file}", {RELOCATED['PAGE_LIMIT']}, {screen_bytes(m)})
 '''
     destination = Path(directory) / 'screen.cpp'
     destination.write_text(source, encoding='utf-8', newline='\n')
@@ -1197,7 +1202,7 @@ struct Machine {{
 const char* const Machine::ids[{len(ids)}] = {{
 {table}}};
 {define}}}
-OPXY_SCREEN(opxy::screen::ExtendedDrawing<Machine>, "{m.prefix}", "{m.native_name}.svg", {RELOCATED['PAGE_LIMIT']}, {screen_bytes(m)})
+OPXY_SCREEN(opxy::screen::ExtendedDrawing<Machine>, "{m.prefix}", "{m.screen_file}", {RELOCATED['PAGE_LIMIT']}, {screen_bytes(m)})
 '''
     destination = directory / 'screen.cpp'
     destination.write_text(source, encoding='utf-8', newline='\n')
@@ -1804,7 +1809,7 @@ def generate_player_object(directory, m):
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
         titles += ['""'] * (8 - len(titles))
         fields = dict(PAGED=values['PAGED'], TITLES=', '.join(titles), PAGE_LIMIT=RELOCATED['PAGE_LIMIT'], PREFIX=p,
-                      NAMESPACE=m.definition['id'], NAME=m.native_name)
+                      NAMESPACE=m.definition['id'], NAME=m.native_name, SCREEN=m.screen_file)
         if m.display == 'drawing':
             # Its own drawn page (SDK 1.26): display.cpp in this unit, after player.cpp; from
             # SDK 1.28 an extended display's frame, input and renderer (extended_retained.hpp).
@@ -2044,6 +2049,7 @@ def preset_files(m):
     presets = m.presets or {}
     files = {} if 'default' in presets else {path: default_preset(m)}
     for name, preset in presets.items():
-        files[f'content/presets/{m.id}/{name}.json'] = preset
+        # Typed by the device name, as the builder installs them, so the preset browser lists them under the machine.
+        files[f'content/presets/{m.id}/{name}.json'] = dict(preset, type=m.native_name)
     return files
 
