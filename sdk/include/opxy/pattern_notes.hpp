@@ -21,10 +21,12 @@
 // again or another mode button leaves delete view. In Keys mode on an instrument
 // track, pressing Keys again toggles a hybrid layout: a 6x6 isomorphic grid,
 // 12 melodic punch-in FX in a 2x6 box at the top, pitch bend pads in column 7
-// (bottom row down, row above up) and a track volume slider in column 8.
-// Performance mode opens when Session is pressed in Pattern view, and shows
-// the 24 punch-in effects in the bottom three rows: 12 drum effects bottom-left
-// and 12 instrument effects bottom-right. The next three rows play the 24
+// (bottom row down, row above up), the arpeggiator toggle and three option
+// pads above them in column 7, and the active pattern's first four bars in the
+// top four pads of column 8. Performance mode opens when Session is pressed in
+// Pattern view, and shows the 24 punch-in effects in the bottom three rows: 12
+// percussion effects bottom-left (red, with the role bit
+// kLedPerformancePercussion) and 12 melodic effects bottom-right (amber). The next three rows play the 24
 // tape-track keys (track 14, zero-based 13), and the top two rows set the send
 // levels of tracks 1 to 8 (lower row 30%, top row 75%).
 namespace opxy { namespace pattern_notes {
@@ -52,6 +54,15 @@ const u32 kLedPerformanceTape = 524288,
 // bends down; bit 2 marks the pad held.
 const u32 kLedPitchBendUp = 16777216,
           kLedPitchBendDown = 33554432;
+// Keys hybrid pattern bar pads (column 8, top four rows): bit 4 marks the
+// activated playing bar. Scene pad bit 27 marks the queued scene; the scene
+// pad pulses in its colour.
+const u32 kLedPatternBar = 67108864,
+          kLedSceneQueued = 134217728,
+          kLedPerformancePercussion = 268435456,
+          kLedNewPatternLength = 536870912,
+          kLedArpToggle = 1073741824,
+          kLedArpOption = 2147483648u;
 // Scene mode shows 64 pads: scenes 1 to 64 (stock scene indices 0 to 63).
 const u32 kSceneUiScenes = 64;
 
@@ -67,7 +78,7 @@ u32 track_bank() __asm__("sdk_pattern_notes_track_bank");
 void set_track_bank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
 
 // 0 is Pattern view (Session), 1 is Keys mode (Keys), 2 is Scene mode (Drums
-// button, purple scene button), 3 is the User pad settings mode (User) and 4
+// button, green scene button), 3 is the User pad settings mode (User) and 4
 // is Performance mode (Session pressed while already in Pattern view).
 u32 mode() __asm__("sdk_pattern_notes_mode");
 void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
@@ -97,8 +108,9 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // into a temporary fader and restores the previous live values on release.
 // send_fader(track) is the track's current level as a fader row, or 0xffffffff
 // when unavailable. Send faders use rows 0 (bottom, off) to 7 (top, 100%).
-// Volume faders use rows 1 (-60 dB, seventh row from the top) to 7 (top,
-// maximum volume), with row 5 the third row from the top at 0 dB; row 0
+// Volume faders use rows 1 to 7 as seven linear Q31 steps (row 1 just above
+// the mute pad, row 7 maximum), with stock's default volume on row 5 (third row
+// from the top); row 0
 // (bottom) is the mute pad and is not returned as a level.
 u32 send_mode() __asm__("sdk_pattern_notes_send_mode");
 u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");

@@ -13,18 +13,19 @@
 // a send or mixer button latches its fader page with persistent values; a hold
 // turns every track column into a temporary fader and restores the live values
 // on release. A pad below the track's last pattern creates and launches the
-// next. Scene mode (CC 96, purple) shows all 64 scenes; only used scenes are
-// lit, and holding Scene while tapping an empty scene or Session saves the
+// next. Scene mode (CC 96, green) shows all 64 scenes; only used scenes are
+// lit (a queued scene pulses), and holding Scene while tapping an empty scene or Session saves the
 // active scene there or to the next empty scene; releasing Scene after a save
 // returns to Pattern view. Holding Scene 0.5 s in Scene mode shows used scenes
 // red and pulsing; a pad press deletes that scene, and pressing Scene again or
 // another mode button leaves delete view. Keys mode (CC 97) maps an isomorphic
 // grid, with per-track octave and a volume slider on drum tracks. Pressing Keys
 // again on an instrument track toggles a hybrid layout: a 6x6 isomorphic grid,
-// a 2x6 melodic punch-in FX box at the top, two pitch bend pads in column 7 and
-// a track volume slider in column 8. User (CC 98)
-// selects settings: root, scale, Brain, launch quantization, scene launch
-// quantization, enable and scene order. Pressing Session while already in
+// a 2x6 melodic punch-in FX box at the top, pitch bend pads in column 7 with
+// the arpeggiator toggle and option pads above them, and the active pattern's
+// four bar pads in column 8. User (CC 98)
+// selects settings: root, scale, Brain, launch quantization, new pattern
+// length, scene launch quantization, enable and scene order. Pressing Session while already in
 // Pattern view opens Performance mode with the 24 punch-in effects in the
 // bottom three rows. A mute affects the whole track and survives pattern
 // changes; the column shows red. With Launch XY off, controls pass to stock
@@ -48,8 +49,8 @@ const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
           kPatternSendModeFx2 = 2, kPatternSendModeVolume = 3,
           kPatternSendLevels = 8;
 // While the mixer faders are open, row_up 0 is a mute pad (dim red unmuted,
-// bright red muted). Rows 1 to 7 from the bottom are -60, -45, -30, -15, 0,
-// +3 dB and maximum volume; row_up 5 (third from the top) is 0 dB.
+// bright red muted). Rows 1 to 7 are seven equal linear Q31 steps to maximum;
+// stock's default volume maps to row_up 5 (third from the top).
 const u32 kPatternVolumeParam = 41, kPatternVolumeRowMute = 0;
 const u32 kPatternVolumeLevels = 8;
 const u32 kButtonHoldUs = 500000u;  // 0.5 s hold threshold
@@ -90,12 +91,14 @@ inline u32 pattern_send_fader_row(u32 value) {
     }
     return best;
 }
+// Stock's track volume is a linear Q31 gain: its CC 7 handler maps 0..127 to
+// 0..0x7fffffff linearly (16909320 * value + (value >> 4)). Use the same
+// linear steps from the bottom mute row (0) to the top maximum (0x7fffffff).
 inline i32 pattern_volume_level_word(u32 row_up) {
-    static const i32 words[kPatternVolumeLevels] = {
-        0x00000000, 0x0010624e, 0x005c224e, 0x02061b8a,
-        0x0b618872, 0x40000000, 0x5a6703df, 0x7fffffff
-    };
-    return row_up < kPatternVolumeLevels ? words[row_up] : words[kPatternVolumeLevels - 1];
+    if (!row_up) return 0;
+    if (row_up >= kPatternVolumeLevels) return 0x7fffffff;
+    return static_cast<i32>((static_cast<i64>(row_up) * 0x7fffffff) /
+                            (kPatternVolumeLevels - 1u));
 }
 inline u32 pattern_volume_fader_row(u32 value) {
     if (value > 0x7fffffffu) value = 0x7fffffffu;
@@ -133,8 +136,14 @@ using opxy::pattern_notes::kLedSceneUsed;
 using opxy::pattern_notes::kLedSceneOrder;
 using opxy::pattern_notes::kLedSceneQuant;
 using opxy::pattern_notes::kLedSceneDelete;
+using opxy::pattern_notes::kLedSceneQueued;
 using opxy::pattern_notes::kLedPitchBendUp;
 using opxy::pattern_notes::kLedPitchBendDown;
+using opxy::pattern_notes::kLedPatternBar;
+using opxy::pattern_notes::kLedPerformancePercussion;
+using opxy::pattern_notes::kLedNewPatternLength;
+using opxy::pattern_notes::kLedArpToggle;
+using opxy::pattern_notes::kLedArpOption;
 using opxy::pattern_notes::kSceneUiScenes;
 const u32 kModes = 5;
 
@@ -226,12 +235,14 @@ const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
 const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
 // The bottom three rows are four 2x3 page-setting groups. Group 0 (columns 0
 // and 1) holds the current page settings; the other three groups stay free for
-// future page settings. Launch quantization is left, scene launch quantization
-// is directly below it, and scene order is next to scene launch quantization.
+// future page settings. Group 0 holds launch quantization (row 2 column 1),
+// new pattern length next to it (row 2 column 2), scene launch quantization in
+// row 3 column 4 and scene order next to it in row 3 column 5 (one-based).
 const u32 kSettingsGroupColumns = 2, kSettingsGroupRows = 3, kSettingsGroups = 4;
 const u32 kSettingsLaunchQuantColumn = 0, kSettingsLaunchQuantRow = 2;
-const u32 kSettingsSceneQuantColumn = 0, kSettingsSceneQuantRow = 1;
-const u32 kSettingsSceneOrderColumn = 1, kSettingsSceneOrderRow = 1;
+const u32 kSettingsNewPatternLengthColumn = 1, kSettingsNewPatternLengthRow = 2;
+const u32 kSettingsSceneQuantColumn = 3, kSettingsSceneQuantRow = 2;
+const u32 kSettingsSceneOrderColumn = 4, kSettingsSceneOrderRow = 2;
 const u32 kSettingsEnableColumn = 0, kSettingsEnableRow = 0;
 inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
     if (row_up == 6 && column < 7) {
@@ -265,6 +276,10 @@ inline bool settings_scale_cell(u32 column, u32 row_up, u32& scale) {
 }
 inline bool settings_quant_cell(u32 column, u32 row_up) {
     return column == kSettingsLaunchQuantColumn && row_up == kSettingsLaunchQuantRow;
+}
+inline bool settings_new_pattern_length_cell(u32 column, u32 row_up) {
+    return column == kSettingsNewPatternLengthColumn &&
+           row_up == kSettingsNewPatternLengthRow;
 }
 inline bool settings_scene_quant_cell(u32 column, u32 row_up) {
     return column == kSettingsSceneQuantColumn && row_up == kSettingsSceneQuantRow;
@@ -334,8 +349,10 @@ inline bool punch_cell(u32 column, u32 row_up, u32& note) {
 }
 // Hybrid Keys layout on an instrument track: a 6x6 isomorphic grid at the
 // bottom-left, the 12 melodic punch-in FX (MIDI 65 to 76) in a 6x2 box at the
-// top-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), and the
-// track volume slider in column 7.
+// top-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), the
+// arpeggiator toggle above them (column 6, row_up 7) with three option pads
+// underneath (row_up 6, 5 and 4 for encoder 1, 2 and 3), and the top four pads
+// of column 7 are the bar buttons of the active pattern (bar 1 at row_up 7).
 const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
 inline bool hybrid_grid_cell(u32 column, u32 row_up) {
     return column < kHybridGridColumns && row_up < kHybridGridRows;
@@ -353,6 +370,37 @@ inline bool hybrid_bend_cell(u32 column, u32 row_up, bool& up) {
     if (row_up == kHybridBendUpRow) { up = true; return true; }
     if (row_up == kHybridBendDownRow) { up = false; return true; }
     return false;
+}
+const u32 kHybridArpColumn = 6, kHybridArpToggleRow = 7;
+inline bool hybrid_arp_toggle_cell(u32 column, u32 row_up) {
+    return column == kHybridArpColumn && row_up == kHybridArpToggleRow;
+}
+inline bool hybrid_arp_option_cell(u32 column, u32 row_up, u32& slot) {
+    if (column != kHybridArpColumn || row_up < 4 || row_up > 6) return false;
+    slot = 6u - row_up;
+    return true;
+}
+const u32 kHybridBarColumn = 7, kHybridBarRows = 4;
+inline bool hybrid_bar_cell(u32 column, u32 row_up, u32& index) {
+    if (column != kHybridBarColumn || row_up < 4 || row_up >= 8) return false;
+    index = 7u - row_up;
+    return true;
+}
+// Arpeggio options: slot 0 speed (9 choices), slot 1 pattern (6 choices), slot
+// 2 range (4 octaves). The stock readers bucket the Q31 words with the same
+// formula as stock's discrete encoder turn.
+const u32 kArpSpeedChoices = 9, kArpPatternChoices = 6, kArpRangeChoices = 4;
+inline u32 arp_option_index(i32 value, u32 choices) {
+    if (choices < 2) return 0;
+    const u32 v = value < 0 ? 0u : static_cast<u32>(value);
+    const u32 bucket = ((v >> 16) * choices) >> 15;
+    return bucket < choices ? bucket : choices - 1;
+}
+inline i32 arp_option_word(u32 index, u32 choices) {
+    if (choices < 2) return 0;
+    if (index >= choices) index = choices - 1;
+    const u32 width = 0x7fffffffu / choices;
+    return static_cast<i32>(index * width + width / 2);
 }
 // Performance mode: the 24 punch-in FX fill the bottom three rows (row_up 0 to
 // 2) as two 4x3 groups. Columns 0 to 3 (bottom-left) are the 12 drum

@@ -16,6 +16,7 @@
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
 #include "stock.hpp"
+#include "stock_sample.hpp"
 
 // The hooks and helpers the assembly stubs and the Launchpad extension call
 // (pattern_notes_hooks.s, pattern_notes.cpp).
@@ -93,6 +94,10 @@ volatile u8 muted_hold[kPads];
 const u8 kNoPad = 0xff;
 // Pattern view right-column: the bar count button held now.
 volatile u8 held_length_bars;
+// Pattern copy chord: while a pattern pad is held, an empty pad in the same
+// track receives a copy. The pad index lets the physical release clear it.
+volatile u8 pattern_copy_active, pattern_copy_track, pattern_copy_source,
+            pattern_copy_pad = kNoPad;
 // Button holds and the pattern selected with the purple track-column button.
 // clock_us is the low 32 bits of motion time (microseconds).
 volatile u8 scene_held, pattern_select_held;
@@ -143,11 +148,14 @@ bool note_in_table(u32 track, u32 note) {
     return false;
 }
 volatile u8 volume_pad = kNoPad;   // last drum pad pressed, for the slider marker
-// Hybrid Keys pitch bend pads: written by the MIDI task, sent to stock on the
-// controller path by apply_keys_bend(). keys_bend_track is the track the last
-// pressure went to (kNoPad when centered).
+// Hybrid Keys pitch bend pads: written by the MIDI task and ramped on the
+// controller path by apply_keys_bend(). keys_bend_cents follows the held pad
+// towards +/-200 cents at 600 cents a second and returns to 0 on release.
 volatile u8 keys_bend_up, keys_bend_down, keys_bend_track = kNoPad;
 volatile i32 keys_bend_sent;
+bool keys_bend_ticked;
+u32 keys_bend_last_tick, keys_bend_carry, keys_bend_last_send;
+i32 keys_bend_cents;
 // Per-pad marker for a press that started no stock note and whose synthetic
 // release stock calls straight away. A mask per pad, not one shared marker, so
 // overlapping messages cannot clear or consume another pad's suppression.
@@ -178,6 +186,19 @@ const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
 // with full deflection +/-8191 and 0 centered (as bend_keys uses it).
 const u32 kPitchBendContact = 0x8d5974e0;
 const i32 kPitchBendFullPressure = 8191;
+const i32 kPitchBendRangeCents = 200;
+const u32 kPitchBendCentsPerSecond = 600;
+const u32 kPitchBendSendEveryUs = 20000;
+const u32 kPitchBendHoldEveryUs = 100000;
+// Stock's player record: type at +0x34 and on byte at +0x30, written by
+// stock's own setters (8d5861f0 and 8d5860a8). The arpeggio player is type 2;
+// 8d57ef3c builds a missing player object, 8d57f114 replaces it, 8d5863d8
+// returns the eight parameter words and 8d586474 writes one persistently.
+const u32 kPlayerType = 0x8d586298, kSetPlayerType = 0x8d5861f0;
+const u32 kSetPlayerOn = 0x8d5860a8;
+const u32 kPlayerEnsure = 0x8d57ef3c, kPlayerRebuild = 0x8d57f114;
+const u32 kPlayerParams = 0x8d5863d8, kSetPlayerParam = 0x8d586474;
+const u32 kArpPlayerType = 2;
 // Stock's resolved Brain triple at 860bf520. Stock's getter 8d58b324 reads
 // flags at +0 and +8 and copies a four-word triple's first three words from
 // +0x0c, +0x40 or +0x74. The words are the parent scale root, the song key
@@ -234,7 +255,7 @@ u32 resolved_root(u32& mask) {
             return brain_root;
         }
         mask = 0;
-        return 0;
+        return pattern_cc::root_note();
     }
     mask = pattern_cc::scale_mask(pattern_cc::scale());
     return pattern_cc::root_note();
@@ -255,7 +276,7 @@ void popup_text(char* out, u32 size, const char* prefix, const char* label) {
 // Each slot packs the action in the high nibble and its value in the low nibble.
 enum SettingsAction {
     kActionRoot = 1, kActionScale, kActionBrain, kActionQuant, kActionEnable,
-    kActionSceneOrder, kActionSceneQuant
+    kActionSceneOrder, kActionSceneQuant, kActionNewPatternLength
 };
 const u32 kSettingsQueue = 16;
 volatile u8 settings_queue[kSettingsQueue];
@@ -276,6 +297,10 @@ void end_fader_modes();
 void clear_pattern_controls() {
     held_length_bars = 0;
     pattern_select_held = 0;
+    pattern_copy_active = 0;
+    pattern_copy_track = 0;
+    pattern_copy_source = 0;
+    pattern_copy_pad = kNoPad;
     scene_down = 0;
     scene_hold_started = 0;
     scene_press_us = 0;
@@ -297,40 +322,70 @@ void clear_pad_holds() {
     keys_bend_down = 0;
 }
 
-void apply_keys_bend() {
-    const i32 direction = (keys_bend_up ? 1 : 0) - (keys_bend_down ? 1 : 0);
-    const u32 track = current_track;
-    if (keys_bend_track != kNoPad && keys_bend_track != track) {
-        stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
-            kController, keys_bend_track, 0, 0);
-        keys_bend_track = kNoPad;
-        keys_bend_sent = 0;
-    }
-    const i32 pressure = direction * kPitchBendFullPressure;
-    if (pressure == keys_bend_sent) {
-        if (!pressure || keys_bend_track == track) return;
-    }
-    if (!pressure) {
-        if (keys_bend_track != kNoPad)
-            stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
-                kController, keys_bend_track, 0, 0);
-        keys_bend_track = kNoPad;
-        keys_bend_sent = 0;
+void keys_bend_ramp(u32 now) {
+    if (!keys_bend_ticked) {
+        keys_bend_ticked = true;
+        keys_bend_last_tick = now;
         return;
     }
-    stock<void(u32, u32, i32, u32)>(kPitchBendContact)(kController, track, pressure, 0);
-    keys_bend_track = static_cast<u8>(track);
+    u32 elapsed = now - keys_bend_last_tick;
+    if (elapsed > 1000000u) elapsed = 1000000u;  // a long gap moves one second at most
+    keys_bend_last_tick = now;
+    const u32 cent_us = 1000000u / kPitchBendCentsPerSecond;
+    keys_bend_carry += elapsed;
+    const i32 step = static_cast<i32>(keys_bend_carry / cent_us);
+    keys_bend_carry %= cent_us;
+    if (!step) return;
+    const i32 direction = (keys_bend_up ? 1 : 0) - (keys_bend_down ? 1 : 0);
+    if (direction) {
+        keys_bend_cents += direction * step;
+        if (keys_bend_cents > kPitchBendRangeCents) keys_bend_cents = kPitchBendRangeCents;
+        if (keys_bend_cents < -kPitchBendRangeCents) keys_bend_cents = -kPitchBendRangeCents;
+    } else if (keys_bend_cents > step) {
+        keys_bend_cents -= step;
+    } else if (keys_bend_cents < -step) {
+        keys_bend_cents += step;
+    } else {
+        keys_bend_cents = 0;
+    }
+}
+
+void apply_keys_bend(u32 now_us) {
+    keys_bend_ramp(now_us);
+    const u32 track = current_track;
+    if (keys_bend_track != kNoPad && keys_bend_track != track) {
+        if (keys_bend_sent)
+            stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
+                kController, keys_bend_track, 0, 0);
+        keys_bend_sent = 0;
+        keys_bend_track = kNoPad;
+    }
+    if (keys_bend_track == kNoPad) keys_bend_track = static_cast<u8>(track);
+    const i32 pressure = keys_bend_cents * kPitchBendFullPressure / kPitchBendRangeCents;
+    if (pressure == keys_bend_sent) {
+        if (!pressure || now_us - keys_bend_last_send < kPitchBendHoldEveryUs) return;
+    } else if (now_us - keys_bend_last_send < kPitchBendSendEveryUs) {
+        return;
+    }
     keys_bend_sent = pressure;
+    keys_bend_last_send = now_us;
+    stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
+        kController, track, pressure, 0);
 }
 
 void release_keys_bend_now() {
     keys_bend_up = 0;
     keys_bend_down = 0;
-    if (keys_bend_track != kNoPad)
+    if (keys_bend_track != kNoPad && keys_bend_sent)
         stock<void(u32, u32, i32, u32)>(kPitchBendContact)(
             kController, keys_bend_track, 0, 0);
     keys_bend_track = kNoPad;
     keys_bend_sent = 0;
+    keys_bend_cents = 0;
+    keys_bend_carry = 0;
+    keys_bend_ticked = false;
+    keys_bend_last_tick = 0;
+    keys_bend_last_send = 0;
 }
 
 void reset_launchpad_state() {
@@ -364,6 +419,8 @@ void settings_pad(u32 column, u32 row_up) {
         queue_action(kActionScale, static_cast<u8>(value));
     } else if (settings_quant_cell(column, row_up)) {
         queue_action(kActionQuant, 0);
+    } else if (settings_new_pattern_length_cell(column, row_up)) {
+        queue_action(kActionNewPatternLength, 0);
     } else if (settings_scene_quant_cell(column, row_up)) {
         queue_action(kActionSceneQuant, 0);
     } else if (settings_enable_cell(column, row_up)) {
@@ -391,6 +448,10 @@ u32 settings_key_state(u32 column, u32 row_up) {
         return settings_state(kLedScale, !brain && pattern_cc::scale() == value);
     if (settings_quant_cell(column, row_up))
         return settings_state(kLedQuant, pattern_cc::quantization() != pattern_cc::kQuantOff);
+    if (settings_new_pattern_length_cell(column, row_up)) {
+        const u32 bars = pattern_cc::new_pattern_length();
+        return 1u | kLedNewPatternLength | ((bars - 1u) << 1);
+    }
     if (settings_scene_quant_cell(column, row_up))
         return settings_state(kLedSceneQuant, pattern_cc::scene_quantization() != pattern_cc::kQuantOff);
     if (settings_enable_cell(column, row_up))
@@ -424,6 +485,12 @@ namespace {
 i32 drum_note_level(u32 track, u32 note) {
     const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
     return record ? static_cast<signed char>(record[kPadLevel]) : 0;
+}
+// A drum key has a sample when stock's pad record exists and its frame count
+// word (+0) is positive. Keys mode leaves keys without samples dark and silent.
+bool drum_note_has_sample(u32 track, u32 note) {
+    const u32* record = static_cast<const u32*>(pad_region(track, note));
+    return record && static_cast<i32>(record[pad_record::kFrames]) > 0;
 }
 bool drum_pad_held(u32 pad) {
     return pad < kPads && (held[pad] != 0 || muted_hold[pad] != 0);
@@ -507,6 +574,45 @@ void set_active_pattern(u32 track, u32 pattern, bool selected = false) {
     active_pattern_valid = 1;
     pattern_selected = selected ? 1u : 0u;
 }
+bool arp_on(u32 track) {
+    return track < kTracksSelectable && stock<u32(u32)>(kPlayerOn)(track) != 0;
+}
+// Hybrid Keys arpeggiator button: turn the track's player on or off. Turning
+// it on when the track player is not already an arpeggiator selects type 2,
+// rebuilds the player object and writes stock's default arpeggio parameters.
+void toggle_hybrid_arp() {
+    const u32 track = current_track;
+    if (track >= kTracksSelectable) return;
+    if (arp_on(track)) {
+        stock<void(u32, u32)>(kSetPlayerOn)(track, 0);
+        return;
+    }
+    const u32 type = stock<u32(u32)>(kPlayerType)(track);
+    if (type != kArpPlayerType) {
+        stock<void(u32, u32)>(kSetPlayerType)(track, kArpPlayerType);
+        stock<void(u32, u32, u32)>(kPlayerRebuild)(track, kArpPlayerType, 0);
+        for (u32 slot = 0; slot < 8; ++slot) {
+            const i32 word = (slot == 0 || slot == 4) ? static_cast<i32>(8000u << 16) : 0;
+            stock<void(u32, u32, i32)>(kSetPlayerParam)(track, slot, word);
+        }
+    } else {
+        stock<void(u32)>(kPlayerEnsure)(track);
+    }
+    stock<void(u32, u32)>(kSetPlayerOn)(track, 1);
+}
+// Hybrid Keys option pads: while the arpeggiator is on, cycle encoder 1 (speed,
+// 9 choices), encoder 2 (pattern, 6 choices) or encoder 3 (range, 4 choices).
+void cycle_hybrid_arp_option(u32 slot) {
+    const u32 track = current_track;
+    if (track >= kTracksSelectable || slot > 2 || !arp_on(track)) return;
+    const i32* params = stock<const i32*(u32)>(kPlayerParams)(track);
+    if (!params) return;
+    const u32 choices = slot == 0 ? kArpSpeedChoices
+                      : slot == 1 ? kArpPatternChoices : kArpRangeChoices;
+    const u32 current = arp_option_index(params[slot], choices);
+    const u32 next = (current + 1u) % choices;
+    stock<void(u32, u32, i32)>(kSetPlayerParam)(track, slot, arp_option_word(next, choices));
+}
 u32 active_pattern_value() {
     u32 project;
     if (!loaded_project(project)) return 0;
@@ -584,8 +690,14 @@ u32 scene_for_pad_current(u32 column, u32 row_up) {
 u32 scene_pad_state_for(u32 project, u32 order, u32 current, u32 column, u32 row_up) {
     u32 scene = 0;
     if (column >= 8 || row_up >= 8 || !scene_for_pad(column, row_up, order, scene) ||
-        scene >= kSceneUiScenes || !scene_used(project, scene)) return 0;
-    if (scene_delete_mode) return 1u | kLedSceneUsed | kLedSceneDelete;
+        scene >= kSceneUiScenes) return 0;
+    const bool used = scene_used(project, scene);
+    if (scene_delete_mode) return used ? (1u | kLedSceneUsed | kLedSceneDelete) : 0u;
+    const bool queued = pattern_cc::queued_scene() == scene + 1u;
+    if (queued)
+        return 1u | kLedSceneQueued | (used ? kLedSceneUsed : 0u) |
+               (scene == current ? kLedSceneCurrent : 0u);
+    if (!used) return 0;
     return scene_led_state(scene == current, true);
 }
 u32 scene_pad_state(u32 column, u32 row_up) {
@@ -885,6 +997,12 @@ u32 note_on_impl(u8* record) {
             if (bend_up) keys_bend_up = 0; else keys_bend_down = 0;
         }
         if (muted_hold[pad]) muted_hold[pad] = 0;
+        if (pattern_copy_active && pad == pattern_copy_pad) {
+            pattern_copy_active = 0;
+            pattern_copy_pad = kNoPad;
+            pattern_copy_track = 0;
+            pattern_copy_source = 0;
+        }
         if (suppress_pending[pad]) suppress_pending[pad] = 0;
         record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
         return current_track;
@@ -934,7 +1052,8 @@ u32 note_on_impl(u8* record) {
             if (punch_cell(column, row_up, mapped)) {
                 punch = true;
                 track = kPunchInTrack;
-            } else if (!drum_cell(column, row_up, mapped)) {
+            } else if (!drum_cell(column, row_up, mapped) ||
+                       !drum_note_has_sample(track, mapped)) {
                 return suppress_note_on(record, pad);
             } else {
                 volume_pad = static_cast<u8>(pad);
@@ -944,12 +1063,22 @@ u32 note_on_impl(u8* record) {
                 }
             }
         } else if (keys_hybrid) {
-            u32 slider_row;
-            if (volume_cell(column, row_up, slider_row)) {
-                u32 project;
-                if (loaded_project(project))
-                    set_stored_parameter(current_track, kPatternVolumeParam,
-                                         track_volume_slider_word(slider_row));
+            if (hybrid_arp_toggle_cell(column, row_up)) {
+                toggle_hybrid_arp();
+                return suppress_note_on(record, pad);
+            }
+            u32 arp_slot = 0;
+            if (hybrid_arp_option_cell(column, row_up, arp_slot)) {
+                cycle_hybrid_arp_option(arp_slot);
+                return suppress_note_on(record, pad);
+            }
+            u32 bar = 0;
+            if (hybrid_bar_cell(column, row_up, bar)) {
+                const u32 active = active_pattern_value();
+                if (active) {
+                    const u32 index = active - 1u;
+                    pattern_cc::queue_length(index / 16u, index % 16u, bar + 1u);
+                }
                 return suppress_note_on(record, pad);
             }
             bool bend_up = false;
@@ -1012,6 +1141,7 @@ u32 note_on_impl(u8* record) {
         }
         return current_track;
     }
+    suppress_pending[pad] = 1;
     silence_note(record);
     u32 project;
     if (!loaded_project(project)) return current_track;
@@ -1028,11 +1158,27 @@ u32 note_on_impl(u8* record) {
         if (pattern < count) set_active_pattern(track, pattern, true);
         return current_track;
     }
+    if (pattern_copy_active && pattern_copy_track == track &&
+        pattern != pattern_copy_source) {
+        const bool empty_target =
+            (pattern == count && count < pattern_cc::kPatterns) ||
+            (pattern < count && pattern_cc::pattern_empty(track, pattern));
+        if (empty_target) {
+            pattern_cc::queue_copy(track, pattern_copy_source, pattern);
+            return current_track;
+        }
+    }
     if (pattern == count) {
-        pattern_cc::queue_create(track);
-        set_active_pattern(track, pattern);
+        if (count < pattern_cc::kPatterns) {
+            pattern_cc::queue_create(track);
+            set_active_pattern(track, pattern);
+        }
         return current_track;
     }
+    pattern_copy_active = 1;
+    pattern_copy_track = static_cast<u8>(track);
+    pattern_copy_source = static_cast<u8>(pattern);
+    pattern_copy_pad = static_cast<u8>(pad);
     set_active_pattern(track, pattern);
     if (held_length_bars) {
         pattern_cc::queue_length(track, pattern, held_length_bars);
@@ -1062,6 +1208,13 @@ u32 note_off_impl(u8* record) {
         suppress_pending[pad] = 0;
         suppress_release(record);
         return current_track;
+    }
+    if (current_mode == kModePatterns && pattern_copy_active &&
+        pad == pattern_copy_pad) {
+        pattern_copy_active = 0;
+        pattern_copy_pad = kNoPad;
+        pattern_copy_track = 0;
+        pattern_copy_source = 0;
     }
     const u8 code = held[pad];
     if (!code) {
@@ -1220,11 +1373,20 @@ void prepare_key_frame(KeyFrame& frame) {
     frame.brain_root = frame.brain_mask = 0;
     if (!frame.drum) {
         frame.root = resolved_root(frame.mask);
-        frame.chromatic = !pattern_cc::brain() &&
-            pattern_cc::scale() == pattern_cc::kScaleChromatic;
-        if (frame.chromatic) {
-            u32 mode = 0;
-            frame.brain_valid = brain_state(frame.brain_root, frame.brain_mask, mode);
+        if (pattern_cc::brain() && !frame.mask) {
+            // Brain has no resolved scale: use the saved root and show only the
+            // root notes, leaving every chromatic pad dark.
+            frame.chromatic = true;
+            frame.brain_valid = true;
+            frame.brain_root = frame.root;
+            frame.brain_mask = 1u;
+        } else {
+            frame.chromatic = !pattern_cc::brain() &&
+                pattern_cc::scale() == pattern_cc::kScaleChromatic;
+            if (frame.chromatic) {
+                u32 mode = 0;
+                frame.brain_valid = brain_state(frame.brain_root, frame.brain_mask, mode);
+            }
         }
         return;
     }
@@ -1248,7 +1410,8 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
             if (held[pad]) state |= 4u;
             return state;
         }
-        if (!drum_cell(column, row_up, note)) return 0;
+        if (!drum_cell(column, row_up, note) ||
+            !drum_note_has_sample(frame.track, note)) return 0;
         u32 state = 1u | 8u;
         if (held[pad] || muted_hold[pad]) state |= 4u;
         if (frame.muted_mask & (1u << (note - kDrumFirstNote))) state |= 32u;
@@ -1256,10 +1419,30 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
         return state;
     }
     if (frame.hybrid) {
-        u32 row;
-        if (volume_cell(column, row_up, row)) {
-            u32 state = 1u | 64u;
-            if (track_volume_slider_row(frame.track_volume) == row) state |= 128u;
+        u32 bar = 0;
+        if (hybrid_bar_cell(column, row_up, bar)) {
+            const u32 active = active_pattern_value();
+            if (!active) return 0;
+            const u32 index = active - 1u, active_track = index / 16u, pattern = index % 16u;
+            const u32 bars = pattern_cc::pattern_bars(active_track, pattern);
+            if (!bars || bar >= bars) return 0;
+            u32 state = 1u | kLedPatternBar;
+            u32 project, live;
+            if (pattern_cc::pattern_playing_bar(active_track) == bar + 1u &&
+                loaded_project(project) && scene_live(project, live) &&
+                active_track < pattern_cc::kTracks && byte(live + active_track) == pattern)
+                state |= 4u;
+            return state;
+        }
+        if (hybrid_arp_toggle_cell(column, row_up)) {
+            u32 state = 1u | kLedArpToggle;
+            if (arp_on(frame.track)) state |= 2u;
+            return state;
+        }
+        u32 arp_slot = 0;
+        if (hybrid_arp_option_cell(column, row_up, arp_slot)) {
+            u32 state = 1u | kLedArpOption;
+            if (arp_on(frame.track)) state |= 2u;
             return state;
         }
         bool bend_up = false;
@@ -1294,7 +1477,9 @@ u32 performance_state(u32 column, u32 row_up) {
     const u32 pad = pad_index(column, row_up);
     u32 note = 0;
     if (performance_cell(column, row_up, note)) {
-        u32 state = 1u | 16u;
+        bool instrument = false;
+        performance_pad_group(column, row_up, instrument);
+        u32 state = 1u | 16u | (instrument ? 0u : kLedPerformancePercussion);
         if (held[pad]) state |= 4u;
         if (note_active(kPunchInTrack, note)) state |= 256u;
         return state;
@@ -1360,7 +1545,7 @@ void key_states(u32* states) {
 void settings_poll(u32 now_us) {
     clock_us = now_us;
     refresh_fader_hold();
-    apply_keys_bend();
+    apply_keys_bend(now_us);
     if (scene_down && !scene_hold_started && current_mode == kModeScenes && now_us) {
         if (!scene_press_us) scene_press_us = now_us;
         const u32 elapsed = now_us - scene_press_us;
@@ -1423,6 +1608,15 @@ void settings_poll(u32 now_us) {
                 pattern_cc::set_scene_quantization(next);
                 popup_text(text, sizeof(text), "scene launch quantize: ",
                            next < pattern_cc::kQuantizationChoices ? kQuantLabels[next] : nullptr);
+                break;
+            }
+            case kActionNewPatternLength: {
+                const u32 next = (pattern_cc::new_pattern_length() % kPatternLengthBars) + 1u;
+                pattern_cc::set_new_pattern_length(next);
+                if (next == 1) copy_text(text, "new pattern length: 1 bar", sizeof(text));
+                else if (next == 2) copy_text(text, "new pattern length: 2 bars", sizeof(text));
+                else if (next == 3) copy_text(text, "new pattern length: 3 bars", sizeof(text));
+                else copy_text(text, "new pattern length: 4 bars", sizeof(text));
                 break;
             }
             case kActionEnable: {

@@ -101,6 +101,9 @@ bool enabled();
 void set_enabled(bool on);
 u32 quantization();
 void set_quantization(u32 value);
+// Length in bars (1..4) that a newly created pattern starts with.
+u32 new_pattern_length();
+void set_new_pattern_length(u32 bars);
 u32 scene_quantization();
 void set_scene_quantization(u32 value);
 u32 root_note();
@@ -118,6 +121,9 @@ u32 pattern_count(u32 track);
 // A pattern's length in bars (1..4), or 0 for an invalid track or pattern.
 u32 pattern_bars(u32 track, u32 pattern);
 
+// Whether an existing pattern holds no notes.
+bool pattern_empty(u32 track, u32 pattern);
+
 // The active bar (1..4) of the track's current pattern while playing, or 0
 // while stopped or unavailable.
 u32 pattern_playing_bar(u32 track);
@@ -125,11 +131,17 @@ u32 pattern_playing_bar(u32 track);
 // The pattern queued for a track as index + 1, or 0 when none waits.
 u32 queued(u32 track);
 
+// The scene queued to launch as index + 1, or 0 when none waits.
+u32 queued_scene();
+
 // Queue creating the next pattern on a track and launching it (MIDI task).
 void queue_create(u32 track);
 
 // Queue setting one pattern's length in bars, 1 to 4 (MIDI task).
 void queue_length(u32 track, u32 pattern, u32 bars);
+
+// Queue copying a pattern into an existing empty slot or the next slot.
+void queue_copy(u32 track, u32 source, u32 target);
 
 // A control change arrived (MIDI task). Queues a launch and returns at once.
 void control_change(u32 number, u32 value);

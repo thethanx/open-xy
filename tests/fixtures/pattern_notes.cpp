@@ -131,9 +131,9 @@ int main() {
             "User release changed the mode");
     // User settings layout: white keys on row_up 6, black keys in one group of
     // five on row_up 7, Brain top-right, chromatic and the seven modes on
-    // row_up 5. The bottom three rows are four 2x3 page groups; group 0 holds
-    // launch quantization left, scene launch quantization below it, scene order
-    // next to scene launch quantization and enable bottom-left.
+    // row_up 5. Launch quantization is row_up 2 column 0 with new pattern length
+    // next to it, scene launch quantization and scene order are row_up 2
+    // columns 3 and 4, and enable is bottom-left.
     {
         static const u32 white[7] = {0, 2, 4, 5, 7, 9, 11};
         for (u32 c = 0; c < 7; ++c) {
@@ -164,24 +164,32 @@ int main() {
         require(pn::settings_quant_cell(0, 2) &&
                 !pn::settings_quant_cell(1, 2) &&
                 !pn::settings_quant_cell(0, 3), "the launch quantization button moved");
-        require(pn::settings_scene_quant_cell(0, 1) &&
-                !pn::settings_scene_quant_cell(1, 1) &&
-                !pn::settings_scene_quant_cell(0, 2),
-                "scene launch quantization is not below launch quantization");
-        require(pn::settings_scene_order_cell(1, 1) &&
-                !pn::settings_scene_order_cell(0, 1) &&
-                !pn::settings_scene_order_cell(1, 0),
-                "scene order is not next to scene launch quantization");
+        require(pn::settings_new_pattern_length_cell(1, 2) &&
+                !pn::settings_new_pattern_length_cell(0, 2) &&
+                !pn::settings_new_pattern_length_cell(1, 1),
+                "new pattern length is not next to launch quantization");
+        require(pn::settings_scene_quant_cell(3, 2) &&
+                !pn::settings_scene_quant_cell(4, 2) &&
+                !pn::settings_scene_quant_cell(0, 1),
+                "scene launch quantization is not row 6 column 4");
+        require(pn::settings_scene_order_cell(4, 2) &&
+                !pn::settings_scene_order_cell(3, 2) &&
+                !pn::settings_scene_order_cell(1, 1),
+                "scene order is not row 6 column 5");
         require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
                 !pn::settings_enable_cell(0, 1), "the enable pad moved");
         for (u32 row_up = 0; row_up < pn::kSettingsGroupRows; ++row_up)
-            for (u32 column = pn::kSettingsGroupColumns;
-                 column < 8; column += pn::kSettingsGroupColumns) {
+            for (u32 column = 0; column < 8; ++column) {
+                const bool known = (column == 0 && row_up == 0) ||
+                    (column == 0 && row_up == 2) || (column == 1 && row_up == 2) ||
+                    (column == 3 && row_up == 2) || (column == 4 && row_up == 2);
+                if (known) continue;
                 require(!pn::settings_quant_cell(column, row_up) &&
+                        !pn::settings_new_pattern_length_cell(column, row_up) &&
                         !pn::settings_scene_quant_cell(column, row_up) &&
                         !pn::settings_scene_order_cell(column, row_up) &&
                         !pn::settings_enable_cell(column, row_up),
-                        "a reserved 2x3 page-setting group has a control");
+                        "a page-setting cell outside the controls has a control");
             }
     }
     // Scene mode pad mapping: default descending starts scene 1 top-left and
@@ -377,12 +385,16 @@ int main() {
         require(pn::kPatternVolumeParam == 41, "track volume parameter moved");
         require(pn::kPatternVolumeRowMute == 0, "volume mute row is not the bottom row");
         require(pn::kPatternVolumeLevels == 8, "volume fader row count moved");
-        require(static_cast<u32>(pn::pattern_volume_level_word(5)) == 0x40000000u,
-                "third row from the top is not 0 dB");
-        require(static_cast<u32>(pn::pattern_volume_level_word(1)) == 0x0010624eu,
-                "seventh row from the top is not -60 dB");
+        require(static_cast<u32>(pn::pattern_volume_level_word(5)) ==
+                    static_cast<u32>((5ull * 0x7fffffffu) / 7u),
+                "third row from the top is not its linear level");
+        require(static_cast<u32>(pn::pattern_volume_level_word(1)) ==
+                    static_cast<u32>(0x7fffffffu / 7u),
+                "seventh row from the top is not one seventh");
         require(static_cast<u32>(pn::pattern_volume_level_word(7)) == 0x7fffffffu,
                 "top volume row is not maximum volume");
+        require(pn::pattern_volume_fader_row(0x5a6703dfu) == 5,
+                "stock default volume is not on the third row from the top");
         for (u32 row_up = 1; row_up < pn::kPatternVolumeLevels; ++row_up)
             require(pn::pattern_volume_fader_row(
                         static_cast<u32>(pn::pattern_volume_level_word(row_up))) == row_up,
@@ -524,21 +536,55 @@ int main() {
         require(!pn::hybrid_bend_cell(5, 0, up) && !pn::hybrid_bend_cell(7, 0, up) &&
                 !pn::hybrid_bend_cell(6, 2, up),
                 "a cell outside the pitch bend pads was taken");
-        require(pn::track_volume_slider_word(0) ==
-                    pn::pattern_volume_level_word(7) &&
-                pn::track_volume_slider_word(7) ==
-                    pn::pattern_volume_level_word(0) &&
-                pn::track_volume_slider_word(2) == 0x40000000,
-                "the hybrid track volume slider levels are wrong");
-        for (u32 row = 0; row < pn::kPatternVolumeLevels; ++row)
-            require(pn::track_volume_slider_row(pn::track_volume_slider_word(row)) == row,
-                    "a hybrid track volume row did not round trip");
-        require(pn::track_volume_slider_row(0) == 7,
-                "zero track volume did not map to the bottom slider row");
-        require(pn::track_volume_slider_row(-1) == 7,
-                "a negative track volume did not map to the bottom slider row");
-        require(pn::track_volume_slider_row(0x7fffffff) == 0,
-                "maximum track volume did not map to the top slider row");
+        // Column 7 of hybrid Keys mode holds the first four bars of the active
+        // pattern; column 6 row_up 7 toggles the arpeggiator and rows 6, 5 and
+        // 4 cycle encoder options 1, 2 and 3.
+        require(pn::hybrid_arp_toggle_cell(6, 7) &&
+                !pn::hybrid_arp_toggle_cell(7, 7) &&
+                !pn::hybrid_arp_toggle_cell(6, 0),
+                "the hybrid arpeggiator toggle moved");
+        for (u32 row_up = 4; row_up <= 6; ++row_up) {
+            u32 slot = 99;
+            require(pn::hybrid_arp_option_cell(6, row_up, slot) &&
+                        slot == 6u - row_up,
+                    "a hybrid arpeggiator option pad has the wrong encoder");
+        }
+        {
+            u32 slot = 99;
+            require(!pn::hybrid_arp_option_cell(5, 5, slot) &&
+                    !pn::hybrid_arp_option_cell(6, 3, slot) &&
+                    !pn::hybrid_arp_option_cell(7, 5, slot),
+                    "a cell outside the hybrid arpeggiator option pads was taken");
+        }
+        for (u32 row_up = 4; row_up < 8; ++row_up) {
+            u32 index = 99;
+            require(pn::hybrid_bar_cell(7, row_up, index) &&
+                        index == 7u - row_up,
+                    "a hybrid pattern bar pad has the wrong bar");
+        }
+        {
+            u32 index = 99;
+            require(!pn::hybrid_bar_cell(6, 7, index) &&
+                    !pn::hybrid_bar_cell(7, 3, index) &&
+                    !pn::hybrid_bar_cell(7, 8, index),
+                    "a cell outside the hybrid pattern bar pads was taken");
+        }
+        // Arpeggiator option words round trip for speed (9), pattern (6) and
+        // range (4). The stock defaults put speed at index 2 and range at 0.
+        const u32 arp_choices[3] = {pn::kArpSpeedChoices, pn::kArpPatternChoices,
+                                    pn::kArpRangeChoices};
+        for (u32 slot = 0; slot < 3; ++slot)
+            for (u32 index = 0; index < arp_choices[slot]; ++index)
+                require(pn::arp_option_index(
+                            pn::arp_option_word(index, arp_choices[slot]),
+                            arp_choices[slot]) == index,
+                        "an arpeggiator option word did not round trip");
+        require(pn::arp_option_index(static_cast<i32>(8000u << 16),
+                                     pn::kArpSpeedChoices) == 2,
+                "the default arpeggiator speed is not index 2");
+        require(pn::arp_option_index(0, pn::kArpPatternChoices) == 0 &&
+                pn::arp_option_index(0, pn::kArpRangeChoices) == 0,
+                "the default arpeggiator pattern or range moved");
     }
     // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
     // off/muted; the bottom toggles a muted pad back to 0 dB.

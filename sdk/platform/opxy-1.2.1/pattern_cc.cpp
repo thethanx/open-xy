@@ -48,7 +48,7 @@ const char kSettingsPath[] = "user/launchpad.cfg";
 
 // The MIDI task is the only producer of the ring and the controller path the
 // only consumer. Each slot is written fully before the head moves.
-enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength, kOpScene };
+enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength, kOpScene, kOpCopy };
 const u32 kQueueSize = 32;
 struct Queued {
     u8 track, index, playing, quantization;
@@ -82,6 +82,7 @@ volatile u8 launch_scale = kScaleChromatic;
 volatile u8 launch_brain = 0;         // default: off
 volatile u8 launch_scene_order = kSceneDescending;  // default: scene 1 top-left
 volatile u8 launch_scene_quantization = kQuant32;  // default: 1/32 note
+volatile u8 launch_new_pattern_bars = 1;  // default: new patterns are one bar
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
@@ -89,16 +90,17 @@ u32 count(u32 project, u32 track) { return word(block(project, track) + kPattern
 bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
 
 u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain,
-                  u8 scene_order = 0, u8 scene_quantization = 0) {
+                  u8 scene_order = 0, u8 scene_quantization = 0, u8 new_bars = 0) {
     return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^
                            (scale * 43u) ^ (brain * 59u) ^
-                           (scene_order * 61u) ^ (scene_quantization * 67u) ^ 0x5au);
+                           (scene_order * 61u) ^ (scene_quantization * 67u) ^
+                           (new_bars * 71u) ^ 0x5au);
 }
 
 void load_settings() {
     if (settings_loaded) return;
     settings_loaded = true;
-    u8 bytes[13];
+    u8 bytes[14] = {};
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
     if (!file) return;
     const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
@@ -136,6 +138,22 @@ void load_settings() {
         launch_scene_quantization = kQuant32;
         return;
     }
+    if (bytes[4] == 6 && got >= 14 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
+        valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
+        valid_scene_order(bytes[10]) && valid_quantization(bytes[11]) &&
+        valid_pattern_bars(bytes[12])) {
+        if (bytes[13] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
+                                        bytes[10], bytes[11], bytes[12])) return;
+        launch_enabled = bytes[5];
+        launch_quantization = bytes[6];
+        launch_root = bytes[7];
+        launch_scale = bytes[8];
+        launch_brain = bytes[9];
+        launch_scene_order = bytes[10];
+        launch_scene_quantization = bytes[11];
+        launch_new_pattern_bars = bytes[12];
+        return;
+    }
     if (bytes[4] == 5 && got >= 13 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
         valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
         valid_scene_order(bytes[10]) && valid_quantization(bytes[11])) {
@@ -147,6 +165,7 @@ void load_settings() {
         launch_brain = bytes[9];
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
+        launch_new_pattern_bars = 1;
         return;
     }
     if (bytes[4] != 3 || got < 11 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
@@ -161,10 +180,11 @@ void load_settings() {
 }
 
 void save_settings() {
-    u8 bytes[13] = {'O', 'X', 'L', 'P', 5, launch_enabled, launch_quantization,
+    u8 bytes[14] = {'O', 'X', 'L', 'P', 6, launch_enabled, launch_quantization,
                     launch_root, launch_scale, launch_brain, launch_scene_order,
-                    launch_scene_quantization, 0};
-    bytes[12] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11]);
+                    launch_scene_quantization, launch_new_pattern_bars, 0};
+    bytes[13] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
+                               bytes[10], bytes[11], bytes[12]);
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
     if (!file) return;
     stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
@@ -207,8 +227,33 @@ bool create_pattern(u32 project, u32 track, u32 stored) {
     for (u32 i = 0; i < kPatternBytes; ++i) to[i] = from[i];
     auto& list = *at<notes::Container>(target + kNotesOffset);
     if (!notes::clear(list)) return false;
+    *at<u8>(target) = static_cast<u8>(pattern_length_steps(launch_new_pattern_bars));
     *at<u8>(target + kEditedFlag) &= static_cast<u8>(~kEditedBit);
     *at<u32>(base + kPatterns * kPatternBytes) = stored + 1;
+    stock<void()>(kDirty)();
+    return true;
+}
+
+// Copy one existing pattern into an empty pattern slot in the same track, or
+// into a new slot just past the count. The notes, length, instrument and
+// player data are stock's own record bytes.
+bool copy_pattern(u32 project, u32 track, u32 source, u32 target) {
+    const u32 stored = count(project, track);
+    if (stored < 1 || stored > kPatterns || source >= kPatterns || target >= kPatterns ||
+        source >= stored || target == source || target > stored) return false;
+    const u32 base = block(project, track);
+    if (target < stored) {
+        const notes::Container& existing =
+            *at<const notes::Container>(base + target * kPatternBytes + kNotesOffset);
+        if (existing.count != 0) return false;
+    }
+    const u8* from = at<const u8>(base + source * kPatternBytes);
+    u8* to = at<u8>(base + target * kPatternBytes);
+    for (u32 i = 0; i < kPatternBytes; ++i) to[i] = from[i];
+    *at<u8>(base + target * kPatternBytes + kEditedFlag) &=
+        static_cast<u8>(~kEditedBit);
+    if (target == stored)
+        *at<u32>(base + kPatterns * kPatternBytes) = stored + 1;
     stock<void()>(kDirty)();
     return true;
 }
@@ -280,6 +325,10 @@ void drain(u32 project, u32 controller) {
         if (request.track >= kTracks) continue;
         if (request.op == kOpLength) {
             set_pattern_length(project, request.track, request.index, request.value, controller);
+            continue;
+        }
+        if (request.op == kOpCopy) {
+            copy_pattern(project, request.track, request.index, request.value);
             continue;
         }
         if (request.op == kOpCreate || request.index == kPatterns) {
@@ -427,6 +476,18 @@ void set_quantization(u32 value) {
     save_settings();
 }
 
+u32 new_pattern_length() {
+    return valid_pattern_bars(launch_new_pattern_bars) ? launch_new_pattern_bars : 1u;
+}
+
+void set_new_pattern_length(u32 bars) {
+    load_settings();
+    if (!valid_pattern_bars(bars)) return;
+    if (launch_new_pattern_bars == bars) return;
+    launch_new_pattern_bars = static_cast<u8>(bars);
+    save_settings();
+}
+
 u32 scene_quantization() {
     return launch_scene_quantization < kQuantizationChoices ? launch_scene_quantization : kQuant32;
 }
@@ -523,9 +584,24 @@ u32 pattern_playing_bar(u32 track) {
     return bar % bars + 1u;
 }
 
+bool pattern_empty(u32 track, u32 pattern) {
+    const u32 project = word(kProject);
+    if (!project || word(kProject + 4) || track >= kTracks || pattern >= kPatterns) return false;
+    const u32 stored = count(project, track);
+    if (stored > kPatterns || pattern >= stored) return false;
+    const notes::Container& container =
+        *at<const notes::Container>(block(project, track) + pattern * kPatternBytes + kNotesOffset);
+    return container.count == 0;
+}
+
 u32 queued(u32 track) {
     if (!launch_enabled || track >= kTracks || !pending[track].active) return 0;
     return static_cast<u32>(pending[track].index) + 1u;
+}
+
+u32 queued_scene() {
+    if (!launch_enabled || !pending_scene.active) return 0;
+    return static_cast<u32>(pending_scene.scene) + 1u;
 }
 
 void queue_create(u32 track) {
@@ -538,6 +614,13 @@ void queue_length(u32 track, u32 pattern, u32 bars) {
         !valid_pattern_bars(bars)) return;
     enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpLength,
                     static_cast<u8>(bars));
+}
+
+void queue_copy(u32 track, u32 source, u32 target) {
+    if (!launch_enabled || track >= kTracks || source >= kPatterns ||
+        target >= kPatterns || source == target) return;
+    enqueue_request(static_cast<u8>(track), static_cast<u8>(source), kOpCopy,
+                    static_cast<u8>(target));
 }
 
 void control_change(u32 number, u32 value) {

@@ -1289,14 +1289,17 @@ with `8d5acea8`; the stored base words are not changed. Mode change, Launch XY o
 writing to another project. A bar button (CC 89, 79, 69, 59 = bars 1 to 4) queues
 setting the active pattern's length; holding a bar button and pressing a pattern pad queues setting that
 pressed pattern's length. Otherwise the press calls the `pattern_cc` queue with CC `108 + track` and
-value `pattern + 1`; the pattern_cc controller update pastes and publishes it. Pressing the track's
-current pattern without a modifier no longer mutes it. On a muted track the whole grid column is red,
+value `pattern + 1`; the pattern_cc controller update pastes and publishes it. Holding a used
+pattern pad and pressing an empty pad in the same track queues a copy of the source record into
+an existing empty pattern or the next slot instead of launching or creating an empty pattern. On a muted track the whole grid column is red,
 including create and missing pads. Stock continues with velocity 0 and releases a note that was never
 started. The create
 request is a queue entry with index `kPatterns` (16); on the controller path `pattern_cc` copies the
-track's last pattern record into the next slot, clears its note container with `notes::clear`, clears
-bit 3 of byte `+0x14`, raises the count at track `+0x53f40` and calls `8d585ee8` (mark project changed),
-then schedules the new pattern for launch. A length request writes the first byte of the pattern record
+track's last pattern record into the next slot, clears its note container with `notes::clear`, sets
+its length to the selected new pattern length (1 to 4 bars), clears bit 3 of byte `+0x14`, raises the
+count at track `+0x53f40` and calls `8d585ee8` (mark project changed), then schedules the new pattern
+for launch. A copy request copies the full source record to the target slot, clears bit 3 of byte
+`+0x14` and raises the count when the target is the next slot. A length request writes the first byte of the pattern record
 to `bars * 16` (16th steps; 16 to 64), clears bit 3 of byte `+0x14`, marks the project changed and
 refreshes and publishes the track.
 
@@ -1324,9 +1327,11 @@ Brain uses, in the same one-degree-right, three-degrees-up layout. Up/Down arrow
 track's own octave by 12 semitones per press (clamped to MIDI 0 to 127); track 3 starts one octave
 down and the other tracks start at 0. The Brain setting replaces both root and scale and
 reads the Brain's resolved triple (`860bf520`, selecting +0x0c, +0x40 or +0x74 by the bytes at +0 and
-+8) exactly as `live_input_menu.cpp` does; if unavailable it falls back to C and chromatic. On a
++8) exactly as `live_input_menu.cpp` does; if unavailable it keeps the saved root note and sets
+bit 15 (`kLedOutOfScale`) on every non-root pad, so only the root pitch class lights. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
-bottom-left 6-column by 4-row box to MIDI notes 53 to 76 and silences other cells, except its
+bottom-left 6-column by 4-row box to MIDI notes 53 to 76, leaving keys whose stock pad record
+is missing or has zero sample frames dark and silent, except its
 top-left 6-column by 2-row group, which maps to the first 12 percussion punch-in FX (MIDI 53 to
 64, row by row from the top) and returns track 9 (the punch-in FX track) from the note-on hook so
 stock's note handler takes its non-selected path to `8d594278` with track 9, as MIDI channel 10
@@ -1351,14 +1356,22 @@ notes in the Brain scale stay bright white. On an instrument track, pressing Key
 already in Keys mode toggles a hybrid layout: columns 0 to 5 and rows 0 to 5 are the 6x6
 isomorphic grid, the top-left 6x2 box maps MIDI 65 to 76 (row by row from the top) and returns
 track 9 for melodic punch-in FX, column 6 rows 0 and 1 are pitch bend down and up pads (their
-press suppresses the note and sets a hold flag, and release clears it), and column 7 is an 8-step
-track volume slider. The bend is sent on the controller path (`settings_poll`) through stock's
-strip entry `8d5974e0(0x860c6adc, track, pressure, 0)` with pressure -8191, +8191 or 0; a track
-change clears the old track to 0. Volume slider presses set the selected track's persistent
-parameter 41 via `8d5acf28` to `pattern_volume_level_word(7 - row)` (top maximum to bottom off),
-and `key_state` marks the nearest current row with bit 7. Hybrid pitch bend pads set role bits 24
-(`kLedPitchBendUp`) and 25 (`kLedPitchBendDown`), with bit 2 while held; the hybrid flag clears
-when Keys mode is left or the state resets, and a drum track keeps its drum layout.
+press suppresses the note and sets a hold flag, and release clears it), column 6 row_up 7 is the
+arpeggiator toggle and rows 6/5/4 cycle encoder options 1/2/3 (speed 9 choices, pattern 6, range
+4), and column 7's top four pads are the active pattern's bars 1 to 4 (pressing one queues a
+length change; bit 4 marks the playing bar in key_state). The old hybrid volume slider is removed.
+Pitch bend follows the +/- key ramp: 600 cents/s towards +/-200 cents with pressure
+`cents * 8191 / 200` sent through stock's strip entry `8d5974e0(0x860c6adc, track, pressure, 0)` at
+most every 20 ms, held pressure re-sent every 100 ms and ramped back to 0 on release; a track
+change clears the old track at once. The arpeggiator toggle uses stock's player setters
+(`8d5861f0`, `8d5860a8`): if the track player type (`8d586298`) is not 2 it sets type 2, rebuilds
+the player (`8d57f114`) and writes default parameter words through `8d586474` (slots 0 and 4 =
+8000<<16); otherwise it ensures the player (`8d57ef3c`) before turning it on. Option pads read
+the parameter pointer (`8d5863d8`), bucket the word like stock's discrete encoder and write the
+next choice. Hybrid role bits 24/25/26/30/31 (`kLedPitchBendUp`, `kLedPitchBendDown`,
+`kLedPatternBar`, `kLedArpToggle`, `kLedArpOption`) mark those pads; bit 2 marks held or on, bit
+4 marks the playing bar; the hybrid flag clears when Keys mode is left or the state resets, and a
+drum track keeps its drum layout.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
 receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and
@@ -1390,24 +1403,28 @@ compatibility alias. `selected_pattern()` returns that value only while the patt
 with pattern select (0 otherwise). `send_mode` is 0 (off), 1 (FX I), 2 (FX II) or 3 (track volume
 while mute is held); `send_fader(track)` returns the live level as a fader row 0 to 7, or
 `0xffffffff` when unavailable. Send faders use 0 (bottom, off) to 7 (top, 100%); volume faders use
-1 (-60 dB, seventh row from the top) to 7 (top, maximum) with 5 (third row from the top) at 0 dB.
-`key_state` in Scene mode returns 0 for an unused scene and otherwise sets bit 0, bit 16 for the
-current scene, bit 17 for a used scene and bit 23 (`kLedSceneDelete`) in the delete view, and in
-User settings mode sets bit 18 for the scene order pad and bit 22 (`kLedSceneQuant`) for the scene
-launch quantization button. In Performance mode the bottom-left 4x3 pads map to drum punch-in FX MIDI 53 to 64 and
+1 (lowest) to 7 (top, maximum) as seven equal linear Q31 steps, with stock's default volume on
+row 5 (third row from the top). `key_state` in Scene mode returns 0 for an unused scene unless it
+is queued, sets bit 27 (`kLedSceneQueued`) on the queued scene pad, and otherwise sets bit 0,
+bit 16 for the current scene, bit 17 for a used scene and bit 23 (`kLedSceneDelete`) in the
+delete view; in User settings mode it sets bit 18 for the scene order pad, bit 22
+(`kLedSceneQuant`) for the scene launch quantization button and bit 29 (`kLedNewPatternLength`,
+bars - 1 in bits 1..2) for the new pattern length pad. In Performance mode the bottom-left 4x3 pads map to drum punch-in FX MIDI 53 to 64 and
 the bottom-right 4x3 pads to instrument punch-in FX MIDI 65 to 76 on track 9; rows 3 to 5
 are tape keys MIDI 53 to 76 on track 13, and rows 6 and 7 are send pads (30% and 75%).
 `kLedPerformanceTape`, `kLedPerformanceSendLow` and `kLedPerformanceSendHigh` mark those
-performance pad roles. `pattern_bars`
+performance pad roles; `kLedPerformancePercussion` marks the percussion punch-in group (columns 0
+to 3). `pattern_bars`
 reads a pattern's length in
 bars; `pattern_playing_bar` reads stock's position `8d592a94(0x860c6adc, track)` and returns the
 active bar 1 to 4 while playing.
 
-Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 5:
-version byte, Launch XY, quantization, root, scale, Brain, scene order, scene launch quantization
-and a checksum; version 4 and older files load with scene launch quantization `1/32`; version 3
-files load with scene order descending; version 2 files migrate old Brain root/scale values to the
-Brain setting, and version 1 files are read and migrated to `1/32`)
+Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 6:
+version byte, Launch XY, quantization, root, scale, Brain, scene order, scene launch quantization,
+new pattern length and a checksum; version 5 files load with new pattern length 1 bar; version 4
+and older files load with scene launch quantization `1/32`; version 3 files load with scene order
+descending; version 2 files migrate old Brain root/scale values to the Brain setting, and version 1
+files are read and migrated to `1/32`)
 through stock's file API (`8fed0348`, `8fed0780`, `8fed05bc`, `8fed00ae`). Launch XY defaults on,
 launch and scene launch quantization default to `1/32` (12 ticks), root C, scale chromatic and Brain
 off. Quantization choices are `off` (immediate), 12, 24, 48, 96, 192, 384 ticks and `pattern end`;
@@ -1427,14 +1444,15 @@ mute control toggles the mute. `sdk_pattern_cc_queued(track)`
 returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it to `Grid::queued`, with
 `kit_absent` (0) when `pattern_cc` is not linked. The User button selects mode 3: the top two pad rows
 are root piano keys (black keys in one group of five) with Brain at top-right, row 3 holds
-chromatic first and then the seven Brain modes. The bottom three rows reserve four 2x3 groups for
-page settings: row 6 column 0 cycles launch quantization, row 7 column 0 cycles scene launch
-quantization directly below it, row 7 column 1 toggles scene order beside it, and row 8 column 0
-toggles Launch XY enable; the other three groups are empty. A pad press queues a small settings
+chromatic first and then the seven Brain modes. Row 6 (row_up 2) holds: column 0 launch
+quantization, column 1 new pattern length (1 to 4 bars, default 1), column 3 scene launch
+quantization and column 4 scene order; row 8 column 0 toggles Launch XY enable; other pads are
+dark. A pad press queues a small settings
 action on the MIDI task; `sdk_pattern_notes_settings_poll(now_us)` applies it on the controller
 path, saves the setting, advances the scene delete hold timer and calls stock's popup
 `8d549168(text, 0, 0, 0x3f000000)` (line 0 centers the text) with text such as `root note: C`,
 `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8`, `scene launch quantize: 1/4`,
+`new pattern length: 2 bars`,
 `scenes: descending`, `scenes: ascending` or `launch XY: off`.
 Turning enable off releases held notes, resets page, bank and per-track Keys octaves and keeps settings
 mode visible so the enable pad can turn it on again; other modes blank Launchpad LEDs. No COM or GUI
