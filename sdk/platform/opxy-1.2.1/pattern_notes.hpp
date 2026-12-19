@@ -96,9 +96,11 @@ inline u32 pattern_send_fader_row(u32 value) {
 // linear steps from the bottom mute row (0) to the top maximum (0x7fffffff).
 inline i32 pattern_volume_level_word(u32 row_up) {
     if (!row_up) return 0;
-    if (row_up >= kPatternVolumeLevels) return 0x7fffffff;
-    return static_cast<i32>((static_cast<i64>(row_up) * 0x7fffffff) /
-                            (kPatternVolumeLevels - 1u));
+    if (row_up >= kPatternVolumeLevels - 1u) return 0x7fffffff;
+    // floor(row_up * 0x7fffffff / 7) with 32-bit arithmetic only: the macOS
+    // toolchain has no 64-bit division runtime. 0x7fffffff = 7 * 306783378 + 1
+    // and row_up is 1..6, so the fractional part never carries.
+    return static_cast<i32>(row_up * 306783378u);
 }
 inline u32 pattern_volume_fader_row(u32 value) {
     if (value > 0x7fffffffu) value = 0x7fffffffu;
