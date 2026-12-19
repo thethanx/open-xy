@@ -23,12 +23,13 @@
 // 12 melodic punch-in FX in a 2x6 box at the top, pitch bend pads in column 7
 // (bottom row down, row above up), the arpeggiator toggle and three option
 // pads above them in column 7, and the active pattern's first four bars in the
-// top four pads of column 8. On a drum track the 6x4 sample box also carries
-// the arpeggiator controls and pattern bars in columns 6 and 7, plus the red
-// mute modifier pad at column 8 bottom (hold it and tap a drum pad to mute or
-// restore that pad's saved volume); the pattern bars and arpeggiator controls
-// sit in columns 7 and 8 as in the hybrid layout. Performance mode opens when Session is
-// released in Pattern view, and shows the 24 punch-in effects in the bottom three rows: 12
+// top four pads of column 8. On a drum track the 6x4 sample box occupies the
+// bottom-left of columns 1 to 6, the arpeggiator controls are in column 7, the
+// active pattern's bar pads are the top four pads of column 8, and the red
+// mute modifier pad is the bottom pad of column 8 (hold it and tap a drum pad
+// to mute or restore that pad's saved volume). Performance mode opens when
+// Session is released in Pattern view, and shows the 24 punch-in effects in the
+// bottom three rows: 12
 // percussion effects bottom-left (red, with the role bit
 // kLedPerformancePercussion) and 12 melodic effects bottom-right (amber). The next three rows play the 24
 // tape-track keys (track 14, zero-based 13), and the top two rows set the send
@@ -86,7 +87,7 @@ void set_track_bank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
 
 // 0 is Pattern view (Session), 1 is Keys mode (Keys), 2 is Scene mode (Drums
 // button, green scene button), 3 is the User pad settings mode (User) and 4
-// is Performance mode (Session pressed while already in Pattern view).
+// is Performance mode (Session released in Pattern view).
 u32 mode() __asm__("sdk_pattern_notes_mode");
 void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
 
