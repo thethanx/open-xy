@@ -31,6 +31,7 @@ bool (*sdk_control_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
 // on tracks 1-8 (opxy/looper_mirror.hpp, engine_turn), offered before anything else.
 bool (*sdk_fm_engine_turn)(opxy::u32, opxy::u32, opxy::i32) = nullptr;
 void (*sdk_player_press)(opxy::u32) = nullptr;
+void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 
 namespace {
 using opxy::u32;

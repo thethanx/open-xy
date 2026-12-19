@@ -1,0 +1,620 @@
+// The pattern_notes capability's pure part (pattern_notes.hpp): which pad note
+// names which track and pattern on each page and track bank, which notes are
+// not grid cells, which arrow control changes select which page or bank, the
+// drum volume slider mapping, the hybrid Keys layout, and the mute flag toggle.
+#include <cstdio>
+#include <cstdlib>
+#include "pattern_notes.hpp"
+
+using namespace opxy;
+namespace pn = opxy::platform::pattern_notes;
+namespace pc = opxy::platform::pattern_cc;
+
+namespace {
+void require(bool ok, const char* message) {
+    if (!ok) { std::fprintf(stderr, "%s\n", message); std::exit(1); }
+}
+bool taken(u32 note, u32 page, u32 expected_track, u32 expected_pattern) {
+    u32 track = 0xffffffff, pattern = 0xffffffff;
+    if (!pn::request_for(note, page, track, pattern)) return false;
+    return track == expected_track && pattern == expected_pattern;
+}
+bool taken_bank(u32 note, u32 page, u32 bank, u32 expected_track, u32 expected_pattern) {
+    u32 track = 0xffffffff, pattern = 0xffffffff;
+    if (!pn::request_for_bank(note, page, bank, track, pattern)) return false;
+    return track == expected_track && pattern == expected_pattern;
+}
+}
+
+int main() {
+    // Page 0: top-left is track 0, pattern 0; bottom-right is track 7, pattern 7.
+    require(taken(81, 0, 0, 0), "note 81 on page 0 is not track 1 pattern 1");
+    require(taken(88, 0, 7, 0), "note 88 on page 0 is not track 8 pattern 1");
+    require(taken(11, 0, 0, 7), "note 11 on page 0 is not track 1 pattern 8");
+    require(taken(18, 0, 7, 7), "note 18 on page 0 is not track 8 pattern 8");
+    // Page 1: the same pads are patterns 9 to 16.
+    require(taken(81, 1, 0, 8), "note 81 on page 1 is not track 1 pattern 9");
+    require(taken(88, 1, 7, 8), "note 88 on page 1 is not track 8 pattern 9");
+    require(taken(11, 1, 0, 15), "note 11 on page 1 is not track 1 pattern 16");
+    require(taken(18, 1, 7, 15), "note 18 on page 1 is not track 8 pattern 16");
+    // Every grid cell names its own column and row on both pages and banks.
+    for (u32 bank = 0; bank < pn::kTrackBanks; ++bank)
+        for (u32 page = 0; page < pn::kPages; ++page)
+            for (u32 row = 0; row < 8; ++row)
+                for (u32 column = 0; column < 8; ++column)
+                    require(taken_bank((7 - row) * 10 + column + 11, page, bank,
+                                       bank * 8 + column, page * 8 + row),
+                            "a grid cell named the wrong pattern or track");
+    // Bank 1 is tracks 9 to 16, in the same columns.
+    require(taken_bank(81, 0, 1, 8, 0), "bank 1 top-left is not track 9 pattern 1");
+    require(taken_bank(88, 0, 1, 15, 0), "bank 1 top-right is not track 16 pattern 1");
+    require(taken_bank(11, 1, 1, 8, 15), "bank 1 bottom-left is not track 9 pattern 16");
+    require(taken_bank(18, 1, 1, 15, 15), "bank 1 bottom-right is not track 16 pattern 16");
+    {
+        u32 track = 0x1234, pattern = 0x5678;
+        require(!pn::request_for_bank(81, 0, pn::kTrackBanks, track, pattern),
+                "an invalid bank was taken");
+        require(track == 0x1234 && pattern == 0x5678, "an invalid bank wrote an output");
+    }
+    // Notes outside the grid and invalid pages take nothing and leave the
+    // outputs alone.
+    const u32 outside[] = {0, 10, 19, 20, 29, 79, 80, 89, 90, 91, 99, 100, 127};
+    for (u32 page = 0; page < pn::kPages; ++page) {
+        for (u32 note : outside) {
+            u32 track = 0x1234, pattern = 0x5678;
+            require(!pn::request_for(note, page, track, pattern), "a note outside the grid was taken");
+            require(track == 0x1234 && pattern == 0x5678, "a refused note wrote an output");
+        }
+    }
+    for (u32 page = pn::kPages; page < pn::kPages + 3; ++page) {
+        u32 track = 0x1234, pattern = 0x5678;
+        require(!pn::request_for(81, page, track, pattern), "an invalid page was taken");
+        require(track == 0x1234 && pattern == 0x5678, "an invalid page wrote an output");
+    }
+    // Arrows: up selects page 0 (patterns 1 to 8) and down page 1 (patterns 9
+    // to 16) on a press; a release (value 0) and every other control keep the
+    // page.
+    require(pn::page_after(pn::kArrowUp, 127, 1) == 0, "up arrow did not select page 0");
+    require(pn::page_after(pn::kArrowDown, 127, 0) == 1, "down arrow did not select page 1");
+    require(pn::page_after(pn::kArrowUp, 0, 0) == 0, "up arrow release changed the page");
+    require(pn::page_after(pn::kArrowDown, 0, 1) == 1, "down arrow release changed the page");
+    require(pn::page_after(93, 127, 0) == 0, "left arrow changed the page");
+    require(pn::page_after(94, 127, 1) == 1, "right arrow changed the page");
+    require(pn::page_after(95, 127, 0) == 0, "Session button changed the page");
+    // Left and Right arrows select track banks 1 to 8 and 9 to 16; releases,
+    // page arrows and every other control keep the bank.
+    require(pn::bank_after(pn::kArrowRight, 127, 0) == 1, "right arrow did not select bank 1");
+    require(pn::bank_after(pn::kArrowLeft, 127, 1) == 0, "left arrow did not select bank 0");
+    require(pn::bank_after(pn::kArrowRight, 0, 0) == 0, "right arrow release changed the bank");
+    require(pn::bank_after(pn::kArrowLeft, 0, 1) == 1, "left arrow release changed the bank");
+    require(pn::bank_after(pn::kArrowUp, 127, 1) == 1, "up arrow changed the bank");
+    require(pn::bank_after(pn::kArrowDown, 127, 0) == 0, "down arrow changed the bank");
+    require(pn::bank_after(pn::kSession, 127, 1) == 1, "Session changed the bank");
+    // Grid cells: column from units, row_up from tens (0 is the bottom row).
+    for (u32 row = 0; row < 8; ++row)
+        for (u32 column = 0; column < 8; ++column) {
+            u32 c = 0xffffffff, r = 0xffffffff;
+            require(pn::grid_cell((7 - row) * 10 + column + 11, c, r) && c == column && r == 7 - row,
+                    "a grid cell named the wrong pad");
+        }
+    {
+        u32 c = 1, r = 1;
+        require(!pn::grid_cell(10, c, r) && !pn::grid_cell(89, c, r),
+                "a note outside the grid was taken");
+    }
+    // Mode buttons: Session switches on release (Pattern <-> Performance, and
+    // Pattern from any other mode); the Drums/Scene button (96) selects Scene
+    // mode, Keys selects Keys mode and User selects settings; releases and
+    // every other control keep the mode.
+    require(pn::mode_after(95, 127, pn::kModeKeys) == pn::kModeKeys,
+            "Session press changed the mode");
+    require(pn::mode_after(95, 127, pn::kModePatterns) == pn::kModePatterns,
+            "Session press in Pattern view changed the mode");
+    require(pn::mode_after(95, 127, pn::kModePerformance) == pn::kModePerformance,
+            "Session press in Performance view changed the mode");
+    require(pn::session_release_mode(pn::kModeKeys) == pn::kModePatterns,
+            "Session release did not select Pattern view");
+    require(pn::session_release_mode(pn::kModePatterns) == pn::kModePerformance,
+            "Session release in Pattern view did not open Performance mode");
+    require(pn::session_release_mode(pn::kModePerformance) == pn::kModePatterns,
+            "Session release in Performance mode did not return to Pattern view");
+    require(pn::mode_after(96, 127, pn::kModePatterns) == pn::kModeScenes,
+            "Drums did not select Scene mode");
+    require(pn::mode_after(97, 127, pn::kModePatterns) == pn::kModeKeys,
+            "Keys did not select Keys mode");
+    require(pn::mode_after(98, 127, pn::kModePatterns) == pn::kModeSettings,
+            "User did not select settings mode");
+    require(pn::kScene == 96 && pn::kUser == 98 && pn::kModes == 5 &&
+            pn::kModePerformance == 4,
+            "mode constants moved");
+    require(pn::mode_after(95, 0, pn::kModeKeys) == pn::kModeKeys,
+            "Session release changed the mode");
+    require(pn::mode_after(96, 0, pn::kModeKeys) == pn::kModeKeys,
+            "Scene release changed the mode");
+    require(pn::mode_after(97, 0, pn::kModePatterns) == pn::kModePatterns,
+            "Keys release changed the mode");
+    require(pn::mode_after(98, 0, pn::kModePatterns) == pn::kModePatterns,
+            "User release changed the mode");
+    // User settings layout: white keys on row_up 6, black keys in one group of
+    // five on row_up 7, Brain top-right, chromatic and the seven modes on
+    // row_up 5. Launch quantization is row_up 2 column 0 with new pattern length
+    // next to it, scene launch quantization and scene order are row_up 2
+    // columns 3 and 4, and enable is bottom-left.
+    {
+        static const u32 white[7] = {0, 2, 4, 5, 7, 9, 11};
+        for (u32 c = 0; c < 7; ++c) {
+            u32 pitch = 99;
+            require(pn::settings_root_cell(c, 6, pitch) && pitch == white[c],
+                    "a white key named the wrong pitch");
+        }
+        u32 pitch = 99;
+        require(!pn::settings_root_cell(7, 6, pitch), "a cell right of the white keys was taken");
+        static const u32 black_col[5] = {1, 2, 3, 4, 5};
+        static const u32 black_pitch[5] = {1, 3, 6, 8, 10};
+        for (u32 i = 0; i < 5; ++i) {
+            require(pn::settings_root_cell(black_col[i], 7, pitch) && pitch == black_pitch[i],
+                    "a black key named the wrong pitch");
+        }
+        require(!pn::settings_root_cell(0, 7, pitch) && !pn::settings_root_cell(6, 7, pitch) &&
+                !pn::settings_root_cell(7, 7, pitch), "a gap in the black keys was taken");
+        require(pn::settings_brain_cell(7, 7), "Brain is not top-right");
+        require(!pn::settings_brain_cell(6, 7), "Brain was taken twice");
+        static const u32 modes[8] = {0, 1, 4, 5, 6, 7, 2, 8};
+        u32 scale = 99;
+        for (u32 c = 0; c < 8; ++c)
+            require(pn::settings_scale_cell(c, 5, scale) && scale == modes[c],
+                    "a scale pad named the wrong scale");
+        require(!pn::settings_scale_cell(0, 4, scale), "row 4 has a scale pad");
+        require(pn::kSettingsGroupColumns == 2 && pn::kSettingsGroupRows == 3 &&
+                pn::kSettingsGroups >= 3, "the 2x3 page-setting groups moved");
+        require(pn::settings_quant_cell(0, 2) &&
+                !pn::settings_quant_cell(1, 2) &&
+                !pn::settings_quant_cell(0, 3), "the launch quantization button moved");
+        require(pn::settings_new_pattern_length_cell(1, 2) &&
+                !pn::settings_new_pattern_length_cell(0, 2) &&
+                !pn::settings_new_pattern_length_cell(1, 1),
+                "new pattern length is not next to launch quantization");
+        require(pn::settings_scene_quant_cell(3, 2) &&
+                !pn::settings_scene_quant_cell(4, 2) &&
+                !pn::settings_scene_quant_cell(0, 1),
+                "scene launch quantization is not row 6 column 4");
+        require(pn::settings_scene_order_cell(4, 2) &&
+                !pn::settings_scene_order_cell(3, 2) &&
+                !pn::settings_scene_order_cell(1, 1),
+                "scene order is not row 6 column 5");
+        require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
+                !pn::settings_enable_cell(0, 1), "the enable pad moved");
+        for (u32 row_up = 0; row_up < pn::kSettingsGroupRows; ++row_up)
+            for (u32 column = 0; column < 8; ++column) {
+                const bool known = (column == 0 && row_up == 0) ||
+                    (column == 0 && row_up == 2) || (column == 1 && row_up == 2) ||
+                    (column == 3 && row_up == 2) || (column == 4 && row_up == 2);
+                if (known) continue;
+                require(!pn::settings_quant_cell(column, row_up) &&
+                        !pn::settings_new_pattern_length_cell(column, row_up) &&
+                        !pn::settings_scene_quant_cell(column, row_up) &&
+                        !pn::settings_scene_order_cell(column, row_up) &&
+                        !pn::settings_enable_cell(column, row_up),
+                        "a page-setting cell outside the controls has a control");
+            }
+    }
+    // Scene mode pad mapping: default descending starts scene 1 top-left and
+    // runs left to right; ascending starts scene 1 bottom-left and ends top-right.
+    {
+        u32 scene = 99;
+        require(pn::scene_for_pad(0, 7, pc::kSceneDescending, scene) && scene == 0,
+                "descending top-left is not scene 1");
+        require(pn::scene_for_pad(7, 7, pc::kSceneDescending, scene) && scene == 7,
+                "descending top-right is not scene 8");
+        require(pn::scene_for_pad(0, 6, pc::kSceneDescending, scene) && scene == 8,
+                "descending second row left is not scene 9");
+        require(pn::scene_for_pad(0, 0, pc::kSceneDescending, scene) && scene == 56,
+                "descending bottom-left is not scene 57");
+        require(pn::scene_for_pad(7, 0, pc::kSceneDescending, scene) && scene == 63,
+                "descending bottom-right is not scene 64");
+        require(pn::scene_for_pad(0, 0, pc::kSceneAscending, scene) && scene == 0,
+                "ascending bottom-left is not scene 1");
+        require(pn::scene_for_pad(7, 0, pc::kSceneAscending, scene) && scene == 7,
+                "ascending bottom-right is not scene 8");
+        require(pn::scene_for_pad(0, 7, pc::kSceneAscending, scene) && scene == 56,
+                "ascending top-left is not scene 57");
+        require(pn::scene_for_pad(7, 7, pc::kSceneAscending, scene) && scene == 63,
+                "ascending top-right is not scene 64");
+        require(!pn::scene_for_pad(8, 0, 0, scene) && !pn::scene_for_pad(0, 8, 0, scene) &&
+                !pn::scene_for_pad(0, 0, 2, scene), "an invalid scene pad was taken");
+        for (u32 order = 0; order < 2; ++order) {
+            bool seen[64] = {};
+            for (u32 row_up = 0; row_up < 8; ++row_up)
+                for (u32 column = 0; column < 8; ++column) {
+                    require(pn::scene_for_pad(column, row_up, order, scene) && scene < 64,
+                            "a scene pad named an out-of-range scene");
+                    require(!seen[scene], "two scene pads named the same scene");
+                    seen[scene] = true;
+                }
+        }
+        require(pn::scene_led_state(false, false) == 0 &&
+                pn::scene_led_state(true, false) == 0,
+                "an unused scene was lit");
+        require(pn::scene_led_state(true, true) ==
+                    (1u | pn::kLedSceneUsed | pn::kLedSceneCurrent) &&
+                pn::scene_led_state(false, true) ==
+                    (1u | pn::kLedSceneUsed),
+                "a used scene has the wrong LED state");
+    }
+    require(pn::mode_after(91, 127, pn::kModePatterns) == pn::kModePatterns,
+            "an arrow changed the mode");
+    // Keys mode chromatic layout: root bottom-left, +1 semitone right, +5 up.
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 48, "bottom-left is not root C");
+    require(pn::key_note_mask(1, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 49, "right of root is not C#");
+    require(pn::key_note_mask(0, 1, 0, pc::scale_mask(pc::kScaleChromatic)) == 53, "the row above is not a fourth");
+    require(pn::key_note_mask(7, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 55, "the row end is not G");
+    require(pn::key_note_mask(0, 0, 11, pc::scale_mask(pc::kScaleChromatic)) == 59, "root B is not 59");
+    require(pn::key_note_mask(7, 7, 11, pc::scale_mask(pc::kScaleChromatic)) == 101, "top-right chromatic note moved");
+    // Major and minor layouts move by scale degrees: +1 degree right, +3 degrees
+    // up, so each row starts on the 4th scale degree above the root (C -> F).
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleMajor)) == 48, "major root is not C");
+    require(pn::key_note_mask(1, 0, 0, pc::scale_mask(pc::kScaleMajor)) == 50, "major next degree is not D");
+    require(pn::key_note_mask(7, 0, 0, pc::scale_mask(pc::kScaleMajor)) == 60, "major octave is not C");
+    require(pn::key_note_mask(0, 1, 0, pc::scale_mask(pc::kScaleMajor)) == 53, "major row above is not the fourth F");
+    require(pn::key_note_mask(1, 0, 0, pc::scale_mask(pc::kScaleMinor)) == 50, "minor second is not D");
+    require(pn::key_note_mask(2, 0, 0, pc::scale_mask(pc::kScaleMinor)) == 51, "minor third is not Eb");
+    require(pn::key_note_mask(0, 1, 0, pc::scale_mask(pc::kScaleMinor)) == 53, "minor row above is not the fourth F");
+    require(pn::key_note_mask(7, 7, 11, pc::scale_mask(pc::kScaleMinor)) == 107, "top-right minor note moved");
+    // Brain's stored triple: parent root C, key D, major parent -> D dorian.
+    {
+        u32 root = 99, mask = 0, mode = 99;
+        require(pn::brain_mode(0, 2, 0, root, mask, mode), "D dorian was rejected");
+        require(root == 2 && mode == 1 && mask == 0x6adu, "D dorian has the wrong notes");
+        require(pn::key_note_mask(0, 0, root, mask) == 50, "Brain D dorian root is not D");
+        require(pn::key_note_mask(1, 0, root, mask) == 52, "Brain D dorian second is not E");
+        require(pn::key_note_mask(2, 0, root, mask) == 53, "Brain D dorian third is not F");
+        require(pn::key_note_mask(0, 1, root, mask) == 55, "Brain D dorian row above is not G");
+        require(pn::brain_mode(0, 7, 0, root, mask, mode), "G mixolydian was rejected");
+        require(root == 7 && mode == 4 && mask == 0x6b5u, "G mixolydian has the wrong notes");
+        require(pn::brain_mode(0, 9, 0, root, mask, mode), "A aeolian was rejected");
+        require(root == 9 && mode == 5 && mask == 0x5adu, "A aeolian has the wrong notes");
+        require(pn::brain_mode(9, 11, 1, root, mask, mode), "minor-family mode was rejected");
+        require(root == 11 && mode == 1, "minor-family mode index is wrong");
+        require(!pn::brain_mode(0, 1, 0, root, mask, mode), "a key outside its parent was accepted");
+    }
+    // Octave shift: +/-12 semitones, clamped to MIDI range and mode range.
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleMajor), 1) == 60, "octave up is not +12");
+    require(pn::key_note_mask(0, 0, 0, pc::scale_mask(pc::kScaleMajor), -1) == 36, "octave down is not -12");
+    require(pn::key_note_mask(7, 7, 11, pc::scale_mask(pc::kScaleMinor), 2) > 127u, "out-of-range note was accepted");
+    require(pn::octave_after(pn::kArrowUp, 127, 0) == 1, "up arrow did not raise an octave");
+    require(pn::octave_after(pn::kArrowDown, 127, 0) == -1, "down arrow did not lower an octave");
+    require(pn::octave_after(pn::kArrowUp, 0, 0) == 0, "up arrow release changed the octave");
+    require(pn::octave_after(pn::kArrowUp, 127, pn::kOctaveMax) == pn::kOctaveMax,
+            "octave up passed its limit");
+    require(pn::octave_after(pn::kArrowDown, 127, pn::kOctaveMin) == pn::kOctaveMin,
+            "octave down passed its limit");
+    // Each Keys track has its own octave; track 3 starts one octave down.
+    require(pn::default_key_octave(pn::kDefaultOctaveTrack) == -1,
+            "track 3 does not start an octave down");
+    require(pn::default_key_octave(0) == 0 && pn::default_key_octave(1) == 0 &&
+            pn::default_key_octave(3) == 0 && pn::default_key_octave(7) == 0,
+            "a track other than track 3 changed its default octave");
+    require(pn::pitch_in_mask(48, 0, pc::scale_mask(pc::kScaleMajor)),
+            "C is not in C major");
+    require(!pn::pitch_in_mask(49, 0, pc::scale_mask(pc::kScaleMajor)),
+            "C# was accepted in C major");
+    require(pn::pitch_in_mask(50, 2, 0x6adu), "D is not in D dorian");
+    require(!pn::pitch_in_mask(51, 2, 0x6adu), "D# was accepted in D dorian");
+    require(!pn::pitch_in_mask(48, 12, 0x0ab5u), "an invalid root was accepted");
+    // Launchpad control CCs: the right column 19..89, arrows 91..94 and mode
+    // buttons 95..98. Other CCs (including pattern_cc 108..123) pass through.
+    for (u32 number = 19; number <= 89; number += 10) {
+        require(pn::right_column_cc(number) && pn::launchpad_cc(number),
+                "a right-column CC was not a Launchpad control");
+    }
+    require(!pn::right_column_cc(20) && !pn::launchpad_cc(20),
+            "a non-column CC was taken as a Launchpad control");
+    for (u32 number = 91; number <= 98; ++number)
+        require(!pn::right_column_cc(number) && pn::launchpad_cc(number),
+                "an arrow or mode CC was not a Launchpad control");
+    require(!pn::launchpad_cc(18) && !pn::launchpad_cc(99) &&
+            !pn::launchpad_cc(108) && !pn::launchpad_cc(123),
+            "a non-Launchpad CC was consumed");
+    // Right column selects tracks 1 to 8, top (89) is track 1.
+    for (u32 track = 0; track < pn::kTracksSelectable; ++track) {
+        u32 got = 99;
+        require(pn::track_for_cc(89 - 10 * track, 127, got) && got == track,
+                "a right-column CC selected the wrong track");
+        require(!pn::track_for_cc(89 - 10 * track, 0, got) && got == track,
+                "a right-column release changed the track");
+    }
+    // Pattern view track-column buttons: bars 1 to 4 are top four (89..59),
+    // send 1/2 are 49/39, mixer is 29 and the purple scene save button is 19.
+    for (u32 bars = 1; bars <= pn::kPatternLengthBars; ++bars) {
+        u32 got = 99;
+        require(pn::pattern_length_bar(99 - 10 * bars, got) && got == bars,
+                "a track-column bar button selected the wrong length");
+    }
+    {
+        u32 got = 99;
+        require(!pn::pattern_length_bar(49, got) && !pn::pattern_length_bar(39, got),
+                "a send button acted as a length button");
+        require(pn::kPatternMixerCc == 29 && pn::kPatternSend1Cc == 49 &&
+                pn::kPatternSend2Cc == 39 && pn::kPatternSelectCc == 19,
+                "the track-column CC numbers are wrong");
+    }
+    // Fader buttons: send 1 (CC 49), send 2 (CC 39) and mixer (CC 29). A
+    // press selects only its fader mode; a matching release ends it; other
+    // releases and unrelated buttons do not change it. A send restore is
+    // allowed only while the same project is still loaded.
+    {
+        require(pn::fader_mode_for_cc(49) == pn::kPatternSendModeFx1,
+                "CC 49 is not the FX I send button");
+        require(pn::fader_mode_for_cc(39) == pn::kPatternSendModeFx2,
+                "CC 39 is not the FX II send button");
+        require(pn::fader_mode_for_cc(29) == pn::kPatternSendModeVolume,
+                "CC 29 is not the mixer button");
+        require(pn::fader_mode_for_cc(19) == pn::kPatternSendModeOff &&
+                pn::fader_mode_for_cc(89) == pn::kPatternSendModeOff,
+                "a non-fader button selected a fader mode");
+        require(pn::fader_toggle_after(pn::kPatternSendModeOff, 29) == pn::kPatternSendModeVolume,
+                "mixer tap did not open volume faders");
+        require(pn::fader_toggle_after(pn::kPatternSendModeVolume, 29) == pn::kPatternSendModeOff,
+                "mixer tap did not close volume faders");
+        require(pn::fader_toggle_after(pn::kPatternSendModeOff, 49) == pn::kPatternSendModeFx1 &&
+                pn::fader_toggle_after(pn::kPatternSendModeFx1, 49) == pn::kPatternSendModeOff,
+                "send 1 tap failed");
+        require(pn::fader_toggle_after(pn::kPatternSendModeOff, 39) == pn::kPatternSendModeFx2 &&
+                pn::fader_toggle_after(pn::kPatternSendModeFx2, 39) == pn::kPatternSendModeOff,
+                "send 2 tap failed");
+        require(pn::fader_toggle_after(pn::kPatternSendModeFx1, 39) == pn::kPatternSendModeFx2,
+                "a second fader button did not switch page");
+        require(pn::fader_toggle_after(pn::kPatternSendModeFx1, 19) == pn::kPatternSendModeFx1,
+                "pattern select changed the fader page");
+        require(pn::fader_restore_allowed(0x1000, 7, 0x1000, 7) &&
+                !pn::fader_restore_allowed(0x2000, 7, 0x1000, 7) &&
+                !pn::fader_restore_allowed(0x1000, 8, 0x1000, 7) &&
+                !pn::fader_restore_allowed(0, 0, 0, 0),
+                "send restore guard allowed a changed project or generation");
+        require(pn::pattern_send_level_word(0) == 0 &&
+                static_cast<u32>(pn::pattern_send_level_word(7)) == 0x7fffffffu,
+                "send fader endpoints are not 0 and full scale");
+        for (u32 level = 0; level < pn::kPatternSendLevels; ++level)
+            require(pn::pattern_send_fader_row(
+                        static_cast<u32>(pn::pattern_send_level_word(level))) == level,
+                    "a send fader row did not round trip");
+        require(pn::pattern_send_fader_row(0xffffffffu) == 7,
+                "an above-full-scale send did not clamp to the top row");
+        require(pn::pattern_send_fader_row(1) == 0,
+                "a near-zero send did not map to the bottom row");
+    }
+    // Held mute volume faders: stock track parameter 41, row_up 0 (bottom) is
+    // the red mute pad, row_up 1 (seventh from top) is -60 dB, row_up 5 (third
+    // from top) is 0 dB and row_up 7 (top) is maximum volume. The seven level
+    // rows round trip through the Q31 values.
+    {
+        require(pn::kPatternVolumeParam == 41, "track volume parameter moved");
+        require(pn::kPatternVolumeRowMute == 0, "volume mute row is not the bottom row");
+        require(pn::kPatternVolumeLevels == 8, "volume fader row count moved");
+        require(static_cast<u32>(pn::pattern_volume_level_word(5)) ==
+                    static_cast<u32>((5ull * 0x7fffffffu) / 7u),
+                "third row from the top is not its linear level");
+        require(static_cast<u32>(pn::pattern_volume_level_word(1)) ==
+                    static_cast<u32>(0x7fffffffu / 7u),
+                "seventh row from the top is not one seventh");
+        require(static_cast<u32>(pn::pattern_volume_level_word(7)) == 0x7fffffffu,
+                "top volume row is not maximum volume");
+        require(pn::pattern_volume_fader_row(0x5a6703dfu) == 5,
+                "stock default volume is not on the third row from the top");
+        for (u32 row_up = 1; row_up < pn::kPatternVolumeLevels; ++row_up)
+            require(pn::pattern_volume_fader_row(
+                        static_cast<u32>(pn::pattern_volume_level_word(row_up))) == row_up,
+                    "a volume fader row did not round trip");
+        require(pn::pattern_volume_fader_row(0) == 1,
+                "a zero volume did not map to the -60 dB row");
+        require(pn::pattern_volume_fader_row(0xffffffffu) == 7,
+                "an above-maximum volume did not clamp to the top row");
+    }
+    {
+        u32 got = 99;
+        require(!pn::track_for_cc(19 - 10, 127, got) && got == 99, "CC 9 selected a track");
+        require(!pn::track_for_cc(88, 127, got) && got == 99, "CC 88 selected a track");
+    }
+    // Drum samples are MIDI 53 to 76 in a 6-column by 4-row box.
+    for (u32 row = 0; row < pn::kDrumRows; ++row)
+        for (u32 column = 0; column < pn::kDrumColumns; ++column) {
+            u32 note = 0;
+            require(pn::drum_cell(column, row, note) && note == 53 + row * 6 + column,
+                    "a drum cell named the wrong note");
+        }
+    {
+        u32 note = 0;
+        require(!pn::drum_cell(6, 0, note) && !pn::drum_cell(0, 4, note),
+                "a cell outside the drum box was taken");
+    }
+    // Performance mode: the 24 punch-in FX fill the bottom three rows in two
+    // 4x3 groups: columns 0..3 are drum effects 53..64, columns 4..7 are
+    // instrument effects 65..76, left to right and top row first.
+    {
+        bool seen[24] = {};
+        for (u32 row_up = 0; row_up < pn::kPerformanceRows; ++row_up)
+            for (u32 column = 0; column < 8; ++column) {
+                u32 note = 0;
+                require(pn::performance_cell(column, row_up, note),
+                        "a performance cell was not taken");
+                const bool instrument = column >= 4;
+                const u32 expected = (instrument ? 65u : 53u) +
+                    (pn::kPerformanceRows - 1u - row_up) * 4u +
+                    (instrument ? column - 4u : column);
+                require(note == expected, "a performance cell named the wrong note");
+                require(!seen[note - 53], "two performance pads named the same note");
+                seen[note - 53] = true;
+            }
+        for (u32 i = 0; i < 24; ++i)
+            require(seen[i], "a performance effect was missing");
+        u32 note = 0;
+        require(pn::performance_cell(0, 2, note) && note == 53 &&
+                pn::performance_cell(3, 2, note) && note == 56 &&
+                pn::performance_cell(4, 2, note) && note == 65 &&
+                pn::performance_cell(7, 2, note) && note == 68 &&
+                pn::performance_cell(0, 0, note) && note == 61 &&
+                pn::performance_cell(4, 0, note) && note == 73,
+                "performance group order is wrong");
+        require(!pn::performance_cell(0, 3, note) &&
+                !pn::performance_cell(8, 0, note),
+                "a pad outside the performance rows was taken");
+        // The three rows above the punch-in FX are tape keys MIDI 53..76,
+        // bottom row lowest, left to right.
+        for (u32 row_up = 3; row_up < 6; ++row_up)
+            for (u32 column = 0; column < 8; ++column) {
+                u32 tape_note = 0;
+                require(pn::performance_tape_cell(column, row_up, tape_note),
+                        "a tape key cell was not taken");
+                require(tape_note == 53u + (row_up - 3u) * 8u + column,
+                        "a tape key cell named the wrong note");
+                require(!pn::performance_cell(column, row_up, note),
+                        "a tape key cell was taken as a punch effect");
+            }
+        require(pn::performance_tape_cell(0, 3, note) && note == 53 &&
+                pn::performance_tape_cell(7, 3, note) && note == 60 &&
+                pn::performance_tape_cell(0, 5, note) && note == 69 &&
+                pn::performance_tape_cell(7, 5, note) && note == 76,
+                "tape key order is wrong");
+        require(!pn::performance_tape_cell(0, 2, note) &&
+                !pn::performance_tape_cell(0, 6, note),
+                "a pad outside the tape rows was taken as a tape key");
+        // The top two rows set the send level of tracks 1 to 8: lower row 30%,
+        // top row 75%.
+        i32 send_word = 0;
+        require(pn::performance_send_cell(0, 6, send_word) &&
+                send_word == 0x26666666 &&
+                pn::performance_send_cell(7, 7, send_word) &&
+                send_word == 0x60000000,
+                "performance send rows named the wrong levels");
+        require(!pn::performance_send_cell(0, 5, send_word) &&
+                !pn::performance_send_cell(0, 8, send_word),
+                "a pad outside the send rows was taken as a send");
+    }
+    // Punch-in FX pads are MIDI 53 to 64 in a 6-column by 2-row group at the
+    // top left, row by row from the top.
+    require(pn::kPunchColumns == 6 && pn::kPunchRows == 2, "punch-in group is not 6x2");
+    for (u32 row = 0; row < pn::kPunchRows; ++row)
+        for (u32 column = 0; column < pn::kPunchColumns; ++column) {
+            u32 note = 0;
+            require(pn::punch_cell(column, 7 - row, note) && note == 53 + row * 6 + column,
+                    "a punch-in cell named the wrong note");
+        }
+    {
+        u32 note = 0;
+        require(!pn::punch_cell(6, 7, note) && !pn::punch_cell(0, 5, note) &&
+                !pn::punch_cell(0, 8, note),
+                "a cell outside the punch-in group was taken");
+    }
+    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, 12 melodic
+    // punch-in FX MIDI 65..76 in the top 6x2 box, pitch bend pads in column 6
+    // at rows 0 (down) and 1 (up), and the track volume slider in column 7.
+    {
+        require(pn::kHybridGridColumns == 6 && pn::kHybridGridRows == 6,
+                "the hybrid grid is not 6x6");
+        for (u32 row_up = 0; row_up < 8; ++row_up)
+            for (u32 column = 0; column < 8; ++column)
+                require(pn::hybrid_grid_cell(column, row_up) ==
+                            (column < 6 && row_up < 6),
+                        "a hybrid grid cell is in the wrong place");
+        for (u32 row_up = 6; row_up < 8; ++row_up)
+            for (u32 column = 0; column < 6; ++column) {
+                u32 note = 0;
+                require(pn::hybrid_punch_cell(column, row_up, note),
+                        "a hybrid punch-in cell was not taken");
+                require(note == 65u + (7u - row_up) * 6u + column,
+                        "a hybrid punch-in cell named the wrong note");
+            }
+        u32 note = 0;
+        require(pn::hybrid_punch_cell(0, 7, note) && note == 65 &&
+                pn::hybrid_punch_cell(5, 7, note) && note == 70 &&
+                pn::hybrid_punch_cell(0, 6, note) && note == 71 &&
+                pn::hybrid_punch_cell(5, 6, note) && note == 76,
+                "hybrid punch-in corners are wrong");
+        require(!pn::hybrid_punch_cell(6, 7, note) &&
+                !pn::hybrid_punch_cell(0, 5, note) &&
+                !pn::hybrid_punch_cell(0, 8, note),
+                "a cell outside the hybrid punch-in box was taken");
+        bool up = false;
+        require(pn::hybrid_bend_cell(6, 0, up) && !up,
+                "the bottom hybrid pitch bend pad is not down");
+        require(pn::hybrid_bend_cell(6, 1, up) && up,
+                "the upper hybrid pitch bend pad is not up");
+        require(!pn::hybrid_bend_cell(5, 0, up) && !pn::hybrid_bend_cell(7, 0, up) &&
+                !pn::hybrid_bend_cell(6, 2, up),
+                "a cell outside the pitch bend pads was taken");
+        // Column 7 of hybrid Keys mode holds the first four bars of the active
+        // pattern; column 6 row_up 7 toggles the arpeggiator and rows 6, 5 and
+        // 4 cycle encoder options 1, 2 and 3.
+        require(pn::hybrid_arp_toggle_cell(6, 7) &&
+                !pn::hybrid_arp_toggle_cell(7, 7) &&
+                !pn::hybrid_arp_toggle_cell(6, 0),
+                "the hybrid arpeggiator toggle moved");
+        for (u32 row_up = 4; row_up <= 6; ++row_up) {
+            u32 slot = 99;
+            require(pn::hybrid_arp_option_cell(6, row_up, slot) &&
+                        slot == 6u - row_up,
+                    "a hybrid arpeggiator option pad has the wrong encoder");
+        }
+        {
+            u32 slot = 99;
+            require(!pn::hybrid_arp_option_cell(5, 5, slot) &&
+                    !pn::hybrid_arp_option_cell(6, 3, slot) &&
+                    !pn::hybrid_arp_option_cell(7, 5, slot),
+                    "a cell outside the hybrid arpeggiator option pads was taken");
+        }
+        for (u32 row_up = 4; row_up < 8; ++row_up) {
+            u32 index = 99;
+            require(pn::hybrid_bar_cell(7, row_up, index) &&
+                        index == 7u - row_up,
+                    "a hybrid pattern bar pad has the wrong bar");
+        }
+        {
+            u32 index = 99;
+            require(!pn::hybrid_bar_cell(6, 7, index) &&
+                    !pn::hybrid_bar_cell(7, 3, index) &&
+                    !pn::hybrid_bar_cell(7, 8, index),
+                    "a cell outside the hybrid pattern bar pads was taken");
+        }
+        // Arpeggiator option words round trip for speed (9), pattern (6) and
+        // range (4). The stock defaults put speed at index 2 and range at 0.
+        const u32 arp_choices[3] = {pn::kArpSpeedChoices, pn::kArpPatternChoices,
+                                    pn::kArpRangeChoices};
+        for (u32 slot = 0; slot < 3; ++slot)
+            for (u32 index = 0; index < arp_choices[slot]; ++index)
+                require(pn::arp_option_index(
+                            pn::arp_option_word(index, arp_choices[slot]),
+                            arp_choices[slot]) == index,
+                        "an arpeggiator option word did not round trip");
+        require(pn::arp_option_index(static_cast<i32>(8000u << 16),
+                                     pn::kArpSpeedChoices) == 2,
+                "the default arpeggiator speed is not index 2");
+        require(pn::arp_option_index(0, pn::kArpPatternChoices) == 0 &&
+                pn::arp_option_index(0, pn::kArpRangeChoices) == 0,
+                "the default arpeggiator pattern or range moved");
+    }
+    // Drum page red mute modifier: column 7 bottom-right pad (row_up 0). The
+    // old column-7 slider is gone; columns 6 and 7 rows 4..7 are arp and bar
+    // pads shared with the hybrid Keys layout.
+    require(pn::drum_mute_cell(7, 0), "the red mute pad is not bottom-right");
+    require(!pn::drum_mute_cell(7, 1) && !pn::drum_mute_cell(6, 0) &&
+            !pn::drum_mute_cell(8, 0), "a cell outside the red mute pad was taken");
+    for (u32 row_up = 1; row_up < 4; ++row_up) {
+        u32 note = 0;
+        require(!pn::drum_cell(7, row_up, note) && !pn::volume_muted(note),
+                "column 7 still holds drum pads");
+    }
+    require(pn::volume_muted(pn::kVolumeMutedDb) && !pn::volume_muted(0),
+            "muted state is wrong");
+    require(pn::key_note_mask(8, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 0xffffffffu, "a column outside was taken");
+    require(pn::key_note_mask(0, 0, 12, pc::scale_mask(pc::kScaleChromatic)) == 0xffffffffu, "root brain is not a pitch class");
+    require(!pc::valid_scale(pc::kScaleChoices), "a scale outside was accepted");
+    require(pn::key_note_mask(0, 0, 0, 0x6adu, 0) == 48, "Brain mask root is not C");
+    require(pn::key_note_mask(0, 0, 0, 0x0) == 48, "chromatic mask root is not C");
+    // Mute: bit 0x02 marks a muted track; toggling writes 2 or 0 as stock does.
+    require(pn::is_muted(2) && pn::is_muted(3), "the mute bit was not read");
+    require(!pn::is_muted(0) && !pn::is_muted(1), "a clear mute bit was read as muted");
+    require(pn::mute_after(0) == 2 && pn::mute_after(1) == 2, "unmuted did not mute with 2");
+    require(pn::mute_after(2) == 0 && pn::mute_after(3) == 0, "muted did not clear to 0");
+    std::printf("ok\n");
+    return 0;
+}

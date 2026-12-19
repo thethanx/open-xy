@@ -4,6 +4,7 @@
 #include "../extension_controls.hpp"
 #include "note_container.hpp"
 #include "stock.hpp"
+#include "synth_controls.hpp"
 
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -20,14 +21,25 @@ void sdk_extensions_live_note_on(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opx
     __asm__("sdk_extensions_live_note_on");
 void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32,
     const void*) __asm__("sdk_extensions_live_note_off");
+opxy::u32 sdk_pattern_cc_queued(opxy::u32 track) __asm__("sdk_pattern_cc_queued");
+// Bend mode's keys and its Shift tick (bend_latch.cpp): units of the bend_keys capability
+// alone. In a build without it, tooling.native.service_fallbacks resolves both symbols to
+// kit_absent, which answers 0: not taken, no tick.
+int sdk_bend_latch_take(const opxy::u32*) __asm__("sdk_bend_latch_take");
+int sdk_bend_latch_tick() __asm__("sdk_bend_latch_tick");
 }
 
 namespace opxy { namespace platform {
 namespace {
 const u32 kController = 0x860c6adc;
 const u32 kRecorder = 0x860c072c;
-const u32 kProject = 0x840a0524;
+const u32 kProject = 0x840a0524, kGeneration = 0x840a0538, kChange = 0x840a0530;
 const u32 kRecordHeld = kPlaying + 3;  // byte: Record held
+const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
+const u32 kSceneOffset = 0x98, kSceneBytes = 33, kFlagsOffset = 16;
+const u32 kScenes = (kPatternsOffset - kSceneOffset) / kSceneBytes;
+const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
+const u32 kNoteCount = 0x457c + 0x786;  // stock's note container count, from a pattern record
 const u32 kInputEnabled = 0x08023c48;
 #ifndef OPXY_PLAIN_EXTENSIONS
 const u32 kMotion = 0x08037ba0;
@@ -89,6 +101,95 @@ RecordingContext extension_context(bool& playing) {
     return c;
 }
 
+Transport extension_transport() {
+    return Transport{project_bpm_x10(), word(kTicks96), byte(kPlaying) || byte(kPlaying + 1)};
+}
+
+namespace {
+struct GridCache {
+    u32 project, generation, change;
+    bool valid;
+    u8 counts[16];
+    u8 notes[16][16];
+};
+GridCache grid_cache;
+
+void clear_grid(extensions::Grid& grid) {
+    for (u32 t = 0; t < 16; ++t) {
+        grid.current[t] = 0;
+        grid.muted[t] = 0;
+        grid.counts[t] = 0;
+        grid.queued[t] = 0;
+        for (u32 p = 0; p < 16; ++p) grid.notes[t][p] = 0;
+    }
+}
+}
+
+void extension_grid(extensions::Grid& grid) {
+    const u32 project = word(kProject);
+    const bool loading = word(kProject + 4) != 0;
+    const u32 scene = project && !loading ? byte(project + 6) : 0;
+    if (!project || loading || scene >= kScenes) {
+        clear_grid(grid);
+        grid_cache.valid = false;
+        return;
+    }
+    const u32 live = project + kSceneOffset + scene * kSceneBytes;
+    for (u32 t = 0; t < 16; ++t) {
+        grid.current[t] = static_cast<u8>(byte(live + t));
+        grid.muted[t] = (byte(live + kFlagsOffset + t) & 0x02) ? 1 : 0;
+        grid.queued[t] = static_cast<u8>(sdk_pattern_cc_queued(t));
+    }
+    const u32 generation = word(kGeneration);
+    const u32 change = word(kChange);
+    if (!grid_cache.valid || grid_cache.project != project ||
+        grid_cache.generation != generation || grid_cache.change != change) {
+        for (u32 t = 0; t < 16; ++t) {
+            const u32 base = project + kPatternsOffset + t * kTrackBytes;
+            u32 count = word(base + 16 * kPatternBytes);
+            if (count > 16) count = 16;
+            grid_cache.counts[t] = static_cast<u8>(count);
+            for (u32 p = 0; p < 16; ++p) {
+                u8 filled = 0;
+                if (p < count) {
+                    const u32 record = base + p * kPatternBytes;
+                    filled = *at<const volatile i16>(record + kNoteCount) > 0 ? 1 : 0;
+                }
+                grid_cache.notes[t][p] = filled;
+            }
+        }
+        grid_cache.project = project;
+        grid_cache.generation = generation;
+        grid_cache.change = change;
+        grid_cache.valid = true;
+    }
+    for (u32 t = 0; t < 16; ++t) {
+        grid.counts[t] = grid_cache.counts[t];
+        for (u32 p = 0; p < 16; ++p) grid.notes[t][p] = grid_cache.notes[t][p];
+    }
+}
+
+bool extension_launch_pattern(u32 track, u32 pattern) {
+    const u32 project = word(kProject);
+    if (!project || word(kProject + 4) != 0 || track >= 16 || pattern >= 16) return false;
+    const u32 scene = byte(project + 6);
+    if (scene >= kScenes) return false;
+    const u32 base = project + kPatternsOffset + track * kTrackBytes;
+    const u32 count = word(base + 16 * kPatternBytes);
+    if (!count || count > 16 || pattern >= count) return false;
+    const u32 live = project + kSceneOffset + scene * kSceneBytes;
+    if (byte(live + track) == pattern) return true;  // already plays it
+    u8 record[kSceneBytes];
+    for (u32 i = 0; i < kSceneBytes; ++i) record[i] = static_cast<u8>(byte(live + i));
+    record[track] = static_cast<u8>(pattern);
+    stock<void(const void*)>(kPaste)(record);
+    stock<void(u32)>(kRefresh)(track);
+    // The same refresh stock runs after pasting a pattern: publish sound, sample
+    // assignments and sequencer iterators at the current clock time.
+    stock<void(u32, u32)>(kPublish)(kController, track);
+    return true;
+}
+
 i32 extension_position(u32 track) {
     i32 position = stock<i32(u32, u32)>(0x8d592a94)(kController, track);
     const i32 length = 480 * stock<i32(u32)>(0x8d586800)(track);
@@ -145,6 +246,9 @@ using namespace opxy::platform;
 
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
+    // Bend mode's Shift double tap, before this update's keys reach the router: in a build
+    // without the bend_keys capability this is kit_absent's 0 and does nothing.
+    sdk_bend_latch_tick();
     stock<void(u32, u32)>(0x8d5986b8)(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();
@@ -166,7 +270,8 @@ void sdk_extensions_stop(u32 controller) {
 void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u32 a4,
                         u32 velocity, u32 a6, u32 a7, u32 low, u32 high, u32 flags,
                         const void* event) {
-    extensions_input_activity();
+    if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
+    extensions_input_activity(track, note, velocity, true);
     const LiveInput previous = live_input;
     live_input = {track, note, velocity, flags, true};
     stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(0x8d595738)
@@ -183,6 +288,7 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 }
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
+    if (sdk_control_activity) sdk_control_activity(track, note, 0, false);
     extensions_selected_note_off(track, note);
     stock<void(u32,u32,u32,u32,u32,const void*)>(0x8d595420)(controller,track,note,a3,flags,event);
 }
@@ -215,6 +321,10 @@ bool normal_controls() {
 }
 }
 void sdk_extensions_key(const u32* event) {
+    // Bend mode takes -/+ here, before stock's octave change or an extension's claim
+    // (bend_latch.cpp, modelled on player_buttons.cpp); kit_absent answers 0 without
+    // the bend_keys capability, so nothing is taken then.
+    if (sdk_bend_latch_take(event)) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }

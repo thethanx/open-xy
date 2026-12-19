@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from tooling import catalog, extensions, native
+from tooling import catalog, extensions, native, records
 from tooling.machines import read_collection
 from tooling.pipeline import ROOT, config, document
 
@@ -46,6 +46,15 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_extension_only_link_has_an_empty_machine_record_table(self):
+        _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
+        selected = native.subset(machines, [])
+        assembly = records.assembly(selected)
+        self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
+        self.assertIn('sdk_machine_records:\n.section .bss', assembly)
+        self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
+        self.assertIn(f'sdk_machine_record_space:\n    .space {records.RECORD_TABLE_BYTES}\n', assembly)
+
     def test_an_extension_cannot_read_the_device_identity(self):
         with Folder() as folder:
             source = folder.root / 'extension.cpp'
@@ -105,6 +114,19 @@ class Extensions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple owners'):
             extensions.check_collection([first, second])
 
+    def test_launch_pattern_is_a_shared_motion_action(self):
+        claims, actions = extensions.registry()
+        self.assertEqual(actions['launch_pattern'], {'event': 'motion'})
+        with Folder() as folder:
+            root = folder.declare(claims=[], actions=['launch_pattern'], motion=True)
+            self.assertEqual(extensions.extension_at(root).actions, ('launch_pattern',))
+            root = folder.declare(claims=[], actions=['launch_pattern'], motion=False)
+            with self.assertRaisesRegex(ValueError, 'motion must be true'):
+                extensions.extension_at(root)
+        first = extensions.Extension('one', PROBE, (), ('launch_pattern',), {})
+        second = extensions.Extension('two', PROBE, (), ('launch_pattern',), {})
+        extensions.check_collection([first, second])
+
     def test_actions_match_the_runtime_bits_and_claims_are_data(self):
         # An action is SDK code: one registry entry and one runtime constant, in
         # registry order. A claim is data: a registry entry naming its key.
@@ -123,7 +145,7 @@ class Extensions(unittest.TestCase):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
                 self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
-                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+                self.assertIn('claim_keys, 2, action_claims, 5, claim_chords', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
@@ -176,14 +198,37 @@ class Extensions(unittest.TestCase):
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])
         self.assertNotIn('live_input', native.object_services(ordinary).values())
 
+    def test_fit_link_uses_input_objects_for_the_selected_extensions(self):
+        plain = extensions.extension_at(PROBE)
+        monitor = replace(plain, id='monitor', claims=(), actions=('monitor_input',), motion=True)
+        observer = replace(plain, id='observer', claims=(), actions=(), motion=True)
+        collection = native.Collection([], [plain, monitor, observer])
+        runtime = 'sdk/extension_runtime.o'
+        plain_runtime = 'sdk/plain/extension_runtime.o'
+        stock_monitor = 'sdk/input_monitor_stock.o'
+        absent_monitor = 'sdk/input_monitor_absent.o'
+        for selected, expected in (
+            (plain, {plain_runtime}),
+            (observer, {runtime, absent_monitor}),
+            (monitor, {runtime, stock_monitor}),
+        ):
+            with self.subTest(extension=selected.id), tempfile.TemporaryDirectory() as directory:
+                with mock.patch.object(native, 'records_object'), mock.patch.object(native.subprocess, 'check_output') as link:
+                    native.link(directory, {'ld': 'ld'}, config(), {}, collection, [], chosen_extensions=(selected,))
+                command = link.call_args.args[0]
+                self.assertEqual(set(command) & {runtime, plain_runtime, stock_monitor, absent_monitor}, expected)
+
     def test_extensions_reach_a_build_through_its_collection(self):
         with tempfile.TemporaryDirectory() as folder:
             listing = Path(folder) / 'collection.json'
             listing.write_text(json.dumps({'schema': 1, 'machines': [], 'extensions': [{'path': str(PROBE)}]}))
             self.assertEqual(read_collection(listing), [{'extension': str(PROBE.resolve())}])
             self.assertEqual(read_collection(None, (), [PROBE]), [{'extension': str(PROBE.resolve())}])
+            profile, machines, _ = native.configuration(read_collection(listing))
         probe = extensions.extension_at(PROBE)
-        machines = native.Collection([], [probe])
+        self.assertEqual(list(machines), [])
+        self.assertEqual(machines.extensions, (probe,))
+        self.assertIn('extensions', native.selected_services(profile, machines))
         sources = native.provenance(machines)
         self.assertIn('profiles/extensions.json', sources)
         self.assertIn('extension:probe/extension.cpp', sources)
@@ -207,7 +252,9 @@ class Extensions(unittest.TestCase):
         monitor = Extension('monitor', PROBE, (), ('monitor_input',), {})
         machines = native.Collection([fixture('probesynth')], [monitor])
         services = native.active_services(config(), native.service_users(machines))
-        self.assertEqual(services, {'extensions', 'input_monitor', 'input_audio', 'input_overlay', 'aux_menu', 'motion_runtime'})
+        # control_keys: the queued key site the extensions share with players' Shift buttons (SDK 1.39).
+        self.assertEqual(services, {'extensions', 'control_keys', 'input_monitor', 'input_audio', 'input_overlay', 'aux_menu',
+                                    'motion_runtime'})
         steps = {step for _, _, step in native.plan(machines)}
         self.assertIn('input_monitor_audio', steps)
         self.assertIn('input_monitor_ui', steps)
@@ -271,4 +318,4 @@ class ExtensionCatalog(unittest.TestCase):
     def test_official_extensions_are_listed_by_id(self):
         self.assertTrue(catalog.official(self.entry()))
         self.assertFalse(catalog.official(self.entry(id='echo')))
-        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples'])
+        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples', 'aux_brain'])

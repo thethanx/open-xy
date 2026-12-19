@@ -39,6 +39,9 @@ const u32 held_capacity = 32;
 const u32 longest_note_us = 8000000;
 // Turns of the machine's own encoders one tick can deliver.
 const u32 turn_capacity = 16;
+// Live input is bounded per GUI tick; overflow means later events were dropped.
+const u32 input_note_capacity = 32;
+struct InputNote { u8 pitch, velocity; bool pressed; u8 reserved; };
 // A machine that declares resources.trackControl.savedBytes (1..saved_capacity)
 // keeps data with each project, on the GUI side, through two more functions:
 //   u32 control_save(const ControlState&, u8* data, u32 capacity);
@@ -86,6 +89,15 @@ struct Input {
     // track turned keeps its turns between ticks.
     u32 turn_count;
     Turn turns[turn_capacity];
+    // Live note input for this selected aux track, in arrival order, when the
+    // machine declares trackControl.inputNotes. Note IDs are integer stock
+    // input values; pitch wheel values are not included. Velocity is 0 on release.
+    u32 note_count;
+    u32 note_overflow;
+    InputNote notes[input_note_capacity];
+    // SDK 1.43: during control(), read one saved word of the current
+    // instrument pattern. On failure, leave value untouched.
+    bool (*read_stored)(u32 track, u32 index, i32& value);
 };
 
 // What the machine returns each tick. An overlay entry for the machine's own
@@ -117,6 +129,9 @@ struct Overlay {
     // encoders: while it is in effect they edit nothing and arrive in
     // Input::turns instead.
     u32 own_turns;
+    // Route live input to instrument track 1..8, or 0 to disable.
+    // Releases follow their corresponding press; routing stops when deselected.
+    u32 input_route;
 };
 
 // GUI side, for a display: how many tracks hold the same machine as `track`,
@@ -157,6 +172,20 @@ inline bool store(Overlay& overlay, u32 track, u32 index, i32 value) {
     return true;
 }
 
+// Found Motive patch (kit 056), opt in: play_held starts the note as a key held
+// on the keyboard (no stock gate), so a synth engine sustains it for its whole
+// length_us instead of stock's short preview gate; the SDK still ends it at its
+// length, as with play. play is unchanged.
+const u32 note_held = 1;
+inline void play_held(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 length_us) {
+    if (overlay.note_count >= note_capacity) return;
+    Note& note = overlay.notes[overlay.note_count++];
+    note.track = static_cast<u8>(track < 256 ? track : 255);
+    note.pitch = static_cast<u8>(pitch < 256 ? pitch : 255);
+    note.velocity = static_cast<u8>(velocity < 256 ? velocity : 255);
+    note.reserved = static_cast<u8>(note_held);
+    note.length_us = length_us;
+}
 inline void play(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 length_us) {
     if (overlay.note_count >= note_capacity) return;
     Note& note = overlay.notes[overlay.note_count++];

@@ -88,8 +88,8 @@ def drawn_player(m, host_cxx, scratch):
     """A note player's own drawn page (SDK 1.26): its artwork against its declared display,
     then its display on the host with player.cpp, as the device unit compiles them, over a
     held key's frames: every frame valid. Returns the frames drawn."""
-    from .adapters import catalog_defaults, display_input_type, player_frame, player_instrument
-    from .native import PLAYER_INSTRUMENT_DEFINE, validate_panel
+    from .adapters import catalog_defaults, display_input_type, player_frame
+    from .native import controls_defines, validate_panel
     validate_panel(m)
     display = m.definition['resources']['display']
     input_type = display_input_type(m.definition)
@@ -153,9 +153,9 @@ int main() {{
 }}
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drawn-page' + ('.exe' if os.name == 'nt' else ''))
-    # The device unit's warnings, and its Controls.instrument (every drawn player declares SDK 1.25 or later).
+    # The device unit's warnings, and its Controls (native.controls_defines: instrument, shift_presses).
     command = [host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
-               *((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()),
+               *controls_defines(m),
                '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root), str(probe), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: its own page does not compile with player.cpp, as the device unit '
@@ -173,8 +173,8 @@ def check_machine(root, cxx, host_cxx, no_cpu, scratch):
     m = machine_at(root)
     scratch.mkdir(parents=True)
     done = [f'{m.kind} {m.id} ({m.root})']
-    from .preview import build, previewed
-    if previewed(m):
+    from .preview import build, workbench_previewed
+    if workbench_previewed(m):
         build(cxx, m, scratch / ('preview-' + m.id))
         done.append('preview built')
     if m.kind == 'player' and m.display == 'drawing':
@@ -217,7 +217,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='sdk.py test', description=__doc__)
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
     parser.add_argument('--extension', type=Path, action='append', default=[], help='extension folder; repeatable')
-    parser.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth, drum and drawing-player previews')
+    parser.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth, drum, effect and drawing-player previews')
     parser.add_argument('--host-cxx', default='c++', help='host C++11 compiler for tests/*.cpp')
     parser.add_argument('--no-cpu', action='store_true', help='skip the CPU estimate')
     parser.add_argument('--jobs', type=int, default=1,
@@ -232,7 +232,7 @@ def main(argv=None):
         machines = [machine_at(folder) for folder in args.machine]
         extensions = check_collection([extension_at(folder) for folder in args.extension])
         require(len({m.id for m in machines}) == len(machines), 'Each machine folder needs its own ID')
-        check_sources([m for m in machines if m.kind not in ('synth', 'drum')])  # previews check their own sources
+        check_sources([m for m in machines if m.kind not in ('synth', 'drum', 'effect')])  # previews check their own sources
         require(args.jobs >= 1, '--jobs is at least 1')
         host_cxx = shutil.which(args.host_cxx) or args.host_cxx
         with tempfile.TemporaryDirectory(prefix='opxy-machine-test-') as scratch:

@@ -90,9 +90,9 @@
   "linker_sha256": "5f1e26c9d592459035519a905e2305c92165600e6626ba0ddd5bc360d4effd69",
   "table_bytes": 16384,
   "experimental_memory": {
-    "module_base": 2366440320,
-    "reserved_bytes": 4194304,
-    "heap_after": "01da000100000000"
+    "module_base": 2366604160,
+    "reserved_bytes": 4030464,
+    "heap_after": "01da020100800000"
   },
   "identities": {
     "engines": 256,
@@ -218,7 +218,13 @@
       "auxTrack"
     ],
     "extensions": [
-      "extension"
+      "extension",
+      "controlNotes"
+    ],
+    "control_keys": [
+      "extension",
+      "shiftButtons",
+      "controlNotes"
     ],
     "live_input": [
       "live_input"
@@ -242,13 +248,18 @@
       "kitControls"
     ],
     "amp_envelope": [
-      "ampEnvelope"
+      "ampEnvelope",
+      "trackEnvelope"
+    ],
+    "track_envelope": [
+      "trackEnvelope"
     ],
     "players": [
       "player",
       "controlUpdates",
       "lifecycle",
-      "saveShift"
+      "saveShift",
+      "shiftButtons"
     ],
     "track_instrument": [
       "trackInstrument"
@@ -257,6 +268,36 @@
       "controlUpdates",
       "lifecycle",
       "saveShift"
+    ],
+    "player_buttons": [
+      "shiftButtons"
+    ],
+    "player_project": [
+      "projectState"
+    ],
+    "player_loops": [
+      "patternLoop"
+    ],
+    "player_global": [
+      "globalState"
+    ],
+    "player_source": [
+      "noteSource"
+    ],
+    "tone_pitch": [
+      "tonePitch"
+    ],
+    "tone_voices": [
+      "tonePitch"
+    ],
+    "kit_tone": [
+      "kitTonePitch"
+    ],
+    "step_pass": [
+      "padMix",
+      "drumline_page",
+      "synthShift",
+      "patternLoop"
     ],
     "octaves": [
       "sample",
@@ -329,8 +370,17 @@
     "output_slack": [
       "output_slack"
     ],
-    "boot_log_fix": [
-      "boot_log_fix"
+    "late_blocks": [
+      "lateBlocks"
+    ],
+    "aux_brain": [
+      "aux_brain"
+    ],
+    "pattern_cc": [
+      "pattern_cc"
+    ],
+    "pattern_notes": [
+      "pattern_notes"
     ],
     "load_governor": [
       "load_governor"
@@ -373,6 +423,12 @@
     ],
     "fast_memory": [
       "fast_memory"
+    ],
+    "l2_data": [
+      "l2_data"
+    ],
+    "bend_keys": [
+      "bend_keys"
     ]
   },
   "patches": [
@@ -1401,7 +1457,7 @@
       "file_offset": "0x5ca04",
       "length": 28,
       "before": "5e2f70726f6a656374732f776f726b73706163655c2e787924000000",
-      "after": "5e2f70726f6a656374732f776f726b73706163655c2e6f3f78792400"
+      "after": "5e2f70726f6a656374732f776f726b73706163652e2a787924000000"
     },
     {
       "kind": "text",
@@ -1899,13 +1955,35 @@
     },
     {
       "kind": "hook",
-      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope kit's adapter reads the voice's note-off",
+      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope or trackEnvelope kit's adapter reads the voice's note-off",
       "address": "0x8d51b38a",
       "file_offset": "0x1525e6",
       "length": 4,
       "before": "ffe3e797",
       "symbol": "sdk_drum_envelope_setup",
       "service": "amp_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Instrument controller's M2 page choice, its drum test: a trackEnvelope kit gets the synth ADSR page (0x18)",
+      "address": "0x8c0b127c",
+      "file_offset": "0xe84b8",
+      "length": 8,
+      "before": "00de5b8df0790000",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Envelope page frame's drum test: a trackEnvelope kit's page draws a synth's tabs",
+      "address": "0x8d529384",
+      "file_offset": "0x1605e0",
+      "length": 4,
+      "before": "04e33673",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
       "call": true
     },
     {
@@ -2257,7 +2335,11 @@
       "before": "ffe3eafd00da0208783c0000",
       "symbol": "sdk_extensions_key_queue",
       "call": true,
-      "service": "extensions",
+      "service": "control_keys",
+      "symbols": {
+        "player_buttons": "sdk_buttons_key_queue",
+        "extensions": "sdk_extensions_key_queue"
+      },
       "events": [
         "queued_control"
       ]
@@ -2502,6 +2584,26 @@
     },
     {
       "kind": "hook",
+      "address": "0x8c0a5944",
+      "file_offset": "0xdcb80",
+      "length": 8,
+      "before": "00de588db0f50000",
+      "symbol": "sdk_sample_slice_octave",
+      "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "address": "0x8c0a5950",
+      "file_offset": "0xdcb8c",
+      "length": 8,
+      "before": "00de4d8d986c0000",
+      "symbol": "sdk_sample_slice_key",
+      "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8c0a5e34",
       "file_offset": "0xdd070",
       "length": 8,
@@ -2626,6 +2728,28 @@
     },
     {
       "kind": "hook",
+      "name": "Player menu: each catalog default word stored after a player is chosen",
+      "address": "0x8c0af380",
+      "file_offset": "0xe65bc",
+      "length": 8,
+      "before": "00de588d74640000",
+      "symbol": "sdk_life_menu_parameter",
+      "call": true,
+      "service": "player_lifecycle"
+    },
+    {
+      "kind": "hook",
+      "name": "Active project publication: SDK players rebuilt for the new project",
+      "address": "0x8d598aaa",
+      "file_offset": "0x1cfd06",
+      "length": 4,
+      "before": "ffe3b35b",
+      "symbol": "sdk_life_project",
+      "call": true,
+      "service": "player_lifecycle"
+    },
+    {
+      "kind": "hook",
       "address": "0x8c084e14",
       "file_offset": "0xbc050",
       "length": 8,
@@ -2703,6 +2827,193 @@
       "symbol": "sdk_dsp_block_audio",
       "call": true,
       "service": "output_slack"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the audio task's wait for the next block boundary (the semaphore take 8c03e6f4), after each block",
+      "address": "0x8d4d247e",
+      "file_offset": "0x1096da",
+      "length": 8,
+      "before": "00de038cf4e60000",
+      "symbol": "sdk_late_wait",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the governor's budget cut, its kill of every voice over the budget (8d51cf3c)",
+      "address": "0x8d51e5b2",
+      "file_offset": "0x15580e",
+      "length": 4,
+      "before": "ffe3c5f4",
+      "symbol": "sdk_late_cut",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the governor's heavy-block tail kill (8d51e3fc)",
+      "address": "0x8d51e5d2",
+      "file_offset": "0x15582e",
+      "length": 4,
+      "before": "ffe315ff",
+      "symbol": "sdk_late_tails",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the stage report's send (11a00ec0), then the counts' frame",
+      "address": "0x8c0c7b80",
+      "file_offset": "0xfedbc",
+      "length": 8,
+      "before": "00dea011c00e0000",
+      "symbol": "sdk_late_send",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: a stage report subscription (command 0x93) taking effect; page bit 7 resets the counts",
+      "address": "0x8d5aee38",
+      "file_offset": "0x1e6090",
+      "length": 4,
+      "before": "ffe310fd",
+      "symbol": "sdk_late_subscribe",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Note start on the MIDI and CV aux tracks: its pitch through stock's Brain, before the project transpose",
+      "address": "0x8d595a3c",
+      "file_offset": "0x1ccc98",
+      "length": 4,
+      "before": "b1e46500",
+      "symbol": "sdk_aux_brain_start_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Note release on the MIDI and CV aux tracks: the pitch its start sent",
+      "address": "0x8d59554c",
+      "file_offset": "0x1cc7a8",
+      "length": 4,
+      "before": "b1e44900",
+      "symbol": "sdk_aux_brain_release_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Retrigger's cut of a held MIDI or CV aux note: the pitch its start sent",
+      "address": "0x8d59285e",
+      "file_offset": "0x1c9aba",
+      "length": 4,
+      "before": "b1e43500",
+      "symbol": "sdk_aux_brain_cut_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "A control change arrives: CC 108 to 123 queue a pattern launch",
+      "address": "0x8d58e712",
+      "file_offset": "0x1c596e",
+      "length": 8,
+      "before": "7a600998d1548998",
+      "symbol": "sdk_pattern_cc_control_change_hook",
+      "call": true,
+      "service": "pattern_cc"
+    },
+    {
+      "kind": "hook",
+      "name": "The controller update: paste a queued pattern launch",
+      "address": "0x8d5986c0",
+      "file_offset": "0x1cf91c",
+      "length": 8,
+      "before": "28323830866f4f32",
+      "symbol": "sdk_pattern_cc_controller_update_hook",
+      "call": true,
+      "service": "pattern_cc"
+    },
+    {
+      "kind": "hook",
+      "name": "A Launchpad pad note: launch its track's pattern and silence the note",
+      "address": "0x8d58e4b6",
+      "file_offset": "0x1c5712",
+      "length": 8,
+      "before": "81e411000ac63902",
+      "symbol": "sdk_pattern_notes_note_on_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "A MIDI note release arrives: Keys mode maps the pad note back on the selected track",
+      "address": "0x8d58e452",
+      "file_offset": "0x1c56ae",
+      "length": 4,
+      "before": "ffe354ff",
+      "symbol": "sdk_pattern_notes_note_off_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "A control change arrives: the Launchpad arrows select patterns 9 to 16 or 1 to 8",
+      "address": "0x8d58ec90",
+      "file_offset": "0x1c5eec",
+      "length": 4,
+      "before": "ffe33cfd",
+      "symbol": "sdk_pattern_notes_control_change_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "Probe only: log every incoming MIDI message before the note handlers",
+      "address": "0x8d579cfe",
+      "file_offset": "0x1b0f5a",
+      "length": 4,
+      "before": "1832866f",
+      "symbol": "sdk_pattern_notes_midi_in_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "USB-MIDI bulk IN: log probe packets and drop cable 1 duplicates",
+      "address": "0x8c06a5a0",
+      "file_offset": "0xa17dc",
+      "length": 8,
+      "before": "00e80000c3041832",
+      "symbol": "sdk_pattern_notes_usb_midi_hook",
+      "call": false,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "Brain note map on note start: drum-track sample notes stay chromatic",
+      "address": "0x8d595c26",
+      "file_offset": "0x1cce82",
+      "length": 4,
+      "before": "ffe315b3",
+      "symbol": "sdk_pattern_notes_brain_start_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "Brain held-note remap: drum-track sample notes stay chromatic",
+      "address": "0x8d58c4fc",
+      "file_offset": "0x1c3758",
+      "length": 4,
+      "before": "ffe3aafe",
+      "symbol": "sdk_pattern_notes_brain_remap_hook",
+      "call": true,
+      "service": "pattern_notes"
     },
     {
       "kind": "hook",
@@ -2831,14 +3142,18 @@
     },
     {
       "kind": "hook",
-      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied",
+      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied and each new pass through the pattern",
       "address": "0x8d5939aa",
       "file_offset": "0x1cac06",
       "length": 4,
       "before": "ffe38bfe",
       "symbol": "sdk_lock_step",
       "call": true,
-      "service": "drum_locks"
+      "service": "step_pass",
+      "symbols": {
+        "drum_locks": "sdk_lock_step",
+        "player_loops": "sdk_loop_step"
+      }
     },
     {
       "kind": "hook",
@@ -2897,13 +3212,12 @@
     },
     {
       "kind": "limit",
-      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte; boot_log_fix)",
+      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte): every build, against the boot crash in the bridge (docs/abi-1.2.1.md)",
       "address": "0x8400ea65",
       "file_offset": "0x1d759",
       "length": 1,
       "before": "01",
-      "after": "00",
-      "service": "boot_log_fix"
+      "after": "00"
     },
     {
       "kind": "limit",
@@ -3178,6 +3492,72 @@
       "before": "0000040485000400",
       "after": "000004089d100400",
       "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: DDR 0x80000000-0x8FFFFFFF as one 256 MB page, same attributes (was four 64 MB pages)",
+      "address": "0x840af338",
+      "file_offset": "0x5d894",
+      "length": 8,
+      "before": "000000809d100800",
+      "after": "000000809d100900",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: L2 0x08080000-0x080BFFFF, 256 KB, write-back L1 (a freed entry)",
+      "address": "0x840af340",
+      "file_offset": "0x5d89c",
+      "length": 8,
+      "before": "000000849d100800",
+      "after": "000008089d100400",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: L2 0x080C0000-0x080FFFFF, 256 KB, write-back L1 (a freed entry)",
+      "address": "0x840af348",
+      "file_offset": "0x5d8a4",
+      "length": 8,
+      "before": "000000889d100800",
+      "after": "00000c089d100400",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: stock entry 0x70000000 (4 KB), one place up",
+      "address": "0x840af350",
+      "file_offset": "0x5d8ac",
+      "length": 8,
+      "before": "0000008c9d100800",
+      "after": "000000709d000100",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: stock entry 0x38000000 (4 KB), one place up",
+      "address": "0x840af358",
+      "file_offset": "0x5d8b4",
+      "length": 8,
+      "before": "000000709d000100",
+      "after": "000000389d000100",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: end marker, one place up (14 entries; cplb_init clears all 16 first)",
+      "address": "0x840af360",
+      "file_offset": "0x5d8bc",
+      "length": 8,
+      "before": "000000389d000100",
+      "after": "ffffffff00000000",
+      "service": "l2_data",
       "build": true
     },
     {
@@ -5324,6 +5704,96 @@
       "after": "00da9011fc7a0000",
       "move": "engine_state",
       "service": "fast_memory"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d595b6e",
+      "file_offset": "0x1ccdca",
+      "length": 4,
+      "before": "ffe33949",
+      "symbol": "sdk_player_source_call",
+      "call": true,
+      "service": "player_source"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d57d6c8",
+      "file_offset": "0x1b4924",
+      "length": 4,
+      "before": "00e338c0",
+      "symbol": "sdk_tone_start_hook",
+      "call": true,
+      "service": "tone_pitch"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d5b1298",
+      "file_offset": "0x1e84f0",
+      "length": 8,
+      "before": "04cc0040b5ad0000",
+      "symbol": "sdk_tone_receive_hook",
+      "call": false,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d50e954",
+      "file_offset": "0x145bb0",
+      "length": 4,
+      "before": "00e3387a",
+      "symbol": "sdk_tone_note_on",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51abf6",
+      "file_offset": "0x151e52",
+      "length": 4,
+      "before": "ffe36efd",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51ac7e",
+      "file_offset": "0x151eda",
+      "length": 4,
+      "before": "ffe32afd",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51acf4",
+      "file_offset": "0x151f50",
+      "length": 4,
+      "before": "ffe3effc",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51adf2",
+      "file_offset": "0x15204e",
+      "length": 4,
+      "before": "ffe33ffe",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51aed6",
+      "file_offset": "0x152132",
+      "length": 4,
+      "before": "ffe3cdfd",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_voices"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

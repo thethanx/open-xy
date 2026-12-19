@@ -35,7 +35,7 @@ Three layers, kept apart:
 
 | Stage | Happens when | Event |
 | --- | --- | --- |
-| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, but without the note) |
+| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, optionally with note details) |
 | Sequencer | A pattern step plays | Not exposed |
 | Track | Live and sequenced notes reach a track, before its instrument | Not exposed |
 | Voice | The instrument starts a voice | A machine's voice callbacks |
@@ -72,7 +72,7 @@ filters to that track for it.
 | Kind | What | Here |
 | --- | --- | --- |
 | Events | Something happened | The `Hooks` callbacks |
-| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input` |
+| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input`, `MotionActions::launch_pattern` |
 | Surfaces | Add to the screen | None for extensions yet: menu rows, pages, overlays |
 | Saved state | Data kept with a project | None for extensions yet |
 
@@ -90,11 +90,11 @@ only for the callback. The SDK does not sandbox native code.
 
 | Event | Delivers | Sites |
 | --- | --- | --- |
-| `context` | Project, pattern, selected track, length, scale, quantization and play state, and whether its pattern is `editable` and its live notes `recordable` (not while the recorder is in a step or sample workflow); before every other event | Controller update, Stop |
+| `context` | Project, pattern, selected track, length, scale, quantization and play state, and whether its pattern is `editable` and its live notes `recordable` (not while the recorder is in a step or sample workflow). Also the live `grid`: the current scene's pattern per track, each track's pattern count and which patterns hold notes. Also `transport`: advisory tempo, 96-per-quarter ticks and play state. Before every other event | Controller update, Stop |
 | `recordable_note_on` | A live onset stock accepted for recording, on the selected recordable instrument track, while playing; with stock's pickup position and collision radius | Live onset, accepted-note bookkeeping |
 | `selected_note_off` | A live release on the selected track, playing or not; may have no preceding onset | Live release |
 | `recording_tick` | The selected track's scaled Q8 recording time, while playing and recordable; a discontinuity asks the subscriber to discard timing | Recorder tick |
-| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures | Live onset |
+| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures. A detailed subscriber receives track, integer note number, velocity and press/release, including while stopped | Live onset and release |
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
@@ -104,6 +104,14 @@ scale 1 has 480 ticks per step. Stock's pickup gives negative positions near
 pattern zero. Quantization belongs to stock playback; subscribers must not
 invent a second grid conversion. Sequenced notes and step entry are not live
 onsets.
+
+`with_input_activity` accepts either the existing `void()` callback or
+`void(const InputActivity&)`. The detailed form reports the note identifier
+passed into the stock live-input path; release velocity is zero. It does not
+read a pitch-wheel value or report the sounding frequency, and does not promise
+that an earlier stock input stage has not transformed the note. It observes
+input even when stock later rejects it. It cannot suppress or reroute the note.
+Passing `nullptr` clears both input-activity callbacks.
 
 ## USB host drivers
 
@@ -146,7 +154,32 @@ microseconds, and a validity flag. Motion alone selects no audio processor or
 monitor hooks. A motion observer can ignore the monitor status and actions.
 An extension that declares the exclusive `monitor_input` action can supply
 its monitor text as the second member of `MotionHooks`. The motion action table
-has no note-edit or popup actions.
+has no note-edit or popup actions. Its other action is `launch_pattern`.
+
+### Pattern launch
+
+`launch_pattern` declares `event: "motion"` and is not exclusive. It lets a
+motion extension launch an existing pattern like a session clip:
+
+```cpp
+bool ok = actions.launch_pattern(context, track, pattern);
+```
+
+It follows the same rules as the MIDI CC pattern grid:
+
+- The track must hold the pattern. The action refuses a pattern at or past
+  `Context::grid.counts[track]`; it never creates a pattern.
+- The launch changes the current scene's pattern on that track. The screen does
+  not move and transport does not stop or restart. Stock's paste releases the
+  old notes and plays the new pattern from the current clock position.
+- The project must be loaded, and the context must still be current. Calls
+  outside a motion callback, or with an old `Context`, return false.
+- A pattern already assigned to the track returns true and changes nothing.
+
+The SDK does not schedule launches. Extensions read `Context::transport`:
+`ticks96` advances 96 per quarter note while `playing`, so one 4/4 bar is 384
+ticks. Wait for the next bar line, or launch at once while stopped. The action
+calls stock's pattern paste, then refreshes and publishes that one track.
 
 ## Claims and actions
 
@@ -297,8 +330,9 @@ A build's collection lists its extensions after its machines; that order is the
 callback order. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
-`extensions` service: a build with no extension selected links none of the
-runtime and leaves every one of its stock call sites unchanged.
+`extensions` service: a build with no extension selected and no track-control
+machine subscribing to input notes links none of the runtime and leaves every
+one of its stock call sites unchanged.
 
 ## Settings extensions
 
@@ -318,8 +352,10 @@ runtime out. An extension with code may declare capabilities too.
 
 A capability may have one whole-number **setting** (a label, unit, range and
 default in the registry). An extension chooses its value with
-`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows a
-slider for it beside the extension's description and writes the chosen value.
+`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows no
+slider for it and writes the extension's own value (`sdk.py settings apply --set`
+can change it in an image). Only `release_floor` has a setting; a build capability
+has none (a value given for one is ignored with a warning).
 Each value has its own reviewed bytes in the profile edit's `choices`, so the
 builder reads a setting back from an image exactly. Two extensions in one build
 may not declare the same capability that has a setting, whether or not they write a
@@ -330,9 +366,13 @@ value (one without a value chooses the default); a capability without a setting,
 | --- | --- | --- |
 | `long_samples` | | A file loads up to 1,048,575 frames (2^20 - 1, 23.78 s at 44.1 kHz), the most a stock sample object holds, instead of stock's 882,000 (20 s). Recording still stops at 20 s. |
 | `release_floor` | Idle threshold, -66..-20 dB (default -48) | A released note stops, and frees its voice, once its amplitude envelope falls below the threshold, fading over one block; stock stops at -66 dB. The level is the envelope's own, before velocity, filter and track volume. Held notes, stolen-voice fades and drum kits are unchanged; the filter envelope's release stops at the same level. It works on its own. With [`idle`](cpu-capabilities.md#idle) (deprecated, not in `cpu`) the idle cut also stops voices at this threshold. |
-| `hot_code` | Hot code, 0 off or 1 on (default 0) | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with a kit that carries the collection's plan), never `settings apply`. |
+| `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
-| `fast_helpers` | Fast helpers, 0 off or 1 on (default 0) | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): at 1 the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `bend_keys` | | A Shift double tap makes `-` and `+` a momentary pitch bend of the selected track instead of stock's octave and track transpose, and the next double tap gives them back ([Bend keys](#bend-keys)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -347,7 +387,8 @@ by a settings extension naming it, but only when the firmware is built
 the build's; every limit edit of a build capability carries that mark; for
 `fast_memory`, data moves, an edit kind only a build capability has), or,
 for `fast_helpers`,
-it has no edit and its setting chooses which source two SDK units compile from.
+it has no edit and, on, chooses which source two SDK units compile from. A build
+capability has no setting: declared by a selected extension, it is on.
 So it cannot be written into an existing image (`settings apply` refuses it;
 `settings show` reports whether an image was built with it, except for
 `fast_helpers`, which no image site shows). The builder offers every build
@@ -363,6 +404,487 @@ is listed, with what it changes, saves and risks and the firmware versions it ha
 addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
+
+## Aux Brain
+
+The `aux_brain` build capability gives the MIDI aux track and the CV aux track the
+Brain that stock gives the eight instrument tracks. Every note that starts on either
+aux track, a sequenced step, a key, MIDI in or a preview, goes through stock's own Brain
+map before stock's project transpose, as stock's remap of the instrument tracks' notes
+orders them: the Brain's key transposes it, then its chord or scale snaps it. With no
+Brain set, notes pass unchanged. There is no per-track switch: selecting an extension
+that names it turns it on for both aux tracks.
+
+A note keeps the pitch it started with. Its release, and stock's cut of it when the same
+key starts again, send the pitch its start sent, so a chord change while a note is held
+never leaves a MIDI or CV note on; held notes do not follow the new chord, as stock's
+MIDI instrument's do not. The SDK keeps one byte per aux track and source pitch (256
+bytes) for this. If two notes of the same source pitch overlap on one aux track and the
+chord changed between their starts, the first one's release sends the second one's pitch.
+
+A settings extension turns it on:
+
+```json
+{"id": "aux_brain", "name": "Aux Brain",
+ "description": "The Brain also transposes and snaps notes on the MIDI and CV aux tracks.",
+ "claims": [], "actions": [], "capabilities": ["aux_brain"]}
+```
+
+Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
+are not linked. The sites, and why each is where it is, are in
+[the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
+
+## Patterns on MIDI CC
+
+The `pattern_cc` build capability plays a pattern on a track from a MIDI control
+change, so any controller that can send a CC can call any pattern that exists.
+CC 108 plays track 1 and CC 123 plays track 16; the value, 1 to 16, is the
+pattern. The channel does not matter.
+
+A message that names a pattern the track does not hold is ignored. Stock's paste
+would not refuse it: it clamps the value to the last pattern and plays the wrong
+one. Value 0 does nothing, and a pattern that is already playing is not pasted
+again. A launch writes the current scene's pattern choice, exactly as changing a
+scene's patterns on the XY does: the screen does not move, and the change is
+saved with the project. Stock acts on no CC above 107, so a launch changes no
+other setting.
+
+A settings extension turns it on:
+
+```json
+{"id": "pattern_cc", "name": "Patterns on MIDI CC",
+ "description": "CC 108 to 123 play pattern 1 to 16 on track 1 to 16.",
+ "claims": [], "actions": [], "capabilities": ["pattern_cc"]}
+```
+
+Off, its two sites keep stock's bytes and its units (`pattern_cc`,
+`pattern_cc_hooks`) are not linked. The sites, and why each is where it is, are
+in [the firmware contract](abi-1.2.1.md#patterns-on-midi-cc). OS 1.2.1 only.
+
+### Patterns from pad notes
+
+The `pattern_notes` build capability includes the stuck-note probe compiled
+into `pattern_notes.cpp` under `__bfin__` (on the OP-XY): `probe` keeps a
+rolling `user/keys_probe.txt` text log written through stock's file calls
+`8fed0348`/`8fed0780`/`8fed00ae`, flushed on mode/track/transport changes and at
+most once a second while state is active. It logs raw USB-MIDI packets (`kp
+usb`), every parsed MIDI input (`kp midi`, including status/channel), note
+on/off handling (`kp ev on/off`, including output note, returned track, held
+state, and map/table flags), Brain map calls (`kp brain`), and snapshots (`kp
+snap`) with held pads, selected-track gate-map and sounding-table notes, and
+per-track `mapTr`/`tblTr` counts. Snapshots repeat once a second while any
+track has a held pad, a note in the gate map, or an entry in the sounding-note
+table, so a stuck note on a non-selected track still produces fresh snapshots.
+A stuck note shows as a note remaining in `mapTr` or `tblTr` after pads
+release; channel 5 is visible in the `st` status byte (for example `94` or
+`84`). The probe adds a probe-only MIDI-in hook at
+`8d579cfe` and calls `probe::usb_midi` before the cable-1 filter; remove the
+probe block, hook and call before an upstream pull request.
+
+The `pattern_notes` build capability maps a Launchpad Mini MK3 pad note, in
+Programmer mode, to the same launch the `pattern_cc` capability makes from a CC.
+Column c (0 to 7, left to right) is track `bank * 8 + c + 1`. Row r (0 to 7,
+top row first) is pattern r + 1 on page 0 (patterns 1 to 8) and pattern r + 9
+on page 1 (patterns 9 to 16), so the top-left pad of page 0 is track 1,
+pattern 1 and the bottom-right pad is track 8, pattern 8 on bank 0. In CC terms
+a pad acts as CC 108 + track with value `page * 8 + r` (0 to 15). The grid notes
+are 11 to 18 on the bottom row and 81 to 88 on the top row, on channel 1.
+
+The top arrows, channel 1 CC 91 (up), CC 92 (down), CC 93 (left) and CC 94
+(right) with a nonzero value, select the page and track bank in Pattern view:
+up and down select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), and
+left and right select bank 0 (tracks 1 to 8) and bank 1 (tracks 9 to 16). In
+Keys mode Up and Down shift notes by one octave per press; Left and Right do
+nothing. Value 0 is the button release and keeps the page or bank. The page and
+bank start at 0. Session (CC 95) switches on release: releasing it in Pattern
+view opens Performance mode (mode 4), releasing it in Performance returns to
+Pattern view (mode 0), and releasing it in another mode selects Pattern view.
+Holding Session 0.5 s in Pattern view enters the Pattern delete view. The
+Drums/Scene button (CC 96, green when
+active) selects Scene mode (mode 2), Keys (CC 97) selects Keys mode (mode 1)
+and User (CC 98) selects User settings mode (mode 3).
+In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
+selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is track 8.
+In Pattern view the right column is the track column: the top four buttons
+(CC 89, 79, 69, 59) set the active pattern's length to 1 to 4 bars (the top
+button is bar 1), the fifth (CC 49) and sixth (CC 39) are the green FX I and
+light blue FX II send buttons, the seventh (CC 29) is the amber mixer button
+and latches or holds track volume faders with mute pads on the bottom row, and
+the bottom button (CC 19) is purple and is the pattern select hold modifier.
+The active pattern is the last pattern selected or triggered from the pad, or
+else the current pattern of stock's selected track. The top four LEDs always
+show the active pattern's length (off when there is no active pattern), and the
+bar playing now pulses light blue. The fifth and sixth LEDs are green and light
+blue; the mixer button is amber and the bottom pattern select button is purple.
+A pattern selected with pattern select shows its pad purple until a normal
+launch clears the selection. In User
+settings mode the arrows and right column do nothing; Session, Scene, Keys and
+User still change mode. While Launch XY is on, the mode buttons, arrows and
+right-column CCs are consumed instead of reaching stock's control-change
+handler, so CC 19, 29 and 39 do not also change stock track parameters. When
+Launch XY is off, only User (CC 98) is consumed; all other CCs pass through,
+including `pattern_cc` (CC 108 to 123). The selected track is stored and written
+to stock's selected-track byte `840a0534`, so stock's routing and GUI follow it.
+`<opxy/pattern_notes.hpp>` gives an extension `page()`, `set_page(page)`,
+`track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`,
+`selected_track()`, `active_pattern()`, `selected_pattern()`, `held_pattern()`
+(alias of `active_pattern()`), `send_mode()`, `send_fader(track)`,
+`pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
+`pattern_delete_view()`, `key_state(column, row_up)`, `key_states(states)`,
+`settings_poll(now_us)` and `reset()`; the Launchpad extension resets the page, bank and mode to 0 at
+connect, reads all 64 pad states in one pass per frame, and calls `reset()` on
+disconnect (ending any active fader and restoring held temporary faders when
+the same project and generation remain loaded). `settings_poll(now_us)` takes
+the low 32 bits of motion time in microseconds for the 0.5 s hold timers and
+refreshes held temporary faders.
+
+In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
+takes its release path and finds no held note, so the track plays no regular
+MIDI note. Messages that are not channel 1 note-ons in that range pass
+unchanged. A launch follows the `pattern_cc` rules: a pattern the track does not
+hold is ignored, the screen does not move and the transport does not stop. A
+pad at the track's pattern count (the dim white pad just below the last pattern)
+creates the next pattern by copying the last pattern, clearing its notes with
+`notes::clear`, setting its length to the new pattern length setting (1 to 4
+bars), clearing its edited flag bit and raising the count, marks the project
+changed with `8d585ee8`, and queues the new pattern for launch. Holding a used
+pattern pad and pressing an empty pad in the same track (an existing empty
+pattern, or the create pad for the next slot) queues a raw copy of the source
+record into that slot without launching or clearing it; a non-empty target
+launches normally. The physical release of the source pad ends the copy chord.
+
+In Pattern view the right column sets the active pattern's length, sends, mute
+and scene save. Pressing a bar button (bars 1 to 4) queues setting the active
+pattern's length. Holding a bar button and pressing a pattern pad still sets
+that pressed pattern's length instead of launching it. The length is the
+record's first byte in 16th steps (`bars * 16`); bit 3 of byte `+0x14` is
+cleared, the project is marked changed and the track is refreshed and published.
+Holding the amber mixer button turns the grid columns into per-track volume
+faders for the current track bank. Stock's track volume is a linear Q31 gain
+(its CC 7 handler maps 0..127 linearly to 0..0x7fffffff), so rows 1 to 7 are
+seven equal linear steps from near-zero to maximum and the bottom row (row_up
+0) is a mute pad for that column's track. Stock's default volume sits on the
+third row from the top (row_up 5), leaving two rows above it. A tap on the
+mixer button changes no mute. Values are written to stock's track parameter 41
+at fixed `0x86bd027c + 0x4080` with stock's persistent setter
+`8d5acf28(0x86bd027c, ...)`, as stock's CC 7 handler does. Pressing a fader pad
+sets that track's volume; pressing the bottom pad toggles that track's mute
+with `8d5934fc`. `send_mode()` returns `kSendModeVolume` (3)
+and `send_fader(track)` returns the nearest fader row_up 1 to 7 while the mixer
+is held; the bottom row is not returned as a level. Release returns to Pattern
+view and keeps the volumes. A tap on a send or mixer button latches its fader
+page with persistent values; holding one for 0.5 s turns every track column in
+the current bank into a temporary fader and restores all saved live words on
+release. The scene
+flag byte is at `+16+track` (bit `0x02`; stock writes `2` muted and `0`
+unmuted). The capability calls stock's mute setter `8d5934fc`, the same call
+stock's CC 9 handler makes, which writes the flag (`8d585394`) and publishes the
+mute state to the audio side (`8d4dc8d2`). Press the bottom mute pad again to
+unmute. Pressing a playing pad without a modifier does not mute it. Holding the
+fifth (CC 49) or sixth (CC 39) send button turns every track column into an
+8-step temporary send fader (bottom pad off/0%, top pad 100%): pressing a pad
+writes that track's FX I or FX II send word (stock track parameter words 22 and
+23 at fixed `0x86bd027c + 0x4080`) with the live setter
+`8d5acea8(0x86bd027c, ...)`, which publishes without changing the stored base
+word. Pressing a send button saves all 16 tracks' live words and their target
+levels. Every controller update while held (`settings_poll`) reapplies a target
+whose live word stock's per-bar reload reset, so the level stays across bar
+boundaries. Releasing the send button restores the 16 saved live words with
+`8d5acea8`; changing mode, turning Launch XY off or changing project ends the
+fader. A changed project pointer (`840a0524`) or generation (`840a0538`) skips
+the restore, and stored project data is never changed by the send fader.
+
+The purple bottom button (CC 19) is the pattern select hold modifier and closes
+a latched fader page. Holding Session for 0.5 s in Pattern view enters the
+Pattern delete view (`pattern_delete_view()` returns 1): existing patterns
+with notes turn bright red, existing empty patterns amber, and missing/create
+pads dark; right-column controls do nothing. Tapping a pattern pad queues
+deleting that pattern. Stock's pattern records after it shift down one slot,
+the track's count drops, the freed record is cleared, and scene pattern bytes
+are remapped with `pattern_cc::pattern_after_delete`; deleting the last
+remaining pattern empties it instead of leaving count 0. Deleting clears the
+active/selected pattern cache. Releasing Session keeps the delete view;
+pressing Session again leaves it without switching mode, and another mode
+button leaves it too. Holding Scene (CC 96) and tapping an empty scene pad
+saves the live 33-byte scene record there; holding Scene and tapping Session
+saves it to the lowest free scene slot. Releasing Scene after a save returns
+to Pattern view. The screen and transport do not move.
+`Context::grid.muted[track]` is 1 while the track is muted in the current
+scene. A mute applies to the whole track: a pattern change keeps it muted, and
+only the mute control toggles it. On a muted track the whole grid column is red,
+including empty, missing and create pads (a queued or playing pad pulses red).
+
+In Scene mode all 64 pads are scenes 1 to 64 and a pad press queues that scene
+through `pattern_cc`, which applies the scene launch quantization and calls
+stock's scene select path from its CC 85 handler: `8d5857ac(scene, 0)`,
+`8d597ad0(controller, scene, 0)`, `8d55adf0()` and `8d584284()`. Scene order is
+descending by default: scene 1 at the top-left, left to right across rows, to
+scene 64 at the bottom-right. A User setting switches to ascending: scene 1 at
+the bottom-left and scene 64 at the top-right. Holding Scene for 0.5 s while
+already in Scene mode enters the delete view: every written scene pad shows the
+delete bit and the extension turns it red and pulsing. A pad press in the
+delete view clears that scene's used byte `+0x20` and marks the project
+changed. Pressing Scene again leaves the delete view; changing to another mode
+such as Keys also leaves it. `key_state` in Scene mode returns 0 for an unused
+scene, and for a used scene sets bit 0, bit 16 for the current scene, bit 17
+for a used or saved scene and bit 23 (`kLedSceneDelete`) in the delete view.
+A queued scene sets bit 27 (`kLedSceneQueued`), even when unused, so its pad
+pulses in the extension. Only used scenes are lit otherwise; an unused current
+scene stays dark. The Scene button is green when active; arrows and the right
+column are dark in Scene mode.
+
+In Keys mode a grid note is mapped to an isomorphic key note and passed to
+stock's live note path on the selected track; the release hook maps the release
+back to the same MIDI note. If another pad maps to the same pitch on a track
+while the note is sounding, its press is suppressed and it does not own the
+note: the release of the pad that started the note always releases the stock
+note, even if the suppressed pad's release is missing, and the suppressed
+pad's own release is a no-op. Duplicate press and release messages, suppressed
+releases and releases that started no stock note go through stock's release
+path on a pitch that is not active, not held and not in stock's sounding-note
+table; each pad keeps its own pending-suppression marker so overlapping
+messages cannot consume another pad's suppression. The root starts in the bottom-left pad at MIDI 48 +
+root pitch class and the arrows shift the selected track's octave by 12
+semitones per press (clamped to MIDI 0 to 127 and octave limits -4 to +6).
+Each track keeps its own octave; track 3 starts one octave down and the others
+start at 0. Chromatic moves one semitone right and five semitones up each row;
+`major` and `minor` move one scale degree right and three scale degrees up, so
+each row starts on the 4th scale degree above the root. The root setting is C to B. The scale setting is
+`chromatic` or one of the seven Brain mode names (`major`, `dorian`,
+`phrygian`, `lydian`, `mixolydian`, `minor`, `locrian`). `Brain` is one separate
+setting that replaces both root and scale. When it is on, both follow stock's
+resolved Brain triple (`860bf520`, selecting the +0x0c, +0x40 or +0x74 triple
+by the bytes at +0 and +8, the same choice as stock's getter `8d58b324`): the
+words are the parent scale root, the song key and the parent family (0 major,
+1 minor). Stock's Brain note set is the parent root plus that family's seven
+pitch classes (major mask `0xab5`, minor-family mask `0xb35`, as at
+`840aa1f8` and `8d5ab190`); the key word chooses the mode (`major`, `dorian`,
+`phrygian`, `lydian`, `mixolydian`, `minor`, `locrian` as at `8d5aafcc` and
+`8d5aaeb8`). Keys mode uses those exact seven pitch classes and the same
+isomorphic scale-degree layout as its major/minor modes, so every Keys pad
+plays the same notes as stock's Brain. Selecting a root key or scale pad turns
+Brain off and uses the manual root and scale. If the triple is unavailable
+(parent or key -1/out of range, or the key outside the parent scale), the saved
+root note is kept and only that root pitch class is lit; every other pad is
+marked out of scale and stays dark. On a drum track (stock's drum predicate
+`8d5b79f0` is true for the selected track's engine from `track_engine`; engine
+3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
+6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
+6-column by 2-row group for the first 12 percussion punch-in FX (MIDI notes 53
+to 64 on the punch-in FX track, track 9). Drum keys whose pad record has no
+sample (no record or a zero frame count) are dark and silent. The old column-8
+volume slider is removed. The bottom-right pad (column 8, row_up 0) is the red
+mute modifier (`kLedDrumMute`): hold it and tap a drum pad to save that pad's
+level byte (`+0x1d`, whole dB), set it to off/muted `-30 dB`, mark the project
+changed (`8d585ee8`) and publish the key (`8d4d5f18`) as stock's per-key editor
+does; hold it and tap a muted pad to restore its saved level (0 dB if none was
+saved, or the previous level from before the first mute). A muted drum pad is
+silenced in note-on and stays silent until restored. The drum page also carries
+hybrid pattern bars (column 8 top four pads, setting the active pattern's
+length) and arpeggiator controls (column 7 top pad toggle with rows below as
+options 1 to 3). All other grid cells on a drum track are
+dark and play nothing. While Launch XY is on, the two stock Brain note map
+calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
+the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
+are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
+bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
+muted drum pad, bit 6 (`kLedDrumMute`) the drum page's red mute modifier pad
+(bit 7 unused), bit 8 a note sounding on the selected track (from stock's note gate map, set by
+sequenced and live note starts and cleared on note-off), bit 15 a chromatic-
+mode note outside the stock Brain scale (shown off), bit 24
+(`kLedPitchBendUp`) and bit 25 (`kLedPitchBendDown`) on the hybrid pitch bend
+pads, bit 26 (`kLedPatternBar`, bit 2 marks the playing bar), bit 27
+(`kLedSceneQueued`), bit 28 (`kLedPerformancePercussion` for the drum group),
+bit 29 (`kLedNewPatternLength`, bars - 1 in bits 1..2), bit 30 (`kLedArpToggle`,
+bit 1 on) and bit 31 (`kLedArpOption`, bit 1 on), for LED feedback.
+
+On an instrument track, pressing Keys again while already in Keys mode toggles
+the hybrid Keys layout; pressing Keys again returns to the full 8x8 grid.
+Leaving Keys mode clears the hybrid flag, and a drum track keeps its drum
+layout. The hybrid layout uses the same root, scale and octave: columns 0 to 5
+and rows 0 to 5 are the 6x6 isomorphic grid; columns 0 to 5 in the top two
+rows (row_up 6 and 7) are the 12 melodic punch-in FX (MIDI 65 to 76 on the
+punch-in FX track, row by row from the top); column 6 rows 0 and 1 are the
+pitch bend pads (row 0 down, row 1 up), with bit 2 set while held and the
+corresponding role bit 24 or 25 set; column 6 row_up 7 is the arpeggiator
+toggle (`kLedArpToggle`, bit 1 on) and rows 6, 5 and 4 are its three option
+pads for encoder 1 (speed), 2 (pattern) and 3 (range) (`kLedArpOption`, bit 1
+on); column 7 top four pads (row_up 7 down to 4) are the active pattern's bars
+1 to 4 (`kLedPatternBar`, bit 2 marks the playing bar) and pressing one queues
+setting the active pattern's length; column 7 rows 0 to 3 are dark. The old
+hybrid volume slider is removed. Pitch bend follows the +/- key ramp: 600
+cents a second to +/-200 cents (pressure -8191 for down, +8191 for up, 0
+centered), at most one send every 20 ms, held pressure re-sent every 100 ms,
+and a ramp back to 0 on release; a changed track clears the old track at once.
+The arpeggiator toggle calls stock's player type/on setters (`8d5861f0`,
+`8d5860a8`), selects type 2 and rebuilds default arpeggio parameters
+(`8d57f114`, `8d57ef3c`, `8d5863d8`, `8d586474`) when the track player is not
+already an arpeggiator, and option pads cycle the first three parameter words
+with the stock discrete choice buckets. Hybrid punch-in pads use bit 4 and the
+grid notes keep the root, held, active and out-of-scale bits.
+
+### User settings mode
+
+The User button (CC 98) selects mode 3. Its pads show and change Launch XY
+settings without the COM screen or any GUI input hook. Pads are counted from
+the top row down:
+
+- **Root keys**: row 2 (second from the top) has the seven white keys `C D E F G A
+  B` in columns 0 to 6. Row 1 (top) has the black keys in one group of five:
+  `C#` and `D#` in columns 1 and 2, `F#`, `G#` and `A#` in columns 3 to 5, gaps
+  at columns 0 and 6, and `Brain` at column 7. Pressing a key sets the
+  root note and turns Brain off. Pressing `Brain` turns Brain on and replaces
+  both root and scale with the Brain's current root and scale; it shows
+  `key/scale: brain`.
+- **Scales**: row 3 columns 0 to 7 are `chromatic`, then `major`, `dorian`,
+  `phrygian`, `lydian`, `mixolydian`, `minor` and `locrian`. Pressing a scale
+  pad sets the scale and turns Brain off.
+- **Launch quantization**: row 6, column 0 is one button that cycles through
+  `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and `pattern` on each
+  press.
+- **New pattern length**: row 6, column 1 (next to launch quantization) cycles
+  1 to 4 bars (default 1); new patterns created in Pattern view start at this
+  length. It shows `new pattern length: N bars`.
+- **Scene launch quantization**: row 6, column 3 (one-based column 4) cycles
+  through the same choices as launch quantization.
+- **Scene order**: row 6, column 4 (one-based column 5) toggles scene order
+  between descending (purple, default) and ascending (light blue). It shows
+  `scenes: descending` or `scenes: ascending`.
+- **Enable**: bottom-left (row 8, column 0) toggles Launch XY on or off. It is
+  green when on and red when off.
+- Other pads are dark and do nothing.
+
+The selected root is green on the piano keys, the selected scale green, an
+active launch or scene launch quantization button green, and the `Brain` pad
+green when Brain is on. While Brain is on, the root and scale pads are not
+selected. White keys are white, black keys purple, scale pads light blue,
+quantization buttons dim white when off, Brain amber, the enable pad green or
+red, and the scene order pad purple for descending or light blue for ascending.
+`key_state` sets bit 18 (`kLedSceneOrder`) for the scene order pad (bit 1 marks
+ascending), bit 22 (`kLedSceneQuant`) for the scene launch quantization
+button (bit 1 marks active) and bit 29 (`kLedNewPatternLength`) for the new
+pattern length pad (bars - 1 in bits 1..2; green 1 bar, light blue 2, purple 3,
+amber 4).
+
+Each pad press is handled on the MIDI task and queued in order; the extension's
+update callback calls `settings_poll(now_us)` on the controller path, which
+saves the chosen values in `user/launchpad.cfg`, advances the scene delete hold
+timer and shows a stock popup for about 2 seconds: `root note: C`, `scale:
+dorian`, `key/scale: brain`, `launch quantization: 1/8`, `scene launch
+quantize: 1/4`, `new pattern length: 2 bars`, `scenes: descending`, `scenes:
+ascending` or `launch XY: off`. Quick presses apply in order; leaving settings
+mode clears queued actions. The enable pad queues a toggle, applied after
+settings load. The settings are saved in `user/launchpad.cfg` (`OXLP`, version 6;
+version 5 files load with new pattern length 1 bar; version 4 and older files
+load with scene launch quantization `1/32`; version 3 files load with scene
+order descending; version 2 files migrate old Brain root/scale values to the
+Brain setting, and version 1 files are read and migrated to 1/32). Old scale
+values keep their meanings: `chromatic`, `major`, `minor`, then the added
+`dorian`, `phrygian`, `lydian`, `mixolydian` and `locrian`; old Brain value 3 and old
+root value 12 become the Brain setting. Turning Launch XY
+off releases held notes, resets page, bank and per-track Keys octaves (track 3
+starts one octave down again), and keeps User settings mode visible so the
+enable pad can turn it on again. The extension blanks all other modes while
+Launch XY is off, except the User button stays dim white so settings can be
+opened again. The stock COM and System menus are untouched.
+
+A launch follows the selected launch quantization. For a note division (`1/32`
+to `1 bar`) the switch waits for the next boundary of that division in the
+96-per-quarter transport clock, so `1/4` launches on the next quarter note.
+`pattern` waits for the track's current pattern to wrap and play in full
+before the new pattern starts. A launch pressed while stopped starts at once.
+Each track keeps its own queued pattern; pressing another pattern on the same
+track replaces it. `Context::grid.queued[track]` is the queued pattern index
+plus 1, or 0 when none waits. Scene launches follow the separate scene launch
+quantization setting in the same way.
+
+In Pattern view the Launchpad LEDs show a playing or queued pattern with notes
+pulsing in its notes colour (`status 0x92`): light blue on tracks 1 to 8 and
+purple on tracks 9 to 16. A pattern selected with pattern select is purple
+until a normal launch clears the selection. Other patterns with notes are solid
+light blue or purple; empty patterns and patterns the track does not hold are
+dark, except an empty playing pattern which pulses dim white; on a muted track
+the whole grid column is red, including the create pad and missing pads (a
+queued or playing pad pulses red). In Scene mode the used current scene is
+green, other used scenes purple and unused scenes dark; a queued scene pads
+pulses green when current or purple otherwise, and in the delete view every
+written scene is red and pulsing. In Pattern delete view existing patterns with
+notes are red, existing empty patterns amber, and missing/create pads dark.
+In Keys mode root pads are light blue, other notes white, chromatic notes
+outside the stock Brain scale off, drum pads light blue (red when muted, off
+without a sample), the drum page mute modifier pad red, punch-in FX pads amber, hybrid
+pitch bend pads green (pulsing while held), hybrid arp pads green/light blue,
+pattern bar pads white/light blue, and pads outside the grid or MIDI range
+dark. A note actively playing on the selected track turns its keys pad red; on
+a drum track the sounding drum pad flashes white unless it is muted. The active
+mode button is green (including Scene mode) and the other dim white. In Pattern view the active page and bank arrows are
+green and the others dim white. In User settings mode the active mode button is
+green and the other three are dim white. In Keys mode the right column shows
+the selected track green and the other seven dim white; in Pattern view its top
+four length pads show the active pattern's bars 1 to 4 (white, with the playing
+bar pulsing light blue; dark without an active pattern), the fifth and sixth
+send buttons are green and light blue, the seventh is the amber mixer button
+and the pattern select button is purple on the bottom; in Scene mode the right
+column is dark; in User settings mode the right column is dark. In Scene mode,
+unused scenes are dark, the used current scene is green and other used scenes
+are purple. Performance mode shows the bottom-left 4x3 group of 12 percussion
+punch-in FX pads red (`kLedPerformancePercussion`) and the bottom-right 4x3
+group of 12 melodic punch-in FX pads amber, pulsing while held (white while
+sounding); the three rows above
+are the 24 tape-track keys (track 13, MIDI 53 to 76) purple, pulsing while
+held and white while sounding; the top two rows are the FX I/FX II send rows
+for tracks 1 to 8 (lower row 30% green, top row 75% light blue). The Session
+button is amber.
+
+This capability uses the `pattern_cc` queue and controller update, so an
+extension turns on both:
+
+```json
+{"id": "launchpad", "name": "Launchpad session",
+ "description": "Launchpad pads launch tracks' patterns with LED feedback.",
+ "claims": [], "actions": [], "capabilities": ["pattern_cc", "pattern_notes"],
+ "motion": true}
+```
+
+While Launch XY is on, every MIDI input that delivers a channel 1 note-on in the
+grid range is taken, and any channel 1 CC 19 to 98 with a nonzero value changes
+the track, page or mode, not only the Launchpad: a keyboard on channel 1 cannot
+play notes 11 to 88. With Launch XY off, notes and controls behave as stock,
+except that User (CC 98) can still open settings mode to re-enable it. Off, its
+sites keep stock's bytes and its units (`pattern_notes`, `pattern_notes_hooks`)
+are not linked. The sites, and why they are where they are, are in
+[the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).
+OS 1.2.1 only.
+
+## Bend keys
+
+The `bend_keys` build capability gives `-` and `+` a second job: a pitch bend. Tap
+Shift twice, the second release within 200 ms, and bend mode is set; the same double
+tap clears it. A Shift press longer than 250 ms is a hold, not a tap. Each change
+shows stock's popup in the middle of the screen: `+/- pitch bend activated`, then
+`+/- pitch bend deactivated`.
+
+While bend mode is set, a press of `-` or `+` is taken before stock sees it, so it
+changes no octave and transposes no track. A press stays stock's when another control
+or Shift is held, and on stock's tempo page, where the keys change the tempo; so bend
+mode takes no other use of them, and Metronome's own job with them needs no case. A
+held key bends the selected track at 600 cents a second, as far as the track's own
+bend range, and letting go returns it the same way. A keyboard key held down does not
+stop a bend. The latch holds no pitch, so a track left mid-bend is cleared at once.
+
+The bend is stock's. The keys call the entry stock's strip dispatch calls,
+`0x8d5974e0(0x860c6adc, track, pressure, 0)`, so the track's own bend range applies and
+the voices of any engine move. Full deflection is 8191: a value goes out on a change, a
+held one every 100 ms, and 0 on release. A settings extension turns it on:
+
+```json
+{"id": "bend_keys", "name": "Bend keys",
+ "description": "A Shift double tap makes -/+ a momentary pitch bend; the next double tap gives back their stock keys.",
+ "claims": [], "actions": [], "capabilities": ["bend_keys"]}
+```
+
+Off, its two sites keep stock's bytes and its unit (`bend_latch`) is not linked, so `-`
+and `+` keep stock's job. OS 1.2.1 only.
 
 ## Master processor
 

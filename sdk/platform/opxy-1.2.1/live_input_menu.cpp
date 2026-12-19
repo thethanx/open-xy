@@ -71,15 +71,14 @@ u32 row_for(u32 encoder) {
 }
 
 u32 brain_scale() {
-    // The stock Brain M1 renderer selects its manual scale triple or the
-    // resolved triple returned by 8d58b324. Its keyboard uses the first word
-    // as the pitch-class base and the third as the scale family (8d5ab190).
-    constexpr u32 project = 0x840a0524, manual = 0x84eb5584, resolved = 0x860bf520;
+    // Stock's resolved Brain getter 8d58b324 selects a triple from 860bf520
+    // at +0x0c, +0x40 or +0x74 by the flags at +0 and +8. Its keyboard uses
+    // the first word as the root pitch class and the third as the scale
+    // family (0 major, 1 minor; 8d5ab190).
+    constexpr u32 project = 0x840a0524, resolved = 0x860bf520;
     if (!word(project) || word(project + 4)) return 0;
-    const bool follows_brain = byte(manual) || byte(manual + 8);
-    const u32 source = follows_brain
-        ? resolved + (byte(resolved) ? 0x0c : byte(resolved + 8) ? 0x40 : 0x74)
-        : manual + 0x74;
+    const u32 source = resolved +
+        (byte(resolved) ? 0x0c : byte(resolved + 8) ? 0x40 : 0x74);
     const u32 base = word(source), family = word(source + 8);
     if (base >= 12 || family >= 2) return 0;
     return 1 + base + 12 * family;
