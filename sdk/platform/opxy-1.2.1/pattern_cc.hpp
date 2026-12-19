@@ -82,6 +82,19 @@ inline bool request_for(u32 number, u32 value, Request& out) {
 // paste would not refuse it, it would clamp to the last pattern.
 inline bool holds(u32 index, u32 count) { return index < count; }
 
+// A track's saved scene pattern index after deleting one pattern from a track
+// that held `stored` patterns. Patterns after the deleted slot shift down one;
+// a reference to the deleted slot follows the next pattern, or the last
+// remaining pattern when the deleted slot was last. stored 1 keeps the slot.
+inline u32 pattern_after_delete(u32 pattern, u32 deleted, u32 stored) {
+    if (stored <= 1 || deleted >= stored) return pattern;
+    const u32 remaining = stored - 1;
+    if (pattern > deleted && pattern < stored) return pattern - 1;
+    if (pattern == deleted) return deleted < remaining ? deleted : remaining - 1;
+    if (pattern >= stored) return remaining - 1;
+    return pattern;
+}
+
 // Pattern length is stored in steps at the record's first byte, 16 steps per
 // bar. Bars are 1 to 4.
 const u32 kPatternBars = 4, kPatternStepsPerBar = 16;
@@ -142,6 +155,11 @@ void queue_length(u32 track, u32 pattern, u32 bars);
 
 // Queue copying a pattern into an existing empty slot or the next slot.
 void queue_copy(u32 track, u32 source, u32 target);
+
+// Queue deleting a pattern. Later patterns on the track shift down, the count
+// drops by one, and saved scene slots follow the same shift. The last pattern
+// on a track is emptied instead of removed so a track always holds one.
+void queue_delete(u32 track, u32 pattern);
 
 // A control change arrived (MIDI task). Queues a launch and returns at once.
 void control_change(u32 number, u32 value);

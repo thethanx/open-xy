@@ -48,7 +48,7 @@ const char kSettingsPath[] = "user/launchpad.cfg";
 
 // The MIDI task is the only producer of the ring and the controller path the
 // only consumer. Each slot is written fully before the head moves.
-enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength, kOpScene, kOpCopy };
+enum RequestOp { kOpLaunch = 0, kOpCreate, kOpLength, kOpScene, kOpCopy, kOpDelete };
 const u32 kQueueSize = 32;
 struct Queued {
     u8 track, index, playing, quantization;
@@ -258,6 +258,39 @@ bool copy_pattern(u32 project, u32 track, u32 source, u32 target) {
     return true;
 }
 
+// Delete one pattern from a track. With one pattern left, only its notes are
+// cleared. Otherwise later patterns shift down one record, the freed last
+// record is cleared, the count drops, and every scene's pattern byte for the
+// track follows the same shift.
+bool delete_pattern(u32 project, u32 track, u32 pattern, u32 controller) {
+    const u32 stored = count(project, track);
+    if (stored < 1 || stored > kPatterns || pattern >= stored) return false;
+    const u32 base = block(project, track);
+    if (stored == 1) {
+        const u32 record = base + pattern * kPatternBytes;
+        auto& list = *at<notes::Container>(record + kNotesOffset);
+        if (!notes::clear(list)) return false;
+        *at<u8>(record + kEditedFlag) &= static_cast<u8>(~kEditedBit);
+    } else {
+        for (u32 i = pattern; i + 1 < stored; ++i) {
+            const u8* from = at<const u8>(base + (i + 1) * kPatternBytes);
+            u8* to = at<u8>(base + i * kPatternBytes);
+            for (u32 j = 0; j < kPatternBytes; ++j) to[j] = from[j];
+        }
+        u8* freed = at<u8>(base + (stored - 1) * kPatternBytes);
+        for (u32 j = 0; j < kPatternBytes; ++j) freed[j] = 0;
+        *at<u32>(base + kPatterns * kPatternBytes) = stored - 1;
+        for (u32 scene = 0; scene < kScenes; ++scene) {
+            u8* slot = at<u8>(project + kSceneOffset + scene * kSceneBytes + track);
+            *slot = static_cast<u8>(pattern_after_delete(*slot, pattern, stored));
+        }
+    }
+    stock<void()>(kDirty)();
+    stock<void(u32)>(kRefresh)(track);
+    stock<void(u32, u32)>(kPublish)(controller, track);
+    return true;
+}
+
 // Set a pattern's length in bars (16 steps each) and clear its edited bit.
 bool set_pattern_length(u32 project, u32 track, u32 pattern, u32 bars, u32 controller) {
     if (!valid_pattern_bars(bars)) return false;
@@ -329,6 +362,10 @@ void drain(u32 project, u32 controller) {
         }
         if (request.op == kOpCopy) {
             copy_pattern(project, request.track, request.index, request.value);
+            continue;
+        }
+        if (request.op == kOpDelete) {
+            delete_pattern(project, request.track, request.index, controller);
             continue;
         }
         if (request.op == kOpCreate || request.index == kPatterns) {
@@ -621,6 +658,11 @@ void queue_copy(u32 track, u32 source, u32 target) {
         target >= kPatterns || source == target) return;
     enqueue_request(static_cast<u8>(track), static_cast<u8>(source), kOpCopy,
                     static_cast<u8>(target));
+}
+
+void queue_delete(u32 track, u32 pattern) {
+    if (!launch_enabled || track >= kTracks || pattern >= kPatterns) return;
+    enqueue_request(static_cast<u8>(track), static_cast<u8>(pattern), kOpDelete, 0);
 }
 
 void control_change(u32 number, u32 value) {

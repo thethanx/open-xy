@@ -463,6 +463,21 @@ in [the firmware contract](abi-1.2.1.md#patterns-on-midi-cc). OS 1.2.1 only.
 
 ### Patterns from pad notes
 
+The `pattern_notes` build capability includes the stuck-note probe compiled
+into `pattern_notes.cpp` under `__bfin__` (on the OP-XY): `probe` keeps a
+rolling `user/keys_probe.txt` text log written through stock's file calls
+`8fed0348`/`8fed0780`/`8fed00ae`, flushed on mode/track/transport changes and at
+most once a second while state is active. It logs raw USB-MIDI packets (`kp
+usb`), every parsed MIDI input (`kp midi`, including status/channel), note
+on/off handling (`kp ev on/off`, including output note, returned track, held
+state, and map/table flags), Brain map calls (`kp brain`), and snapshots (`kp
+snap`) with held pads, selected-track gate-map and sounding-table notes, and
+per-track `mapTr`/`tblTr` counts. A stuck note shows as a note remaining in
+`mapTr` or `tblTr` after pads release; channel 5 is visible in the `st` status
+byte (for example `94` or `84`). The probe adds a probe-only MIDI-in hook at
+`8d579cfe` and calls `probe::usb_midi` before the cable-1 filter; remove the
+probe block, hook and call before an upstream pull request.
+
 The `pattern_notes` build capability maps a Launchpad Mini MK3 pad note, in
 Programmer mode, to the same launch the `pattern_cc` capability makes from a CC.
 Column c (0 to 7, left to right) is track `bank * 8 + c + 1`. Row r (0 to 7,
@@ -478,9 +493,11 @@ up and down select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), and
 left and right select bank 0 (tracks 1 to 8) and bank 1 (tracks 9 to 16). In
 Keys mode Up and Down shift notes by one octave per press; Left and Right do
 nothing. Value 0 is the button release and keeps the page or bank. The page and
-bank start at 0. Session (CC 95) selects Pattern view (mode 0); pressing Session
-while already in Pattern view opens Performance mode (mode 4), and pressing it
-again returns to Pattern view. The Drums/Scene button (CC 96, green when
+bank start at 0. Session (CC 95) switches on release: releasing it in Pattern
+view opens Performance mode (mode 4), releasing it in Performance returns to
+Pattern view (mode 0), and releasing it in another mode selects Pattern view.
+Holding Session 0.5 s in Pattern view enters the Pattern delete view. The
+Drums/Scene button (CC 96, green when
 active) selects Scene mode (mode 2), Keys (CC 97) selects Keys mode (mode 1)
 and User (CC 98) selects User settings mode (mode 3).
 In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
@@ -510,8 +527,8 @@ to stock's selected-track byte `840a0534`, so stock's routing and GUI follow it.
 `selected_track()`, `active_pattern()`, `selected_pattern()`, `held_pattern()`
 (alias of `active_pattern()`), `send_mode()`, `send_fader(track)`,
 `pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
-`key_state(column, row_up)`, `key_states(states)`, `settings_poll(now_us)` and
-`reset()`; the Launchpad extension resets the page, bank and mode to 0 at
+`pattern_delete_view()`, `key_state(column, row_up)`, `key_states(states)`,
+`settings_poll(now_us)` and `reset()`; the Launchpad extension resets the page, bank and mode to 0 at
 connect, reads all 64 pad states in one pass per frame, and calls `reset()` on
 disconnect (ending any active fader and restoring held temporary faders when
 the same project and generation remain loaded). `settings_poll(now_us)` takes
@@ -575,11 +592,20 @@ fader. A changed project pointer (`840a0524`) or generation (`840a0538`) skips
 the restore, and stored project data is never changed by the send fader.
 
 The purple bottom button (CC 19) is the pattern select hold modifier and closes
-a latched fader page; there is no delete pattern button or function. Holding
-Scene (CC 96) and tapping an empty scene pad saves the live 33-byte scene
-record there; holding Scene and tapping Session saves it to the lowest free
-scene slot. Releasing Scene after a save returns to Pattern view. The screen
-and transport do not move.
+a latched fader page. Holding Session for 0.5 s in Pattern view enters the
+Pattern delete view (`pattern_delete_view()` returns 1): existing patterns
+with notes turn bright red, existing empty patterns amber, and missing/create
+pads dark; right-column controls do nothing. Tapping a pattern pad queues
+deleting that pattern. Stock's pattern records after it shift down one slot,
+the track's count drops, the freed record is cleared, and scene pattern bytes
+are remapped with `pattern_cc::pattern_after_delete`; deleting the last
+remaining pattern empties it instead of leaving count 0. Deleting clears the
+active/selected pattern cache. Releasing Session keeps the delete view;
+pressing Session again leaves it without switching mode, and another mode
+button leaves it too. Holding Scene (CC 96) and tapping an empty scene pad
+saves the live 33-byte scene record there; holding Scene and tapping Session
+saves it to the lowest free scene slot. Releasing Scene after a save returns
+to Pattern view. The screen and transport do not move.
 `Context::grid.muted[track]` is 1 while the track is muted in the current
 scene. A mute applies to the whole track: a pattern change keeps it muted, and
 only the mute control toggles it. On a muted track the whole grid column is red,
@@ -643,25 +669,24 @@ marked out of scale and stays dark. On a drum track (stock's drum predicate
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
 6-column by 2-row group for the first 12 percussion punch-in FX (MIDI notes 53
 to 64 on the punch-in FX track, track 9). Drum keys whose pad record has no
-sample (no record or a zero frame count) are dark and silent. Its rightmost
-column (column 7) is an
-8-step volume slider for held drum pads: counted from the top, row 0 is
-+6 dB, row 3 is the 0 dB default, row 7 is off/muted, and the intermediate rows
-are +4, +2, -4, -8 and -16 dB. Holding one or more drum pads and pressing a
-slider pad sets that level on every held drum pad, writes each stock level byte
-(`+0x1d`, whole dB), marks the project changed (`8d585ee8`) and publishes each
-key (`8d4d5f18`) as stock's per-key editor does; new hits use the level. A
-muted pad is stored at `-30 dB` and its live note-on is silenced, keeping a
-physical-hold flag so holding muted pads and tapping the bottom slider pad
-returns all held pads to 0 dB when all are muted, or mutes all held pads
-otherwise. All other grid cells on a drum track are
+sample (no record or a zero frame count) are dark and silent. The old column-8
+volume slider is removed. The bottom-right pad (column 8, row_up 0) is the red
+mute modifier (`kLedDrumMute`): hold it and tap a drum pad to save that pad's
+level byte (`+0x1d`, whole dB), set it to off/muted `-30 dB`, mark the project
+changed (`8d585ee8`) and publish the key (`8d4d5f18`) as stock's per-key editor
+does; hold it and tap a muted pad to restore its saved level (0 dB if none was
+saved, or the previous level from before the first mute). A muted drum pad is
+silenced in note-on and stays silent until restored. The drum page also carries
+hybrid pattern bars (column 8 top four pads, setting the active pattern's
+length) and arpeggiator controls (column 7 top pad toggle with rows below as
+options 1 to 3). All other grid cells on a drum track are
 dark and play nothing. While Launch XY is on, the two stock Brain note map
 calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
-muted drum pad, bit 6 volume slider pad, bit 7 the current slider position,
-bit 8 a note sounding on the selected track (from stock's note gate map, set by
+muted drum pad, bit 6 (`kLedDrumMute`) the drum page's red mute modifier pad
+(bit 7 unused), bit 8 a note sounding on the selected track (from stock's note gate map, set by
 sequenced and live note starts and cleared on note-off), bit 15 a chromatic-
 mode note outside the stock Brain scale (shown off), bit 24
 (`kLedPitchBendUp`) and bit 25 (`kLedPitchBendDown`) on the hybrid pitch bend
@@ -780,10 +805,11 @@ the whole grid column is red, including the create pad and missing pads (a
 queued or playing pad pulses red). In Scene mode the used current scene is
 green, other used scenes purple and unused scenes dark; a queued scene pads
 pulses green when current or purple otherwise, and in the delete view every
-written scene is red and pulsing. In Keys mode root pads are light blue, other
-notes white, chromatic notes outside the stock Brain scale off, drum pads
-light blue (red when muted, off without a sample), drum volume slider pads dim
-purple with the current position bright purple, punch-in FX pads amber, hybrid
+written scene is red and pulsing. In Pattern delete view existing patterns with
+notes are red, existing empty patterns amber, and missing/create pads dark.
+In Keys mode root pads are light blue, other notes white, chromatic notes
+outside the stock Brain scale off, drum pads light blue (red when muted, off
+without a sample), the drum page mute modifier pad red, punch-in FX pads amber, hybrid
 pitch bend pads green (pulsing while held), hybrid arp pads green/light blue,
 pattern bar pads white/light blue, and pads outside the grid or MIDI range
 dark. A note actively playing on the selected track turns its keys pad red; on

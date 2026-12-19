@@ -1233,13 +1233,14 @@ then sets the track's byte in the live record, calls `8d585b90(record)`, `8d5876
 Stock's MIDI note-on handler `8d58e4a4` receives the message record in R0 and saves it in P0. It first
 calls `8d58e2fa`, loads `R7 = 0x301`, reads the flags at `[P0 + 0x11]` and tests bit 0 (which selects a
 fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 takes its release path
-`8d58e44a`, which finds no held note. The `pattern_notes` capability adds five sites, of eight and four bytes:
+`8d58e44a`, which finds no held note. The `pattern_notes` capability adds these sites, of eight and four bytes:
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
-| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; with a latched fader page a pad sets that track's send or volume (persistent), with a held fader button every track column acts as a temporary fader (live word, restored on release) and the mixer bottom row toggles mute; holding the top four bar buttons sets length, holding the purple CC 19 selects a pattern without launching, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Scene mode it queues scene selection and silences the record; in the delete view a pad deletes that written scene; with Scene held an empty scene pad saves the active scene there. In Performance mode the bottom three rows trigger punch-in FX MIDI 53 to 76 on track 9; the next three rows (row_up 3 to 5) play tape keys MIDI 53 to 76 on track 13 and return track 13; the top two rows (row_up 6 lower at 30%, row_up 7 top at 75%) set tracks 1 to 8's FX I and FX II send words persistently and play no note. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track; Launchpad-held notes keep their pitch through the stock Brain map, and held notes map back on release. In User settings mode it queues a root, scale, Brain, launch quantization, scene launch quantization, enable or scene order action and silences the record |
+| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; with a latched fader page a pad sets that track's send or volume (persistent), with a held fader button every track column acts as a temporary fader (live word, restored on release) and the mixer bottom row toggles mute; in the Pattern delete view a pad queues deleting that pattern; holding the top four bar buttons sets length, holding the purple CC 19 selects a pattern without launching, on the create pad it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Scene mode it queues scene selection and silences the record; in the delete view a pad deletes that written scene; with Scene held an empty scene pad saves the active scene there. In Performance mode the bottom three rows trigger punch-in FX MIDI 53 to 76 on track 9; the next three rows (row_up 3 to 5) play tape keys MIDI 53 to 76 on track 13 and return track 13; the top two rows (row_up 6 lower at 30%, row_up 7 top at 75%) set tracks 1 to 8's FX I and FX II send words persistently and play no note. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path and returns the selected track; Launchpad-held notes keep their pitch through the stock Brain map, and held notes map back on release. On a drum track the bottom-right red pad is a held mute modifier: tapping a drum pad saves its level and sets `+0x1d` to `-30 dB` (publishing via `8d4d5f18`), tapping a muted pad restores its saved level, and muted pads are silenced; the drum page also queues arp controls and active-pattern bar lengths. In User settings mode it queues a root, scale, Brain, launch quantization, scene launch quantization, enable or scene order action and silences the record |
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the selected track. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
-| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) selects Pattern view or opens Performance mode when already in Pattern view, Scene/Drums (CC 96), Keys (CC 97) and User (CC 98) select Scene mode, Keys mode and User settings mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1) in Keys mode; in Pattern view the top four (89, 79, 69, 59) set the active pattern's length to 1 to 4 bars, the fifth (49) and sixth (39) latch or hold the FX I and FX II send faders, the seventh (29) is the amber mixer button and latches or holds volume faders (bottom row mute pads toggle that track's mute), and the purple bottom (19) is the pattern select hold modifier (a press closes a latched fader page; held, a pattern pad selects that pattern without launching); a tap on CC 29 changes no mute; holding Scene 0.5 s in Scene mode enters the delete view, and a Scene press again or another mode leaves it; CC 91/92 select pages in Pattern view or the selected track's Keys octave; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); User still changes mode while Launch XY is off; the mode buttons, arrows and right-column CCs are consumed instead of forwarded to stock (so CC 19, 29 and 39 do not reach stock's parameter path), and every other CC still calls stock's handler including pattern_cc |
+| `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) switches mode on release (Pattern view release opens Performance mode, Performance release returns to Pattern view, other modes release to Pattern view) and holding it 0.5 s in Pattern view enters the Pattern delete view (Pattern presses and releases while in delete view leave it without switching); Scene/Drums (CC 96), Keys (CC 97) and User (CC 98) select Scene mode, Keys mode and User settings mode; right-column CC 19 to 89 select tracks 1 to 8 (89 is track 1) in Keys mode; in Pattern view the top four (89, 79, 69, 59) set the active pattern's length to 1 to 4 bars, the fifth (49) and sixth (39) latch or hold the FX I and FX II send faders, the seventh (29) is the amber mixer button and latches or holds volume faders (bottom row mute pads toggle that track's mute), and the purple bottom (19) is the pattern select hold modifier (a press closes a latched fader page; held, a pattern pad selects that pattern without launching); in Pattern delete view right-column controls are inert; a tap on CC 29 changes no mute; holding Scene 0.5 s in Scene mode enters the delete view, and a Scene press again or another mode leaves it; CC 91/92 select pages in Pattern view or the selected track's Keys octave; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); User still changes mode while Launch XY is off; the mode buttons, arrows and right-column CCs are consumed instead of forwarded to stock (so CC 19, 29 and 39 do not reach stock's parameter path), and every other CC still calls stock's handler including pattern_cc |
+| `8d579cfe` | stock MIDI-in callback `8d579cf8` before the status filter and note handlers | `sdk_pattern_notes_midi_in_hook` (probe only): calls `sdk_pattern_notes_midi_in`, which logs the parsed MIDI message for the stuck-note probe in `user/keys_probe.txt`, then redoes `P3 = R0` and `SP += -0x10` |
 | `8d595c26` | note-start path's call of stock's Brain note map `8d58c250(track, pitch, flags)` (`R0` track, `R1` pitch, `R2` flags) | `sdk_pattern_notes_brain_start_hook`: calls `sdk_pattern_notes_brain_start`, which returns the pitch unchanged when Launch XY is on and the track's engine passes stock's drum predicate `8d5b79f0`; every other note calls stock's `8d58c250` |
 | `8d58c4fc` | per-tick held-note remap's call of stock's Brain note map `8d58c250(track, pitch, flags)` | `sdk_pattern_notes_brain_remap_hook`: as the note-start hook, so held drum sample notes stay chromatic while Launch XY is on |
 
@@ -1252,8 +1253,14 @@ when `+4` is 0), a pattern above the track's count is ignored, a pad at the coun
 pad) queues a create request. The active pattern used by the track column is the last pattern
 triggered from a pad for the loaded project, or else the current pattern on stock's selected track
 when that pattern still exists. Pattern select sets `selected_pattern()` to that pattern and its pad
-shows purple until a normal launch clears the selection. In Pattern view there is no delete
-button or function. A tap on a send or mixer button latches its fader page for every track column
+shows purple until a normal launch clears the selection. Holding Session 0.5 s in Pattern view
+enters the Pattern delete view (`sdk_pattern_notes_pattern_delete_view()` returns 1):
+existing patterns with notes show red, empty existing patterns amber, and a pad press queues
+deleting that pattern. The queue shifts later pattern records down, decrements the count,
+clears the freed record and remaps scene pattern bytes with `pattern_after_delete`; deleting
+the last remaining pattern empties it. Releasing Session keeps delete view; pressing Session
+again leaves it without switching mode, and right-column controls are inert in delete view.
+A tap on a send or mixer button latches its fader page for every track column
 with persistent values (stored setter `8d5acf28`); tapping the same button, another send/mixer
 button or the purple CC 19 closes or switches it. Holding one of those buttons 0.5 s turns every
 track column in the current bank into a temporary fader, changing each track's live word and
@@ -1337,16 +1344,15 @@ top-left 6-column by 2-row group, which maps to the first 12 percussion punch-in
 stock's note handler takes its non-selected path to `8d594278` with track 9, as MIDI channel 10
 does. The release hook returns track 9 for those pads and clears flag bit 0; the per-pad held
 table also records which held notes are punch-in notes, so `release_held_notes` releases them on
-track 9 when the track changes. `key_state` sets bit 4 for a punch-in FX pad. The rightmost
-column (column 7) is an 8-step volume slider for held drum pads: from the top, +6, +4, +2,
-0 (default, fourth pad down), -4, -8, -16 dB and off/muted. Holding one or more drum pads and
-pressing a slider pad sets every held drum pad: writes each key's stock signed level byte at
-`+0x1d` through pad lookup `8d58926c`, marks the project changed (`8d585ee8`) and publishes each
-pad (`8d4d5f18(key)`) as stock's editor does; a muted pad stores -30 dB and its live note-on is
-suppressed while a per-pad hold table keeps the press. The bottom slider pad muting uses the
-group state: if all held pads are muted it returns them all to 0 dB, otherwise it mutes all
-held pads. `key_state` returns bit 5 for a muted drum pad, bit 6 for a slider pad, bit 7 for
-the current slider position and bit 8 when the pad's pitch is held in stock's per-track note
+track 9 when the track changes. `key_state` sets bit 4 for a punch-in FX pad. The old column-8
+volume slider is removed; the bottom-right pad (column 8, row_up 0) is the red mute modifier
+(`kLedDrumMute`, bit 6). Holding it and tapping a drum pad reads that key's stock signed level
+byte at `+0x1d` through pad lookup `8d58926c`, saves it in RAM, writes `-30 dB` (off), marks
+the project changed (`8d585ee8`) and publishes the pad (`8d4d5f18(key)`) as stock's editor
+does; holding it and tapping a muted pad restores the saved level (0 dB if none was saved).
+Muted pads are silenced in note-on. The drum page also maps the hybrid arpeggiator controls in
+column 7 and the active-pattern bar pads in column 8. `key_state` returns bit 5 for a muted
+drum pad, bit 6 for the drum mute modifier pad (bit 7 unused) and bit 8 when the pad's pitch is held in stock's per-track note
 gate map at `86bda258` for the selected track. That map is set on every note start, sequenced
 or live (`8d5b7d54`), and cleared on note-off (`8d5b7d2c`), so Keys mode can turn an actively
 playing pad red and a sounding drum pad white without a new hook or audio-side state. In chromatic
@@ -1374,8 +1380,12 @@ next choice. Hybrid role bits 24/25/26/30/31 (`kLedPitchBendUp`, `kLedPitchBendD
 drum track keeps its drum layout.
 
 The control-change site replaces a four-byte relative call with a relative call to the C++ handler, which
-receives the record pointer in R0. Value 0 is the button release and keeps the mode, page, bank and
-track. Session (95) selects mode 0 or, when already in mode 0, toggles Performance mode 4; Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; pressing Keys while already in Keys mode on an instrument track toggles the hybrid Keys layout (leaving Keys mode or resetting clears it, and a drum track keeps its layout); Scene held 0.5 s in mode 2 toggles the scene delete view; User can
+receives the record pointer in R0. Value 0 otherwise keeps the mode, page, bank and
+track. Session (95) switches on release: releasing in mode 0 opens Performance mode 4,
+releasing in mode 4 returns to mode 0, and releasing in another mode selects mode 0;
+holding Session 0.5 s in mode 0 enters the Pattern delete view (`pattern_delete_view()`),
+and Session press/release while in delete view leaves it without switching mode;
+Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; pressing Keys while already in Keys mode on an instrument track toggles the hybrid Keys layout (leaving Keys mode or resetting clears it, and a drum track keeps its layout); Scene held 0.5 s in mode 2 toggles the scene delete view; User can
 still change mode while Launch XY is off so settings mode can re-enable it. In Keys mode the right column CC 19 to 89
 selects tracks 1 to 8 (89 is track 1), updates the stored selected track and writes stock's
 selected-track byte `840a0534`. In Pattern view the top four right-column buttons (89, 79, 69, 59)
@@ -1383,7 +1393,7 @@ set the active pattern's length to bars 1 to 4; their LEDs always show the activ
 white with the active playing bar pulsing light blue (off when no active pattern exists). The fifth
 (49) and sixth (39) hold the FX I and FX II send faders, the seventh (29) is amber and turns the
 grid columns into volume faders while held (a tap changes no mute), and
-the purple bottom (19) is the pattern select hold modifier (a press closes a latched fader page; held, a pattern pad selects that pattern without launching). Tapping a send or mixer button latches its fader page with persistent values; holding one 0.5 s turns every track column in the current bank into a temporary fader and restores all saved live words on release. Holding Scene (96) and tapping an empty scene saves the active scene there; holding Scene and tapping Session saves it to the next empty scene; releasing Scene after a save returns to Pattern view. In Scene mode, holding Scene 0.5 s enters the delete view where a pad deletes that written scene; pressing Scene again or another mode leaves it. Pressing Session (95) while already in Pattern view opens Performance mode (4) with the 24 punch-in FX in the bottom three rows; pressing Session again returns to Pattern view. CC 91/92 select the page in Pattern view or shift the
+the purple bottom (19) is the pattern select hold modifier (a press closes a latched fader page; held, a pattern pad selects that pattern without launching). In Pattern delete view right-column controls are inert and a pattern pad queues deleting that pattern: later records shift down, the count drops, the freed record is cleared, and scene pattern bytes are remapped with `pattern_after_delete`; deleting the last remaining pattern empties it. Tapping a send or mixer button latches its fader page with persistent values; holding one 0.5 s turns every track column in the current bank into a temporary fader and restores all saved live words on release. Holding Scene (96) and tapping an empty scene saves the active scene there; holding Scene and tapping Session saves it to the next empty scene; releasing Scene after a save returns to Pattern view. In Scene mode, holding Scene 0.5 s enters the delete view where a pad deletes that written scene; pressing Scene again or another mode leaves it. Releasing Session (95) in Pattern view opens Performance mode (4) with the 24 punch-in FX in the bottom three rows; releasing Session again returns to Pattern view. CC 91/92 select the page in Pattern view or shift the
 selected track's Keys octave; CC 93/94 select the Pattern view track bank (0 for tracks 1 to 8, 1
 for tracks 9 to 16) and do nothing in Keys mode or Scene mode. In
 User settings mode the arrows and right-column buttons do nothing. When Launch XY is on, the mode
@@ -1394,7 +1404,7 @@ off, only User (98) is consumed. The page, bank, mode and track
 are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `set_page`,
 `track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track`, `active_pattern`,
 `selected_pattern`, `held_pattern`, `send_mode`, `send_fader`, `pattern_bars`,
-`pattern_playing_bar`, `key_state`, `key_states`, `settings_poll` and `reset`
+`pattern_playing_bar`, `pattern_delete_view`, `key_state`, `key_states`, `settings_poll` and `reset`
 (declared in `<opxy/pattern_notes.hpp>`) for extensions. `key_states` fills all 64
 states in one pass, resolving the track's drum or scale data once instead of once per pad.
 `active_pattern` returns the last triggered pattern, or the selected track's current pattern when

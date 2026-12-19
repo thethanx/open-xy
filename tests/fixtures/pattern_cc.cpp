@@ -101,6 +101,16 @@ int main() {
             "scene order range is wrong");
     require(pc::kSceneDescending == 0 && pc::kSceneAscending == 1,
             "scene order values moved");
+    // Pattern deletion remaps scene references: references before the deleted
+    // slot stay, later ones shift down, the deleted slot follows the next
+    // pattern (or the last remaining one), and a single remaining pattern is
+    // kept.
+    require(pc::pattern_after_delete(0, 1, 3) == 0, "earlier scene ref moved");
+    require(pc::pattern_after_delete(1, 1, 3) == 1, "deleted scene ref did not follow next");
+    require(pc::pattern_after_delete(2, 1, 3) == 1, "later scene ref did not shift");
+    require(pc::pattern_after_delete(4, 1, 3) == 1, "out-of-range scene ref did not follow last");
+    require(pc::pattern_after_delete(2, 2, 3) == 1, "last deleted scene ref did not follow previous");
+    require(pc::pattern_after_delete(0, 0, 1) == 0, "single remaining pattern moved");
     std::printf("ok\n");
     return 0;
 }

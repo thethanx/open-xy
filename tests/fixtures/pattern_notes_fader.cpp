@@ -18,6 +18,7 @@ static bool brain_on = false, empty_pattern = true;
 static u32 pattern_count_value = 16, bars_value = 1, playing_bar_value = 0;
 static u32 copy_calls, last_copy_track, last_copy_source, last_copy_target;
 static u32 length_calls, last_length_track, last_length_pattern, last_length_bars;
+static u32 delete_calls, last_delete_track, last_delete_pattern;
 static u32 create_calls;
 u32 launches;
 void ensure_settings() {}
@@ -50,6 +51,9 @@ void queue_create(u32) { ++create_calls; }
 void queue_length(u32 track, u32 pattern, u32 bars) {
     ++length_calls; last_length_track = track; last_length_pattern = pattern; last_length_bars = bars;
 }
+void queue_delete(u32 track, u32 pattern) {
+    ++delete_calls; last_delete_track = track; last_delete_pattern = pattern;
+}
 void queue_copy(u32 track, u32 source, u32 target) {
     ++copy_calls; last_copy_track = track; last_copy_source = source; last_copy_target = target;
 }
@@ -65,6 +69,8 @@ opxy::u32 sdk_pattern_notes_send_mode() __asm__("sdk_pattern_notes_send_mode");
 opxy::u32 sdk_pattern_notes_send_fader(opxy::u32) __asm__("sdk_pattern_notes_send_fader");
 opxy::u32 sdk_pattern_notes_active_pattern() __asm__("sdk_pattern_notes_active_pattern");
 opxy::u32 sdk_pattern_notes_selected_pattern() __asm__("sdk_pattern_notes_selected_pattern");
+opxy::u32 sdk_pattern_notes_pattern_delete_view()
+    __asm__("sdk_pattern_notes_pattern_delete_view");
 opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_key_state(opxy::u32, opxy::u32)
@@ -93,6 +99,7 @@ u8 note_controller[0x3100];
 u8 brain_resolved[0x100];
 i32 live_word[pattern_cc::kTracks][58], stored_word[pattern_cc::kTracks][58];
 u32 live_sets, stored_sets, mute_sets, passed_cc, dirty_marks, last_stored_index;
+u32 publish_calls, last_publish_note;
 u8 last_on_note, last_on_velocity;
 u32 bend_calls, bend_controller, bend_track, bend_source;
 i32 bend_pressure;
@@ -126,6 +133,7 @@ void stock_mute(u32 controller, u32 track, u32 flags) {
 }
 void stock_cc_pass(const void*) { ++passed_cc; }
 void stock_dirty() { ++dirty_marks; }
+void stock_publish_pad(u32 note) { ++publish_calls; last_publish_note = note; }
 u32 stock_engine(u32) { return engine_id; }
 u32 stock_drum(u32 engine) { return engine == 3u || engine == 4u; }
 void stock_pitch_bend(u32 controller, u32 track, i32 pressure, u32 source) {
@@ -224,6 +232,7 @@ void reset_memory() {
             stored_word[track][index] = live_word[track][index];
         }
     live_sets = stored_sets = mute_sets = passed_cc = dirty_marks = last_stored_index = 0;
+    publish_calls = last_publish_note = 0;
     pattern_cc::launches = 0;
     pattern_cc::queued_scene_count = 0;
     pattern_cc::queued_scene_value = 0;
@@ -239,6 +248,8 @@ void reset_memory() {
     pattern_cc::bars_value = 1;
     pattern_cc::playing_bar_value = 0;
     pattern_cc::copy_calls = pattern_cc::length_calls = pattern_cc::create_calls = 0;
+    pattern_cc::delete_calls = 0;
+    pattern_cc::last_delete_track = pattern_cc::last_delete_pattern = 0;
     pattern_cc::last_copy_track = pattern_cc::last_copy_source = pattern_cc::last_copy_target = 0;
     pattern_cc::last_length_track = pattern_cc::last_length_pattern = pattern_cc::last_length_bars = 0;
     for (u32 track = 0; track < 16; ++track) {
@@ -282,6 +293,7 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d5934fc) return reinterpret_cast<Address>(&stock_mute);
     if (address == 0x8d58e708) return reinterpret_cast<Address>(&stock_cc_pass);
     if (address == 0x8d585ee8) return reinterpret_cast<Address>(&stock_dirty);
+    if (address == 0x8d4d5f18) return reinterpret_cast<Address>(&stock_publish_pad);
     if (address == 0x8d58781c) return reinterpret_cast<Address>(&stock_engine);
     if (address == 0x8d5b79f0) return reinterpret_cast<Address>(&stock_drum);
     if (address == 0x8d5974e0) return reinterpret_cast<Address>(&stock_pitch_bend);
@@ -506,13 +518,15 @@ int main() {
     require(pad(71) == 0 && last_on_velocity == 0);
     require(pattern_cc::copy_calls == 0 && pattern_cc::launches == 2);
 
-    // Pressing Session while already in Pattern view opens Performance mode;
-    // the bottom three rows hold the 24 punch-in FX and pressing one triggers
-    // it on track 9. Pressing Session again returns to Pattern view.
+    // Pressing Session while already in Pattern view switches to Performance
+    // mode on release; the bottom three rows hold the 24 punch-in FX and
+    // pressing one triggers it on track 9. Releasing Session again returns to
+    // Pattern view.
     reset_memory();
     cc(pn::kSession, 127);
-    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePerformance);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
     cc(pn::kSession, 0);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePerformance);
     require(sdk_pattern_notes_key_state(0, 2) ==
             (1u | 16u | opxy::pattern_notes::kLedPerformancePercussion));
     require(sdk_pattern_notes_key_state(3, 2) ==
@@ -554,8 +568,94 @@ int main() {
             stored_word[7][23] == 0x60000000);
     require(stored_sets == 4);
     cc(pn::kSession, 127);
-    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePerformance);
     cc(pn::kSession, 0);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+
+    // Pattern delete view: holding Session 0.5 s in Pattern view enters it;
+    // right-column controls are inert and tapping a pattern pad queues that
+    // pattern for deletion. Releasing Session keeps delete view; pressing
+    // Session again leaves it without switching mode.
+    reset_memory();
+    cc(pn::kSession, 127);
+    sdk_pattern_notes_settings_poll(1000);
+    sdk_pattern_notes_settings_poll(501000);
+    require(sdk_pattern_notes_pattern_delete_view() == 1);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+    tap_cc(pn::kPatternMixerCc);
+    require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
+    require(pad(81) == 0 && last_on_velocity == 0);  // track 1 pattern 1
+    require(pattern_cc::delete_calls == 1 && pattern_cc::last_delete_track == 0 &&
+            pattern_cc::last_delete_pattern == 0);
+    require(sdk_pattern_notes_active_pattern() == 1);  // cache cleared, falls back
+    cc(pn::kSession, 0);
+    require(sdk_pattern_notes_pattern_delete_view() == 1);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+    cc(pn::kSession, 127);
+    cc(pn::kSession, 0);
+    require(sdk_pattern_notes_pattern_delete_view() == 0);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+    // A short Session tap still switches to Performance on release.
+    cc(pn::kSession, 127);
+    cc(pn::kSession, 0);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePerformance);
+
+    // Drum page: no column-8 fader. The red bottom-right pad is a mute
+    // modifier: hold it and tap a drum pad to mute it (save level, set to
+    // off) and tap it again to restore the saved level. Hybrid pattern bars
+    // and arpeggiator controls are also available on the drum page.
+    reset_memory();
+    engine_id = 3;
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_key_state(7, 0) ==
+            (1u | opxy::pattern_notes::kLedDrumMute));
+    require(sdk_pattern_notes_key_state(7, 7) ==
+            (1u | opxy::pattern_notes::kLedPatternBar));
+    require(sdk_pattern_notes_key_state(6, 7) ==
+            (1u | opxy::pattern_notes::kLedArpToggle));
+    require(sdk_pattern_notes_key_state(6, 6) ==
+            (1u | opxy::pattern_notes::kLedArpOption));
+    // Drum pad note 53 is pad 11; set its saved level to 5 dB.
+    drum_records[0][0x1d] = 5;
+    dirty_marks = publish_calls = 0;
+    require(pad(18) == 0 && last_on_velocity == 0);
+    require(pad(11) == 0 && last_on_velocity == 0);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
+    require(dirty_marks == 1 && publish_calls == 1 && last_publish_note == 53);
+    require((sdk_pattern_notes_key_state(0, 0) & 32u) != 0);
+    release_pad_note_on(18);
+    // A muted drum pad does not play while muted and no modifier is held.
+    require(pad(11) == 0 && last_on_velocity == 0);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
+    // Hold red pad again and tap the muted pad: restore 5 dB.
+    require(pad(18) == 0 && last_on_velocity == 0);
+    require(pad(11) == 0 && last_on_velocity == 0);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
+    require((sdk_pattern_notes_key_state(0, 0) & 32u) == 0);
+    release_pad_note_on(18);
+    // A fresh mute after restoring saves 5 dB again; muting twice then
+    // unmuting restores the saved level, not 0 dB.
+    require(pad(18) == 0);
+    require(pad(11) == 0);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
+    release_pad_note_on(18);
+    require(pad(18) == 0);
+    require(pad(11) == 0);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
+    release_pad_note_on(18);
+    // Drum page pattern bars queue length for the active pattern, and the
+    // arp toggle/options drive track player controls.
+    pattern_cc::length_calls = 0;
+    require(pad(78) == 0 && last_on_velocity == 0);  // col 7 row_up 6: bar 2
+    require(pattern_cc::length_calls == 1 && pattern_cc::last_length_bars == 2);
+    require(pad(58) == 0 && last_on_velocity == 0);  // col 7 row_up 4: bar 4
+    require(pattern_cc::length_calls == 2 && pattern_cc::last_length_bars == 4);
+    require(pad(87) == 0 && last_on_velocity == 0);  // arp toggle on
+    require(arp_on_flags[0] == 1 && arp_type_sets == 1 && last_arp_type == 2);
+    require(pad(77) == 0 && last_on_velocity == 0);  // speed option
+    require(last_arp_slot == 0);
+    require(pad(87) == 0 && last_on_velocity == 0);  // arp toggle off
+    require(arp_on_flags[0] == 0);
 
     // Stuck-note guard: a Launchpad Keys note keeps its mapped pitch through
     // stock's Brain map (start and per-tick remap) so its release matches;

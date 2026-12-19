@@ -23,8 +23,12 @@
 // 12 melodic punch-in FX in a 2x6 box at the top, pitch bend pads in column 7
 // (bottom row down, row above up), the arpeggiator toggle and three option
 // pads above them in column 7, and the active pattern's first four bars in the
-// top four pads of column 8. Performance mode opens when Session is pressed in
-// Pattern view, and shows the 24 punch-in effects in the bottom three rows: 12
+// top four pads of column 8. On a drum track the 6x4 sample box also carries
+// the arpeggiator controls and pattern bars in columns 6 and 7, plus the red
+// mute modifier pad at column 8 bottom (hold it and tap a drum pad to mute or
+// restore that pad's saved volume); the pattern bars and arpeggiator controls
+// sit in columns 7 and 8 as in the hybrid layout. Performance mode opens when Session is
+// released in Pattern view, and shows the 24 punch-in effects in the bottom three rows: 12
 // percussion effects bottom-left (red, with the role bit
 // kLedPerformancePercussion) and 12 melodic effects bottom-right (amber). The next three rows play the 24
 // tape-track keys (track 14, zero-based 13), and the top two rows set the send
@@ -55,14 +59,17 @@ const u32 kLedPerformanceTape = 524288,
 const u32 kLedPitchBendUp = 16777216,
           kLedPitchBendDown = 33554432;
 // Keys hybrid pattern bar pads (column 8, top four rows): bit 4 marks the
-// activated playing bar. Scene pad bit 27 marks the queued scene; the scene
-// pad pulses in its colour.
+// activated playing bar. Bit 6 marks the drum page's red mute modifier pad.
+// Pattern view: holding Session 0.5 s enters delete view (used patterns bright
+// red, empty patterns amber); tapping a pad deletes that pattern.
+// Scene pad bit 27 marks the queued scene; the scene pad pulses in its colour.
 const u32 kLedPatternBar = 67108864,
           kLedSceneQueued = 134217728,
           kLedPerformancePercussion = 268435456,
           kLedNewPatternLength = 536870912,
           kLedArpToggle = 1073741824,
-          kLedArpOption = 2147483648u;
+          kLedArpOption = 2147483648u,
+          kLedDrumMute = 64;
 // Scene mode shows 64 pads: scenes 1 to 64 (stock scene indices 0 to 63).
 const u32 kSceneUiScenes = 64;
 
@@ -119,10 +126,10 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track), bit 4 = punch-in FX
 // pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
-// volume slider pad, bit 7 = current volume slider position, bit 8 = a note is
-// sounding on the selected track, bit 15 = a chromatic note outside the stock
-// Brain scale (off); hybrid instrument Keys mode adds kLedPitchBendUp (bit 24)
-// and kLedPitchBendDown (bit 25) on the two pitch bend pads of column 6.
+// drum mute modifier pad (bottom of column 8), bit 8 = a note is sounding on
+// the selected track, bit 15 = a chromatic note outside the stock Brain scale
+// (off); hybrid instrument Keys mode adds kLedPitchBendUp (bit 24) and
+// kLedPitchBendDown (bit 25) on the two pitch bend pads of column 6.
 // Performance mode: bit 0 = in the bottom-left 4x3 drum
 // group or bottom-right 4x3 instrument group, bit 4 = punch-in FX pad, bit 2 =
 // held; tape keys set kLedPerformanceTape (bit 8 sounding), and the top two
@@ -144,6 +151,10 @@ void key_states(u32* states) __asm__("sdk_pattern_notes_key_states");
 // saves it, shows the stock popup, and advances the button hold timers for the
 // send/mixer buttons and the Scene delete view.
 void settings_poll(u32 now_us = 0) __asm__("sdk_pattern_notes_settings_poll");
+
+// Pattern delete view: nonzero while Pattern view shows non-empty patterns red
+// and empty existing patterns amber so a pad press deletes that pattern.
+u32 pattern_delete_view() __asm__("sdk_pattern_notes_pattern_delete_view");
 
 // Reset page, bank, held notes and faders (restoring a held temporary fader
 // when the same project and generation are still loaded). Call on disconnect

@@ -60,6 +60,13 @@ inline u32 fader_mode_for_cc(u32 number) {
     if (number == kPatternSend2Cc) return kPatternSendModeFx2;
     return kPatternSendModeOff;
 }
+inline u32 session_release_mode(u32 current) {
+    if (current == opxy::pattern_notes::kModePatterns)
+        return opxy::pattern_notes::kModePerformance;
+    if (current == opxy::pattern_notes::kModePerformance)
+        return opxy::pattern_notes::kModePatterns;
+    return opxy::pattern_notes::kModePatterns;
+}
 // A tap on a fader button toggles its latched page: the same button closes it,
 // and another button switches to its own page.
 inline u32 fader_toggle_after(u32 current, u32 number) {
@@ -142,6 +149,7 @@ using opxy::pattern_notes::kLedSceneQueued;
 using opxy::pattern_notes::kLedPitchBendUp;
 using opxy::pattern_notes::kLedPitchBendDown;
 using opxy::pattern_notes::kLedPatternBar;
+using opxy::pattern_notes::kLedDrumMute;
 using opxy::pattern_notes::kLedPerformancePercussion;
 using opxy::pattern_notes::kLedNewPatternLength;
 using opxy::pattern_notes::kLedArpToggle;
@@ -204,7 +212,8 @@ inline u32 bank_after(u32 number, u32 value, u32 current) {
 }
 inline u32 mode_after(u32 number, u32 value, u32 current) {
     if (!value) return current;
-    if (number == kSession) return current == kModePatterns ? kModePerformance : kModePatterns;
+    // Session switches on its release, not on its press, so a hold can enter
+    // the Pattern delete view.
     if (number == kScene) return kModeScenes;
     if (number == kKeys) return kModeKeys;
     if (number == kUser) return kModeSettings;
@@ -451,55 +460,14 @@ inline bool performance_pad_group(u32 column, u32 row_up, bool& instrument) {
     return true;
 }
 
-// The drum volume slider is the rightmost column (column 7) of Keys mode on a
-// drum track. Its eight pads are an 8-step slider counted from the top.
-const u32 kVolumeColumn = 7, kVolumeRows = 8, kVolumeDefaultRow = 3;
-const i32 kVolumeTopDb = 6, kVolumeMutedDb = -30;
-inline bool volume_cell(u32 column, u32 row_up, u32& index) {
-    if (column != kVolumeColumn || row_up >= 8) return false;
-    index = 7 - row_up;
-    return true;
-}
-inline i32 volume_db(u32 index) {
-    static const i8 levels[kVolumeRows] = {6, 4, 2, 0, -4, -8, -16, -30};
-    return index < kVolumeRows ? levels[index] : 0;
+// The drum page's red mute modifier is the bottom pad of column 8 (column 7,
+// row_up 0). Hold it and tap a drum pad to mute it or restore its saved level.
+const u32 kDrumMuteColumn = 7, kDrumMuteRow = 0;
+const i32 kVolumeMutedDb = -30;
+inline bool drum_mute_cell(u32 column, u32 row_up) {
+    return column == kDrumMuteColumn && row_up == kDrumMuteRow;
 }
 inline bool volume_muted(i32 db) { return db <= kVolumeMutedDb; }
-inline u32 volume_row(i32 db) {
-    if (volume_muted(db)) return kVolumeRows - 1;
-    u32 best = kVolumeDefaultRow;
-    i32 best_delta = 1000;
-    for (u32 i = 0; i + 1 < kVolumeRows; ++i) {
-        const i32 level = volume_db(i);
-        const i32 delta = level >= db ? level - db : db - level;
-        if (delta < best_delta) {
-            best = i;
-            best_delta = delta;
-        }
-    }
-    return best;
-}
-inline i32 volume_after(u32 index, i32 current_db) {
-    if (index == kVolumeRows - 1) return volume_muted(current_db) ? 0 : kVolumeMutedDb;
-    return volume_db(index < kVolumeRows ? index : kVolumeDefaultRow);
-}
-// Hybrid Keys volume slider: column 7 from the top (row 0) uses the track
-// volume parameter's Q31 levels from maximum to off (pattern_volume_level_word
-// rows 7 down to 0).
-inline i32 track_volume_slider_word(u32 row) {
-    return pattern_volume_level_word(7u - (row < kVolumeRows ? row : kVolumeRows - 1u));
-}
-inline u32 track_volume_slider_row(i32 value) {
-    u32 v = value < 0 ? 0u : static_cast<u32>(value);
-    if (v > 0x7fffffffu) v = 0x7fffffffu;
-    u32 best = 0, best_delta = 0xffffffffu;
-    for (u32 row = 0; row < kVolumeRows; ++row) {
-        const u32 word = static_cast<u32>(track_volume_slider_word(row));
-        const u32 delta = word > v ? word - v : v - word;
-        if (delta < best_delta) { best = row; best_delta = delta; }
-    }
-    return best;
-}
 
 // Stock's scene flag byte marks a muted track with this bit; stock's own mute
 // setter writes exactly 2 when muted and 0 when unmuted.

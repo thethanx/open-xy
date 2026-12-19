@@ -102,16 +102,22 @@ int main() {
         require(!pn::grid_cell(10, c, r) && !pn::grid_cell(89, c, r),
                 "a note outside the grid was taken");
     }
-    // Mode buttons: Session selects Pattern view from another mode and opens
-    // Performance mode when already in Pattern view; the Drums/Scene button
-    // (96) selects Scene mode, Keys selects Keys mode and User selects settings;
-    // releases and every other control keep the mode.
-    require(pn::mode_after(95, 127, pn::kModeKeys) == pn::kModePatterns,
-            "Session did not select Pattern view");
-    require(pn::mode_after(95, 127, pn::kModePatterns) == pn::kModePerformance,
-            "Session in Pattern view did not open Performance mode");
-    require(pn::mode_after(95, 127, pn::kModePerformance) == pn::kModePatterns,
-            "Session in Performance mode did not return to Pattern view");
+    // Mode buttons: Session switches on release (Pattern <-> Performance, and
+    // Pattern from any other mode); the Drums/Scene button (96) selects Scene
+    // mode, Keys selects Keys mode and User selects settings; releases and
+    // every other control keep the mode.
+    require(pn::mode_after(95, 127, pn::kModeKeys) == pn::kModeKeys,
+            "Session press changed the mode");
+    require(pn::mode_after(95, 127, pn::kModePatterns) == pn::kModePatterns,
+            "Session press in Pattern view changed the mode");
+    require(pn::mode_after(95, 127, pn::kModePerformance) == pn::kModePerformance,
+            "Session press in Performance view changed the mode");
+    require(pn::session_release_mode(pn::kModeKeys) == pn::kModePatterns,
+            "Session release did not select Pattern view");
+    require(pn::session_release_mode(pn::kModePatterns) == pn::kModePerformance,
+            "Session release in Pattern view did not open Performance mode");
+    require(pn::session_release_mode(pn::kModePerformance) == pn::kModePatterns,
+            "Session release in Performance mode did not return to Pattern view");
     require(pn::mode_after(96, 127, pn::kModePatterns) == pn::kModeScenes,
             "Drums did not select Scene mode");
     require(pn::mode_after(97, 127, pn::kModePatterns) == pn::kModeKeys,
@@ -586,26 +592,19 @@ int main() {
                 pn::arp_option_index(0, pn::kArpRangeChoices) == 0,
                 "the default arpeggiator pattern or range moved");
     }
-    // Volume slider: rightmost column, row 0 (top) +6 dB, row 3 0 dB, row 7
-    // off/muted; the bottom toggles a muted pad back to 0 dB.
-    {
-        u32 row = 99;
-        require(pn::volume_cell(pn::kVolumeColumn, 7, row) && row == 0, "top slider pad is not row 0");
-        require(pn::volume_cell(pn::kVolumeColumn, 4, row) && row == 3, "fourth pad down is not row 3");
-        require(pn::volume_cell(pn::kVolumeColumn, 0, row) && row == 7, "bottom slider pad is not row 7");
-        require(!pn::volume_cell(6, 0, row) && !pn::volume_cell(7, 8, row),
-                "a cell outside the slider was taken");
+    // Drum page red mute modifier: column 7 bottom-right pad (row_up 0). The
+    // old column-7 slider is gone; columns 6 and 7 rows 4..7 are arp and bar
+    // pads shared with the hybrid Keys layout.
+    require(pn::drum_mute_cell(7, 0), "the red mute pad is not bottom-right");
+    require(!pn::drum_mute_cell(7, 1) && !pn::drum_mute_cell(6, 0) &&
+            !pn::drum_mute_cell(8, 0), "a cell outside the red mute pad was taken");
+    for (u32 row_up = 1; row_up < 4; ++row_up) {
+        u32 note = 0;
+        require(!pn::drum_cell(7, row_up, note) && !pn::volume_muted(note),
+                "column 7 still holds drum pads");
     }
-    require(pn::kVolumeDefaultRow == 3, "the default volume row moved");
-    require(pn::volume_db(0) == 6 && pn::volume_db(3) == 0, "slider top or default dB is wrong");
-    require(pn::volume_muted(pn::volume_db(7)) && !pn::volume_muted(0), "slider muted state is wrong");
-    require(pn::volume_after(0, 0) == 6, "top slider did not add +6 dB");
-    require(pn::volume_after(3, 6) == 0, "default slider did not return 0 dB");
-    require(pn::volume_after(7, 0) == pn::kVolumeMutedDb, "bottom slider did not mute");
-    require(pn::volume_after(7, pn::kVolumeMutedDb) == 0, "bottom slider did not unmute");
-    require(pn::volume_row(0) == 3 && pn::volume_row(6) == 0 && pn::volume_row(-4) == 4,
-            "slider marker row is wrong");
-    require(pn::volume_row(pn::kVolumeMutedDb) == 7, "muted marker is not the bottom pad");
+    require(pn::volume_muted(pn::kVolumeMutedDb) && !pn::volume_muted(0),
+            "muted state is wrong");
     require(pn::key_note_mask(8, 0, 0, pc::scale_mask(pc::kScaleChromatic)) == 0xffffffffu, "a column outside was taken");
     require(pn::key_note_mask(0, 0, 12, pc::scale_mask(pc::kScaleChromatic)) == 0xffffffffu, "root brain is not a pitch class");
     require(!pc::valid_scale(pc::kScaleChoices), "a scale outside was accepted");
