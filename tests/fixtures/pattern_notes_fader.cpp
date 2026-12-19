@@ -12,7 +12,7 @@ namespace opxy { namespace platform {
 namespace pattern_cc {
 static bool on = true;
 static u32 root = 0, scale_value = 0, quant = 0, order = 0;
-static u32 scene_quant = 0, new_bars = 1;
+static u32 scene_quant = 0, new_bars = 1, key_mode = 0;
 static u32 queued_scenes[64], queued_scene_count, queued_scene_value;
 static bool brain_on = false, empty_pattern = true;
 static u32 pattern_count_value = 16, bars_value = 1, playing_bar_value = 0;
@@ -30,6 +30,8 @@ u32 scene_quantization() { return scene_quant; }
 void set_scene_quantization(u32 value) { scene_quant = value; }
 u32 new_pattern_length() { return new_bars; }
 void set_new_pattern_length(u32 value) { new_bars = value; }
+u32 default_key_mode() { return key_mode; }
+void set_default_key_mode(u32 value) { key_mode = value; }
 void queue_scene(u32 scene) {
     if (queued_scene_count < 64) queued_scenes[queued_scene_count++] = scene;
 }
@@ -243,6 +245,7 @@ void reset_memory() {
     pattern_cc::order = 0;
     pattern_cc::scene_quant = 0;
     pattern_cc::new_bars = 1;
+    pattern_cc::key_mode = 0;
     pattern_cc::empty_pattern = true;
     pattern_cc::pattern_count_value = 16;
     pattern_cc::bars_value = 1;
@@ -518,6 +521,44 @@ int main() {
     require(pad(71) == 0 && last_on_velocity == 0);
     require(pattern_cc::copy_calls == 0 && pattern_cc::launches == 2);
 
+    // Pattern view bar buttons change the active pattern length on release,
+    // not on press. A short press sets bars 1 to 4; holding for 0.5 s adds 4
+    // for bars 5 to 8. A held bar button still sets a pressed pattern pad and
+    // applies the long-press offset; its release does not set the length again.
+    reset_memory();
+    pattern_cc::length_calls = 0;
+    cc(pn::kTrackTopCc - 20, 127);  // press bar 3
+    require(pattern_cc::length_calls == 0);
+    cc(pn::kTrackTopCc - 20, 0);  // release bar 3: 3 bars
+    require(pattern_cc::length_calls == 1 &&
+            pattern_cc::last_length_bars == 3);
+    cc(pn::kTrackTopCc - 20, 127);
+    sdk_pattern_notes_settings_poll(1000);
+    sdk_pattern_notes_settings_poll(501000);
+    require(pattern_cc::length_calls == 1);  // still nothing on press or hold
+    cc(pn::kTrackTopCc - 20, 0);  // long release bar 3: 7 bars
+    require(pattern_cc::length_calls == 2 &&
+            pattern_cc::last_length_bars == 7);
+    cc(pn::kTrackTopCc, 127);
+    sdk_pattern_notes_settings_poll(502000);
+    sdk_pattern_notes_settings_poll(1002000);
+    cc(pn::kTrackTopCc, 0);  // long release bar 1: 5 bars
+    require(pattern_cc::length_calls == 3 &&
+            pattern_cc::last_length_bars == 5);
+    // Hold bar 3 long, then press pattern pad 2: the chord applies 7 bars to
+    // that pattern without launching, and releasing the bar adds no second call.
+    reset_memory();
+    cc(pn::kTrackTopCc - 20, 127);
+    sdk_pattern_notes_settings_poll(1000);
+    sdk_pattern_notes_settings_poll(501000);
+    require(pad(71) == 0 && last_on_velocity == 0);
+    require(pattern_cc::length_calls == 1 &&
+            pattern_cc::last_length_track == 0 &&
+            pattern_cc::last_length_pattern == 1 &&
+            pattern_cc::last_length_bars == 7 && pattern_cc::launches == 0);
+    cc(pn::kTrackTopCc - 20, 0);
+    require(pattern_cc::length_calls == 1);
+
     // Pressing Session while already in Pattern view switches to Performance
     // mode on release; the bottom three rows hold the 24 punch-in FX and
     // pressing one triggers it on track 9. Releasing Session again returns to
@@ -629,15 +670,17 @@ int main() {
     require(pattern_cc::length_calls == lengths_before &&
             pattern_cc::launches == launches_before + 1);
 
-    // Drum page: no column-8 fader. The red bottom-right pad is a mute
-    // modifier: hold it and tap a drum pad to mute it (save level, set to
+    // Drum page: no column-8 fader. The red mute modifier moved to the bottom
+    // of column 7 (column 6, row_up 0), leaving column 8 for all eight bar
+    // pads. Hold the red pad and tap a drum pad to mute it (save level, set to
     // off) and tap it again to restore the saved level. Hybrid pattern bars
     // and arpeggiator controls are also available on the drum page.
     reset_memory();
     engine_id = 3;
     tap_cc(pn::kKeys);
-    require(sdk_pattern_notes_key_state(7, 0) ==
+    require(sdk_pattern_notes_key_state(6, 0) ==
             (1u | opxy::pattern_notes::kLedDrumMute));
+    require(sdk_pattern_notes_key_state(7, 0) == 0);  // bar 8 dark at 1 bar
     require(sdk_pattern_notes_key_state(7, 7) ==
             (1u | opxy::pattern_notes::kLedPatternBar));
     require(sdk_pattern_notes_key_state(6, 7) ==
@@ -647,38 +690,52 @@ int main() {
     // Drum pad note 53 is pad 11; set its saved level to 5 dB.
     drum_records[0][0x1d] = 5;
     dirty_marks = publish_calls = 0;
-    require(pad(18) == 0 && last_on_velocity == 0);
+    require(pad(17) == 0 && last_on_velocity == 0);  // col 6 row_up 0: mute
     require(pad(11) == 0 && last_on_velocity == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
     require(dirty_marks == 1 && publish_calls == 1 && last_publish_note == 53);
     require((sdk_pattern_notes_key_state(0, 0) & 32u) != 0);
-    release_pad_note_on(18);
+    release_pad_note_on(17);
     // A muted drum pad does not play while muted and no modifier is held.
     require(pad(11) == 0 && last_on_velocity == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
     // Hold red pad again and tap the muted pad: restore 5 dB.
-    require(pad(18) == 0 && last_on_velocity == 0);
+    require(pad(17) == 0 && last_on_velocity == 0);
     require(pad(11) == 0 && last_on_velocity == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
     require((sdk_pattern_notes_key_state(0, 0) & 32u) == 0);
-    release_pad_note_on(18);
+    release_pad_note_on(17);
     // A fresh mute after restoring saves 5 dB again; muting twice then
     // unmuting restores the saved level, not 0 dB.
-    require(pad(18) == 0);
+    require(pad(17) == 0);
     require(pad(11) == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
-    release_pad_note_on(18);
-    require(pad(18) == 0);
+    release_pad_note_on(17);
+    require(pad(17) == 0);
     require(pad(11) == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
-    release_pad_note_on(18);
-    // Drum page pattern bars queue length for the active pattern, and the
-    // arp toggle/options drive track player controls.
+    release_pad_note_on(17);
+    // Drum page pattern bars queue length for the active pattern down to bar
+    // 8, and bars 5 to 8 carry the high-bar (pink) state bit.
+    pattern_cc::bars_value = 8;
+    pattern_cc::playing_bar_value = 7;
+    require(sdk_pattern_notes_key_state(7, 4) ==
+            (1u | opxy::pattern_notes::kLedPatternBar));
+    require(sdk_pattern_notes_key_state(7, 3) ==
+            (1u | opxy::pattern_notes::kLedPatternBar | 2u));
+    require(sdk_pattern_notes_key_state(7, 1) ==
+            (1u | opxy::pattern_notes::kLedPatternBar | 2u | 4u));
+    require(sdk_pattern_notes_key_state(7, 0) ==
+            (1u | opxy::pattern_notes::kLedPatternBar | 2u));
     pattern_cc::length_calls = 0;
     require(pad(78) == 0 && last_on_velocity == 0);  // col 7 row_up 6: bar 2
     require(pattern_cc::length_calls == 1 && pattern_cc::last_length_bars == 2);
     require(pad(58) == 0 && last_on_velocity == 0);  // col 7 row_up 4: bar 4
     require(pattern_cc::length_calls == 2 && pattern_cc::last_length_bars == 4);
+    require(pad(48) == 0 && last_on_velocity == 0);  // col 7 row_up 3: bar 5
+    require(pattern_cc::length_calls == 3 && pattern_cc::last_length_bars == 5);
+    require(pad(18) == 0 && last_on_velocity == 0);  // col 7 row_up 0: bar 8
+    require(pattern_cc::length_calls == 4 && pattern_cc::last_length_bars == 8);
     require(pad(87) == 0 && last_on_velocity == 0);  // arp toggle on
     require(arp_on_flags[0] == 1 && arp_type_sets == 1 && last_arp_type == 2);
     require(pad(77) == 0 && last_on_velocity == 0);  // speed option
@@ -727,8 +784,8 @@ int main() {
     // Hybrid Keys mode on an instrument track: pressing Keys again in Keys
     // mode shrinks the isomorphic grid to 6x6, puts the 12 melodic punch-in
     // FX in the top 6x2 box, the arpeggiator toggle and its three option pads
-    // in column 6 (rows 7 and 6/5/4), the active pattern's bar pads in the top
-    // four pads of column 7 and pitch bend pads in column 6 rows 0 and 1.
+    // in column 6 (rows 7 and 6/5/4), the active pattern's eight bar pads in
+    // column 7 and pitch bend pads in column 6 rows 0 and 1.
     reset_memory();
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
@@ -742,9 +799,10 @@ int main() {
     require(sdk_pattern_notes_key_state(6, 2) == 0);
     require(sdk_pattern_notes_key_state(6, 3) == 0);
     require(sdk_pattern_notes_key_state(7, 3) == 0);
-    // Column 7 top four pads are the active pattern's bars: white, the playing
-    // bar pulses light blue, and bars beyond the length are dark.
-    pattern_cc::bars_value = 3;
+    // Column 7 pads are the active pattern's bars 1 to 8: bars 1 to 4 are
+    // white (playing bar pulses light blue), bars 5 to 8 carry the high-bar
+    // bit and are pink, and bars beyond the length are dark.
+    pattern_cc::bars_value = 8;
     pattern_cc::playing_bar_value = 2;
     require(sdk_pattern_notes_key_state(7, 7) ==
             (1u | opxy::pattern_notes::kLedPatternBar));
@@ -752,7 +810,19 @@ int main() {
             (1u | opxy::pattern_notes::kLedPatternBar | 4u));
     require(sdk_pattern_notes_key_state(7, 5) ==
             (1u | opxy::pattern_notes::kLedPatternBar));
-    require(sdk_pattern_notes_key_state(7, 4) == 0);
+    require(sdk_pattern_notes_key_state(7, 4) ==
+            (1u | opxy::pattern_notes::kLedPatternBar));
+    require(sdk_pattern_notes_key_state(7, 3) ==
+            (1u | opxy::pattern_notes::kLedPatternBar | 2u));
+    pattern_cc::playing_bar_value = 7;
+    require(sdk_pattern_notes_key_state(7, 1) ==
+            (1u | opxy::pattern_notes::kLedPatternBar | 2u | 4u));
+    require(sdk_pattern_notes_key_state(7, 0) ==
+            (1u | opxy::pattern_notes::kLedPatternBar | 2u));
+    pattern_cc::bars_value = 3;
+    pattern_cc::playing_bar_value = 2;
+    require(sdk_pattern_notes_key_state(7, 3) == 0);
+    require(sdk_pattern_notes_key_state(7, 0) == 0);
     pattern_cc::length_calls = 0;
     require(pad(78) == 0 && last_on_velocity == 0);  // row_up 6 col 7: bar 2
     require(pattern_cc::length_calls == 1 && pattern_cc::last_length_track == 0 &&
@@ -763,6 +833,10 @@ int main() {
     require(pattern_cc::length_calls == 3 && pattern_cc::last_length_bars == 3);
     require(pad(88) == 0 && last_on_velocity == 0);  // row_up 7 col 7: bar 1
     require(pattern_cc::length_calls == 4 && pattern_cc::last_length_bars == 1);
+    require(pad(48) == 0 && last_on_velocity == 0);  // row_up 3 col 7: bar 5
+    require(pattern_cc::length_calls == 5 && pattern_cc::last_length_bars == 5);
+    require(pad(18) == 0 && last_on_velocity == 0);  // row_up 0 col 7: bar 8
+    require(pattern_cc::length_calls == 6 && pattern_cc::last_length_bars == 8);
     // Column 6 row_up 7 toggles the arpeggiator; rows 6/5/4 cycle the options
     // of encoders 1/2/3 while the arpeggiator is on.
     require(sdk_pattern_notes_key_state(6, 7) ==
@@ -904,7 +978,8 @@ int main() {
     require((sdk_pattern_notes_key_state(6, 0) &
              (opxy::pattern_notes::kLedPitchBendDown |
               opxy::pattern_notes::kLedPitchBendUp)) == 0);
-    require(sdk_pattern_notes_key_state(6, 0) == 0);
+    require(sdk_pattern_notes_key_state(6, 0) ==
+            (1u | opxy::pattern_notes::kLedDrumMute));
     // A drum key whose pad record has no frames is dark and silent when it
     // also has no sample path.
     reset_memory();
@@ -949,9 +1024,10 @@ int main() {
     require(sdk_pattern_notes_key_state(0, 1) ==
             (1u | opxy::pattern_notes::kLedOutOfScale));
 
-    // User settings: launch quantization (row 3 column 1), new pattern length
-    // next to it (row 3 column 2), scene launch quantization in row 3 column 4
-    // and scene order in row 3 column 5 cycle on single presses.
+    // User settings: launch quantization (row 6 column 1), new pattern length
+    // next to it (row 6 column 2), scene launch quantization in row 6 column 4,
+    // scene order in row 6 column 5 and default key mode in row 6 column 7
+    // cycle or toggle on single presses.
     reset_memory();
     cc(pn::kUser, 127);
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeSettings);
@@ -969,18 +1045,52 @@ int main() {
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::quant == 0);
     pattern_cc::new_bars = 1;
-    pad(32);  // new pattern length: column 1, row_up 2, 1 to 4 bars
-    sdk_pattern_notes_settings_poll(0);
-    require(pattern_cc::new_bars == 2);
-    pad(32);
-    sdk_pattern_notes_settings_poll(0);
-    require(pattern_cc::new_bars == 3);
-    pad(32);
-    sdk_pattern_notes_settings_poll(0);
-    require(pattern_cc::new_bars == 4);
-    pad(32);
+    pad(32);  // new pattern length: column 1, row_up 2, 1 to 8 bars
+    for (u32 bars = 2; bars <= 8; ++bars) {
+        sdk_pattern_notes_settings_poll(0);
+        require(pattern_cc::new_bars == bars);
+        pad(32);
+    }
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::new_bars == 1);
+    pattern_cc::key_mode = 0;
+    pad(37);  // default key mode: column 6, row_up 2
+    sdk_pattern_notes_settings_poll(0);
+    require(pattern_cc::key_mode == 1);
+    pad(37);
+    sdk_pattern_notes_settings_poll(0);
+    require(pattern_cc::key_mode == 0);
+    pad(37);
+    sdk_pattern_notes_settings_poll(0);
+    require(pattern_cc::key_mode == 1);
+    // With hybrid as the default, Keys mode on an instrument track starts in
+    // the hybrid layout; pressing Keys again still toggles to the full grid,
+    // and leaving/re-entering Keys restores the saved default.
+    cc(pn::kUser, 0);
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) != 0);
+    require((sdk_pattern_notes_key_state(7, 7) &
+             opxy::pattern_notes::kLedPatternBar) != 0);
+    tap_cc(pn::kKeys);
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) == 0);
+    tap_cc(pn::kSession);
+    tap_cc(pn::kKeys);
+    require((sdk_pattern_notes_key_state(0, 7) & 16u) != 0);
+    // A drum track keeps the drum layout even when hybrid is the default.
+    reset_memory();
+    pattern_cc::key_mode = 1;
+    engine_id = 3;
+    tap_cc(pn::kKeys);
+    require((sdk_pattern_notes_key_state(0, 0) & 8u) != 0);
+    require(sdk_pattern_notes_key_state(6, 0) ==
+            (1u | opxy::pattern_notes::kLedDrumMute));
+    require((sdk_pattern_notes_key_state(6, 1) &
+             (opxy::pattern_notes::kLedPitchBendDown |
+              opxy::pattern_notes::kLedPitchBendUp)) == 0);
+    // Return to settings for the remaining setting checks.
+    tap_cc(pn::kUser);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeSettings);
     pad(34);  // scene launch quantization: column 3, row_up 2
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::scene_quant == 1);

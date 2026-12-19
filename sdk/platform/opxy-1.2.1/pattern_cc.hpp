@@ -96,8 +96,8 @@ inline u32 pattern_after_delete(u32 pattern, u32 deleted, u32 stored) {
 }
 
 // Pattern length is stored in steps at the record's first byte, 16 steps per
-// bar. Bars are 1 to 4.
-const u32 kPatternBars = 4, kPatternStepsPerBar = 16;
+// bar. Bars are 1 to 8.
+const u32 kPatternBars = 8, kPatternStepsPerBar = 16;
 inline bool valid_pattern_bars(u32 bars) { return bars >= 1 && bars <= kPatternBars; }
 inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
 
@@ -105,6 +105,12 @@ inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
 // ascending starts scene 1 at the bottom-left. Saved in user/launchpad.cfg.
 enum SceneOrder { kSceneDescending = 0, kSceneAscending = 1, kSceneOrderChoices = 2 };
 inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
+
+// Default instrument Keys layout: full is the 8x8 isomorphic grid, hybrid adds
+// punch-in FX, pitch bend, arpeggiator controls and pattern bars. Saved in
+// user/launchpad.cfg.
+enum KeyMode { kKeyModeFull = 0, kKeyModeHybrid = 1, kKeyModeChoices = 2 };
+inline bool valid_key_mode(u32 value) { return value < kKeyModeChoices; }
 
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
 // selected division. Scene selection has its own launch quantization. Off, MIDI
@@ -114,9 +120,11 @@ bool enabled();
 void set_enabled(bool on);
 u32 quantization();
 void set_quantization(u32 value);
-// Length in bars (1..4) that a newly created pattern starts with.
+// Length in bars (1..8) that a newly created pattern starts with.
 u32 new_pattern_length();
 void set_new_pattern_length(u32 bars);
+u32 default_key_mode();
+void set_default_key_mode(u32 value);
 u32 scene_quantization();
 void set_scene_quantization(u32 value);
 u32 root_note();
@@ -131,13 +139,13 @@ void set_scene_order(u32 value);
 // The track's pattern count, or 0 without a loaded project.
 u32 pattern_count(u32 track);
 
-// A pattern's length in bars (1..4), or 0 for an invalid track or pattern.
+// A pattern's length in bars (1..8), or 0 for an invalid track or pattern.
 u32 pattern_bars(u32 track, u32 pattern);
 
 // Whether an existing pattern holds no notes.
 bool pattern_empty(u32 track, u32 pattern);
 
-// The active bar (1..4) of the track's current pattern while playing, or 0
+// The active bar (1..8) of the track's current pattern while playing, or 0
 // while stopped or unavailable.
 u32 pattern_playing_bar(u32 track);
 
@@ -150,7 +158,7 @@ u32 queued_scene();
 // Queue creating the next pattern on a track and launching it (MIDI task).
 void queue_create(u32 track);
 
-// Queue setting one pattern's length in bars, 1 to 4 (MIDI task).
+// Queue setting one pattern's length in bars, 1 to 8 (MIDI task).
 void queue_length(u32 track, u32 pattern, u32 bars);
 
 // Queue copying a pattern into an existing empty slot or the next slot.

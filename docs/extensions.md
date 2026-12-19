@@ -372,7 +372,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `bend_keys` | | A Shift double tap makes `-` and `+` a momentary pitch bend of the selected track instead of stock's octave and track transpose, and the next double tap gives them back ([Bend keys](#bend-keys)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order, default key mode and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -514,16 +514,19 @@ and User (CC 98) selects User settings mode (mode 3).
 In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
 selects tracks 1 to 8: CC 89 (the top button) is track 1 and CC 19 is track 8.
 In Pattern view the right column is the track column: the top four buttons
-(CC 89, 79, 69, 59) set the active pattern's length to 1 to 4 bars (the top
-button is bar 1), the fifth (CC 49) and sixth (CC 39) are the green FX I and
-light blue FX II send buttons, the seventh (CC 29) is the amber mixer button
-and latches or holds track volume faders with mute pads on the bottom row, and
-the bottom button (CC 19) is purple and is the pattern select hold modifier.
+(CC 89, 79, 69, 59) set the active pattern's length (the top button is bar 1)
+on release: a short press sets bars 1 to 4 and a 0.5 s hold adds 4 for bars 5
+to 8, the fifth (CC 49) and sixth (CC 39) are the green FX I and light blue FX
+II send buttons, the seventh (CC 29) is the amber mixer button and latches or
+holds track volume faders with mute pads on the bottom row, and the bottom
+button (CC 19) is purple and is the pattern select hold modifier.
 The active pattern is the last pattern selected or triggered from the pad, or
 else the current pattern of stock's selected track. The top four LEDs always
-show the active pattern's length (off when there is no active pattern), and the
-bar playing now pulses light blue. The fifth and sixth LEDs are green and light
-blue; the mixer button is amber and the bottom pattern select button is purple.
+show the active pattern's length (off when there is no active pattern): bars 1
+to 4 are white with the playing bar pulsing light blue; while a bar from 5 to 8
+plays, the four pads show bars 5 to 8 in pink with the playing bar pulsing pink.
+The fifth and sixth LEDs are green and light blue; the mixer button is amber and
+the bottom pattern select button is purple.
 A pattern selected with pattern select shows its pad purple until a normal
 launch clears the selection. In User
 settings mode the arrows and right column do nothing; Session, Scene, Keys and
@@ -553,7 +556,7 @@ unchanged. A launch follows the `pattern_cc` rules: a pattern the track does not
 hold is ignored, the screen does not move and the transport does not stop. A
 pad at the track's pattern count (the dim white pad just below the last pattern)
 creates the next pattern by copying the last pattern, clearing its notes with
-`notes::clear`, setting its length to the new pattern length setting (1 to 4
+`notes::clear`, setting its length to the new pattern length setting (1 to 8
 bars), clearing its edited flag bit and raising the count, marks the project
 changed with `8d585ee8`, and queues the new pattern for launch. Holding a used
 pattern pad and pressing an empty pad in the same track (an existing empty
@@ -562,10 +565,12 @@ record into that slot without launching or clearing it; a non-empty target
 launches normally. The physical release of the source pad ends the copy chord.
 
 In Pattern view the right column sets the active pattern's length, sends, mute
-and scene save. Pressing a bar button (bars 1 to 4) queues setting the active
-pattern's length. Holding a bar button and pressing a pattern pad still sets
-that pressed pattern's length instead of launching it. The length is the
-record's first byte in 16th steps (`bars * 16`); bit 3 of byte `+0x14` is
+and scene save. Releasing a bar button queues setting the active pattern's
+length: a short press sets bars 1 to 4, and holding the button for 0.5 s adds 4
+to set bars 5 to 8 (bar 3 short is 3 bars, bar 3 long is 7 bars). Holding a bar
+button and pressing a pattern pad still sets that pressed pattern's length
+instead of launching it, including the long-press offset. The length is the
+record's first byte in 16th steps (`bars * 16`, 16 to 128); bit 3 of byte `+0x14` is
 cleared, the project is marked changed and the track is refreshed and published.
 Holding the amber mixer button turns the grid columns into per-track volume
 faders for the current track bank. Stock's track volume is a linear Q31 gain
@@ -683,14 +688,14 @@ to 64 on the punch-in FX track, track 9). Drum sampler keys whose pad record has
 no sample (no record, zero frame count and an empty sample path) are dark and
 silent. Drumline (engine 4) and synthesis drum tracks always light and play all
 24 pads. The old column-8
-volume slider is removed. The bottom-right pad (column 8, row_up 0) is the red
-mute modifier (`kLedDrumMute`): hold it and tap a drum pad to save that pad's
+volume slider is removed. The bottom pad of column 7 (column 6, row_up 0) is
+the red mute modifier (`kLedDrumMute`): hold it and tap a drum pad to save that pad's
 level byte (`+0x1d`, whole dB), set it to off/muted `-30 dB`, mark the project
 changed (`8d585ee8`) and publish the key (`8d4d5f18`) as stock's per-key editor
 does; hold it and tap a muted pad to restore its saved level (0 dB if none was
 saved, or the previous level from before the first mute). A muted drum pad is
 silenced in note-on and stays silent until restored. The drum page also carries
-hybrid pattern bars (column 8 top four pads, setting the active pattern's
+hybrid pattern bars (all eight pads of column 8, setting the active pattern's
 length) and arpeggiator controls (column 7 top pad toggle with rows below as
 options 1 to 3). All other grid cells on a drum track are
 dark and play nothing. While Launch XY is on, the two stock Brain note map
@@ -699,19 +704,23 @@ the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
 muted drum pad, bit 6 (`kLedDrumMute`) the drum page's red mute modifier pad
-(bit 7 unused), bit 8 a note sounding on the selected track (from stock's note gate map, set by
+(bottom of column 7), bit 7 (`kLedKeyMode`) the default key mode pad (bit 1
+marks hybrid), bit 8 a note sounding on the selected track (from stock's note gate map, set by
 sequenced and live note starts and cleared on note-off), bit 15 a chromatic-
 mode note outside the stock Brain scale (shown off), bit 24
 (`kLedPitchBendUp`) and bit 25 (`kLedPitchBendDown`) on the hybrid pitch bend
-pads, bit 26 (`kLedPatternBar`, bit 2 marks the playing bar), bit 27
-(`kLedSceneQueued`), bit 28 (`kLedPerformancePercussion` for the drum group),
-bit 29 (`kLedNewPatternLength`, bars - 1 in bits 1..2), bit 30 (`kLedArpToggle`,
-bit 1 on) and bit 31 (`kLedArpOption`, bit 1 on), for LED feedback.
+pads, bit 26 (`kLedPatternBar`, bit 2 marks bars 5 to 8 and bit 4 marks the
+playing bar), bit 27 (`kLedSceneQueued`), bit 28 (`kLedPerformancePercussion`
+for the drum group), bit 29 (`kLedNewPatternLength`, bars - 1 in bits 1..3),
+bit 30 (`kLedArpToggle`, bit 1 on) and bit 31 (`kLedArpOption`, bit 1 on), for
+LED feedback.
 
-On an instrument track, pressing Keys again while already in Keys mode toggles
-the hybrid Keys layout; pressing Keys again returns to the full 8x8 grid.
-Leaving Keys mode clears the hybrid flag, and a drum track keeps its drum
-layout. The hybrid layout uses the same root, scale and octave: columns 0 to 5
+The User settings default key mode sets whether Keys mode starts on an
+instrument track in the full 8x8 grid or the hybrid layout. Pressing Keys again
+while already in Keys mode toggles between the two; pressing Keys again returns
+to the other layout. Leaving Keys mode clears the hybrid flag so the next Keys
+entry uses the saved default again, and a drum track keeps its drum layout. The
+hybrid layout uses the same root, scale and octave: columns 0 to 5
 and rows 0 to 5 are the 6x6 isomorphic grid; columns 0 to 5 in the top two
 rows (row_up 6 and 7) are the 12 melodic punch-in FX (MIDI 65 to 76 on the
 punch-in FX track, row by row from the top); column 6 rows 0 and 1 are the
@@ -719,9 +728,9 @@ pitch bend pads (row 0 down, row 1 up), with bit 2 set while held and the
 corresponding role bit 24 or 25 set; column 6 row_up 7 is the arpeggiator
 toggle (`kLedArpToggle`, bit 1 on) and rows 6, 5 and 4 are its three option
 pads for encoder 1 (speed), 2 (pattern) and 3 (range) (`kLedArpOption`, bit 1
-on); column 7 top four pads (row_up 7 down to 4) are the active pattern's bars
-1 to 4 (`kLedPatternBar`, bit 2 marks the playing bar) and pressing one queues
-setting the active pattern's length; column 7 rows 0 to 3 are dark. The old
+on); all eight pads of column 7 (row_up 7 down to 0) are the active pattern's
+bars 1 to 8 (`kLedPatternBar`, bit 2 marks bars 5 to 8, bit 4 marks the playing
+bar) and pressing one queues setting the active pattern's length. The old
 hybrid volume slider is removed. Pitch bend follows the +/- key ramp: 600
 cents a second to +/-200 cents (pressure -8191 for down, +8191 for up, 0
 centered), at most one send every 20 ms, held pressure re-sent every 100 ms,
@@ -753,8 +762,12 @@ the top row down:
   `off`, `1/32`, `1/16`, `1/8`, `1/4`, `1/2`, `1 bar` and `pattern` on each
   press.
 - **New pattern length**: row 6, column 1 (next to launch quantization) cycles
-  1 to 4 bars (default 1); new patterns created in Pattern view start at this
+  1 to 8 bars (default 1); new patterns created in Pattern view start at this
   length. It shows `new pattern length: N bars`.
+- **Default key mode**: row 6, column 6 (one-based column 7) toggles the default
+  instrument Keys layout between `full` (the 8x8 isomorphic grid, light blue)
+  and `hybrid` (punch-in FX, pitch bend, arpeggiator controls and pattern bars,
+  green). It shows `default key mode: full` or `default key mode: hybrid`.
 - **Scene launch quantization**: row 6, column 3 (one-based column 4) cycles
   through the same choices as launch quantization.
 - **Scene order**: row 6, column 4 (one-based column 5) toggles scene order
@@ -772,23 +785,26 @@ quantization buttons dim white when off, Brain amber, the enable pad green or
 red, and the scene order pad purple for descending or light blue for ascending.
 `key_state` sets bit 18 (`kLedSceneOrder`) for the scene order pad (bit 1 marks
 ascending), bit 22 (`kLedSceneQuant`) for the scene launch quantization
-button (bit 1 marks active) and bit 29 (`kLedNewPatternLength`) for the new
-pattern length pad (bars - 1 in bits 1..2; green 1 bar, light blue 2, purple 3,
-amber 4).
+button (bit 1 marks active), bit 7 (`kLedKeyMode`, bit 1 marks hybrid) for the
+surface key mode pad and bit 29 (`kLedNewPatternLength`) for the new pattern
+length pad (bars - 1 in bits 1..3; green 1 bar, light blue 2, purple 3, amber
+4, pink 5, bright pink 6, bright magenta 7, bright orange 8).
 
 Each pad press is handled on the MIDI task and queued in order; the extension's
 update callback calls `settings_poll(now_us)` on the controller path, which
 saves the chosen values in `user/launchpad.cfg`, advances the scene delete hold
 timer and shows a stock popup for about 2 seconds: `root note: C`, `scale:
 dorian`, `key/scale: brain`, `launch quantization: 1/8`, `scene launch
-quantize: 1/4`, `new pattern length: 2 bars`, `scenes: descending`, `scenes:
-ascending` or `launch XY: off`. Quick presses apply in order; leaving settings
-mode clears queued actions. The enable pad queues a toggle, applied after
-settings load. The settings are saved in `user/launchpad.cfg` (`OXLP`, version 6;
-version 5 files load with new pattern length 1 bar; version 4 and older files
-load with scene launch quantization `1/32`; version 3 files load with scene
-order descending; version 2 files migrate old Brain root/scale values to the
-Brain setting, and version 1 files are read and migrated to 1/32). Old scale
+quantize: 1/4`, `new pattern length: 2 bars`, `default key mode: hybrid`,
+`scenes: descending`, `scenes: ascending` or `launch XY: off`. Quick presses
+apply in order; leaving settings mode clears queued actions. The enable pad
+queues a toggle, applied after settings load. The settings are saved in
+`user/launchpad.cfg` (`OXLP`, version 7; version 6 files load with default key
+mode full; version 5 files load with new pattern length 1 bar; version 4 and
+older files load with scene launch quantization `1/32`; version 3 files load
+with scene order descending; version 2 files migrate old Brain root/scale
+values to the Brain setting, and version 1 files are read and migrated to
+1/32). Old scale
 values keep their meanings: `chromatic`, `major`, `minor`, then the added
 `dorian`, `phrygian`, `lydian`, `mixolydian` and `locrian`; old Brain value 3 and old
 root value 12 become the Brain setting. Turning Launch XY
@@ -824,15 +840,16 @@ In Keys mode root pads are light blue, other notes white, chromatic notes
 outside the stock Brain scale off, drum pads light blue (red when muted, off
 without a sample), the drum page mute modifier pad red, punch-in FX pads amber, hybrid
 pitch bend pads green (pulsing while held), hybrid arp pads green/light blue,
-pattern bar pads white/light blue, and pads outside the grid or MIDI range
-dark. A note actively playing on the selected track turns its keys pad red; on
+pattern bar pads white/light blue for bars 1 to 4 and pink for bars 5 to 8, and
+pads outside the grid or MIDI range dark. A note actively playing on the selected track turns its keys pad red; on
 a drum track the sounding drum pad flashes white unless it is muted. The active
 mode button is green (including Scene mode) and the other dim white. In Pattern view the active page and bank arrows are
 green and the others dim white. In User settings mode the active mode button is
 green and the other three are dim white. In Keys mode the right column shows
 the selected track green and the other seven dim white; in Pattern view its top
 four length pads show the active pattern's bars 1 to 4 (white, with the playing
-bar pulsing light blue; dark without an active pattern), the fifth and sixth
+bar pulsing light blue; dark without an active pattern), or bars 5 to 8 in pink
+while a bar from 5 to 8 plays, the fifth and sixth
 send buttons are green and light blue, the seventh is the amber mixer button
 and the pattern select button is purple on the bottom; in Scene mode the right
 column is dark; in User settings mode the right column is dark. In Scene mode,

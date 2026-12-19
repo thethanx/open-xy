@@ -7,8 +7,9 @@
 // view, 1 Keys mode, 2 Scene mode, 3 User pad settings, 4 Performance mode),
 // the selected track (0..7, chosen by the right column CCs 19..89 in Keys
 // mode), and the pad LED state. In Pattern view the right column is the track
-// column: the top four buttons show/set the active pattern's length (bars 1 to
-// 4), the fifth and sixth are the FX I and FX II send buttons, the seventh is
+// column: the top four buttons show/set the active pattern's length on release
+// (short press bars 1 to 4, long press bars 5 to 8; bars 5 to 8 show pink),
+// the fifth and sixth are the FX I and FX II send buttons, the seventh is
 // the amber mixer button, and the bottom purple button (CC 19) is the pattern
 // select modifier. A tap on a send or mixer button latches that fader page with
 // persistent values; holding one turns every track column into a temporary
@@ -19,15 +20,16 @@
 // save returns to Pattern view. Holding Scene 0.5 s in Scene mode turns used
 // scenes red and pulsing; a pad press deletes that scene, and pressing Scene
 // again or another mode button leaves delete view. In Keys mode on an instrument
-// track, pressing Keys again toggles a hybrid layout: a 6x6 isomorphic grid,
+// track, Keys mode starts in the saved default key layout (full or hybrid)
+// and pressing Keys again toggles the hybrid layout: a 6x6 isomorphic grid,
 // 12 melodic punch-in FX in a 2x6 box at the top, pitch bend pads in column 7
 // (bottom row down, row above up), the arpeggiator toggle and three option
-// pads above them in column 7, and the active pattern's first four bars in the
-// top four pads of column 8. On a drum track the 6x4 sample box occupies the
-// bottom-left of columns 1 to 6, the arpeggiator controls are in column 7, the
-// active pattern's bar pads are the top four pads of column 8, and the red
-// mute modifier pad is the bottom pad of column 8 (hold it and tap a drum pad
-// to mute or restore that pad's saved volume). Performance mode opens when
+// pads above them in column 7, and the active pattern's eight bars in column
+// 8. On a drum track the 6x4 sample box occupies the bottom-left of columns 1
+// to 6, the arpeggiator controls are in column 7, the active pattern's eight
+// bar pads fill column 8, and the red mute modifier pad is the bottom pad of
+// column 7 (hold it and tap a drum pad to mute or restore that pad's saved
+// volume). Performance mode opens when
 // Session is released in Pattern view, and shows the 24 punch-in effects in the
 // bottom three rows: 12
 // percussion effects bottom-left (red, with the role bit
@@ -47,7 +49,8 @@ const u32 kSendModeOff = 0, kSendModeFx1 = 1, kSendModeFx2 = 2, kSendModeVolume 
 const u32 kLedOutOfScale = 32768;
 // User settings pad role bits and Scene mode state bits in key_state().
 const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048,
-          kLedQuant = 4096, kLedBrain = 8192, kLedEnable = 16384;
+          kLedQuant = 4096, kLedBrain = 8192, kLedEnable = 16384,
+          kLedKeyMode = 128;
 const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072,
           kLedSceneOrder = 262144, kLedSceneQuant = 4194304,
           kLedSceneDelete = 8388608;
@@ -59,8 +62,9 @@ const u32 kLedPerformanceTape = 524288,
 // bends down; bit 2 marks the pad held.
 const u32 kLedPitchBendUp = 16777216,
           kLedPitchBendDown = 33554432;
-// Keys hybrid pattern bar pads (column 8, top four rows): bit 4 marks the
-// activated playing bar. Bit 6 marks the drum page's red mute modifier pad.
+// Keys hybrid/drum pattern bar pads (column 8, all eight rows): bit 2 marks
+// bars 5 to 8 (pink), bit 4 marks the playing bar. Bit 6 marks the drum page's
+// red mute modifier pad (bottom of column 7).
 // Pattern view: holding Session 0.5 s enters delete view (used patterns bright
 // red, empty patterns amber); tapping a pad deletes that pattern.
 // Scene pad bit 27 marks the queued scene; the scene pad pulses in its colour.
@@ -101,8 +105,8 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // triggered from the pad, or else the current pattern of stock's selected
 // track. selected_pattern() returns the same value only while the pattern was
 // chosen with the purple pattern select button, so its pad can show purple.
-// A pattern's length in bars (1..4), or 0 for an invalid track or pattern. The
-// active bar (1..4) of the track's current pattern while playing, or 0 while
+// A pattern's length in bars (1..8), or 0 for an invalid track or pattern. The
+// active bar (1..8) of the track's current pattern while playing, or 0 while
 // stopped or unavailable.
 u32 active_pattern() __asm__("sdk_pattern_notes_active_pattern");
 u32 selected_pattern() __asm__("sdk_pattern_notes_selected_pattern");
@@ -127,7 +131,7 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track), bit 4 = punch-in FX
 // pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
-// drum mute modifier pad (bottom of column 8), bit 8 = a note is sounding on
+// drum mute modifier pad (bottom of column 7), bit 8 = a note is sounding on
 // the selected track, bit 15 = a chromatic note outside the stock Brain scale
 // (off); hybrid instrument Keys mode adds kLedPitchBendUp (bit 24) and
 // kLedPitchBendDown (bit 25) on the two pitch bend pads of column 6.
@@ -137,9 +141,11 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // send rows set kLedPerformanceSendLow (lower row, 30%) or
 // kLedPerformanceSendHigh (top row, 75%). User settings mode: bit 9 = white piano key, bit 10 = black piano key,
 // bit 11 = scale pad, bit 12 = quantization pad, bit 13 = Brain pad, bit 14 =
-// enable pad; bit 1 marks the selected or enabled pad; bit 18 = scene order pad
-// (bit 1 marks ascending); bit 22 = scene launch quantization button (bit 1
-// marks a non-off choice). Scene mode: 0 for an unused scene; otherwise bit 0
+// enable pad; bit 7 (kLedKeyMode) = default key mode pad (bit 1 marks hybrid);
+// bit 1 marks the selected or enabled pad; bit 18 = scene order pad (bit 1
+// marks ascending); bit 22 = scene launch quantization button (bit 1 marks a
+// non-off choice). The new pattern length pad (bit 29) stores bars - 1 in bits
+// 1..3 (1 to 8 bars). Scene mode: 0 for an unused scene; otherwise bit 0
 // is set, bit 16 = current scene, bit 17 = used/saved scene, and bit 23 marks
 // delete view (used scenes show red and pulsing). Other pads are dark.
 u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");

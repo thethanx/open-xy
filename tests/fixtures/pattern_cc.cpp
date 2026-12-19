@@ -88,12 +88,19 @@ int main() {
     require(pc::next_tick(96, 96) == 192, "tick 96 did not wait for the next 1/4");
     require(pc::next_tick(383, 384) == 384, "tick 383 did not wait for the next bar");
     require(pc::next_tick(100, 0) == 0, "pattern end made a tick target");
-    // Pattern length: 1 to 4 bars, 16 steps per bar.
-    require(pc::valid_pattern_bars(1) && pc::valid_pattern_bars(4) &&
-            !pc::valid_pattern_bars(0) && !pc::valid_pattern_bars(5),
+    // Pattern length: 1 to 8 bars, 16 steps per bar.
+    require(pc::kPatternBars == 8 && pc::valid_pattern_bars(1) &&
+            pc::valid_pattern_bars(4) && pc::valid_pattern_bars(8) &&
+            !pc::valid_pattern_bars(0) && !pc::valid_pattern_bars(9),
             "pattern bar range is wrong");
-    require(pc::pattern_length_steps(1) == 16 && pc::pattern_length_steps(4) == 64,
+    require(pc::pattern_length_steps(1) == 16 && pc::pattern_length_steps(4) == 64 &&
+            pc::pattern_length_steps(8) == 128,
             "pattern length steps are wrong");
+    // Default key mode: full (0) and hybrid (1) only.
+    require(pc::valid_key_mode(pc::kKeyModeFull) &&
+            pc::valid_key_mode(pc::kKeyModeHybrid) &&
+            !pc::valid_key_mode(pc::kKeyModeChoices),
+            "default key mode range is wrong");
     // Scene order setting: descending (default) and ascending only.
     require(pc::valid_scene_order(pc::kSceneDescending) &&
             pc::valid_scene_order(pc::kSceneAscending) &&

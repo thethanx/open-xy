@@ -182,18 +182,25 @@ int main() {
                 !pn::settings_scene_order_cell(3, 2) &&
                 !pn::settings_scene_order_cell(1, 1),
                 "scene order is not row 6 column 5");
+        require(pn::settings_key_mode_cell(6, 2) &&
+                !pn::settings_key_mode_cell(5, 2) &&
+                !pn::settings_key_mode_cell(6, 1) &&
+                !pn::settings_key_mode_cell(7, 2),
+                "default key mode is not row 6 column 7");
         require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
                 !pn::settings_enable_cell(0, 1), "the enable pad moved");
         for (u32 row_up = 0; row_up < pn::kSettingsGroupRows; ++row_up)
             for (u32 column = 0; column < 8; ++column) {
                 const bool known = (column == 0 && row_up == 0) ||
                     (column == 0 && row_up == 2) || (column == 1 && row_up == 2) ||
-                    (column == 3 && row_up == 2) || (column == 4 && row_up == 2);
+                    (column == 3 && row_up == 2) || (column == 4 && row_up == 2) ||
+                    (column == 6 && row_up == 2);
                 if (known) continue;
                 require(!pn::settings_quant_cell(column, row_up) &&
                         !pn::settings_new_pattern_length_cell(column, row_up) &&
                         !pn::settings_scene_quant_cell(column, row_up) &&
                         !pn::settings_scene_order_cell(column, row_up) &&
+                        !pn::settings_key_mode_cell(column, row_up) &&
                         !pn::settings_enable_cell(column, row_up),
                         "a page-setting cell outside the controls has a control");
             }
@@ -542,7 +549,7 @@ int main() {
         require(!pn::hybrid_bend_cell(5, 0, up) && !pn::hybrid_bend_cell(7, 0, up) &&
                 !pn::hybrid_bend_cell(6, 2, up),
                 "a cell outside the pitch bend pads was taken");
-        // Column 7 of hybrid Keys mode holds the first four bars of the active
+        // Column 7 of hybrid Keys mode holds all eight bars of the active
         // pattern; column 6 row_up 7 toggles the arpeggiator and rows 6, 5 and
         // 4 cycle encoder options 1, 2 and 3.
         require(pn::hybrid_arp_toggle_cell(6, 7) &&
@@ -562,7 +569,7 @@ int main() {
                     !pn::hybrid_arp_option_cell(7, 5, slot),
                     "a cell outside the hybrid arpeggiator option pads was taken");
         }
-        for (u32 row_up = 4; row_up < 8; ++row_up) {
+        for (u32 row_up = 0; row_up < 8; ++row_up) {
             u32 index = 99;
             require(pn::hybrid_bar_cell(7, row_up, index) &&
                         index == 7u - row_up,
@@ -570,9 +577,10 @@ int main() {
         }
         {
             u32 index = 99;
-            require(!pn::hybrid_bar_cell(6, 7, index) &&
-                    !pn::hybrid_bar_cell(7, 3, index) &&
-                    !pn::hybrid_bar_cell(7, 8, index),
+            require(pn::kHybridBarRows == 8 &&
+                    !pn::hybrid_bar_cell(6, 7, index) &&
+                    !pn::hybrid_bar_cell(7, 8, index) &&
+                    !pn::hybrid_bar_cell(8, 0, index),
                     "a cell outside the hybrid pattern bar pads was taken");
         }
         // Arpeggiator option words round trip for speed (9), pattern (6) and
@@ -592,12 +600,12 @@ int main() {
                 pn::arp_option_index(0, pn::kArpRangeChoices) == 0,
                 "the default arpeggiator pattern or range moved");
     }
-    // Drum page red mute modifier: column 7 bottom-right pad (row_up 0). The
-    // old column-7 slider is gone; columns 6 and 7 rows 4..7 are arp and bar
-    // pads shared with the hybrid Keys layout.
-    require(pn::drum_mute_cell(7, 0), "the red mute pad is not bottom-right");
-    require(!pn::drum_mute_cell(7, 1) && !pn::drum_mute_cell(6, 0) &&
-            !pn::drum_mute_cell(8, 0), "a cell outside the red mute pad was taken");
+    // Drum page red mute modifier: bottom pad of column 7 (column 6, row_up
+    // 0), leaving column 8 for all eight bar pads.
+    require(pn::drum_mute_cell(6, 0), "the red mute pad is not bottom of column 7");
+    require(!pn::drum_mute_cell(7, 0) && !pn::drum_mute_cell(6, 1) &&
+            !pn::drum_mute_cell(5, 0) && !pn::drum_mute_cell(8, 0),
+            "a cell outside the red mute pad was taken");
     for (u32 row_up = 1; row_up < 4; ++row_up) {
         u32 note = 0;
         require(!pn::drum_cell(7, row_up, note) && !pn::volume_muted(note),

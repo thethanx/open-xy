@@ -8,8 +8,8 @@
 // selects scenes; only used scenes are lit. Holding Scene 0.5 s shows used
 // scenes red and pulsing for deletion. Keys mode maps an isomorphic note grid,
 // with drum box, punch-in FX and volume slider on drum tracks. User mode sets
-// root, scale, Brain, launch quantization, scene launch quantization, enable
-// and scene order. Note hooks run on the MIDI task; launches queue for the
+// root, scale, Brain, launch quantization, new pattern length, scene launch
+// quantization, enable, scene order and default key mode. Note hooks run on the MIDI task; launches queue for the
 // pattern_cc controller update and settings pad presses queue for
 // settings_poll(). Stock COM/System menus are not touched. A mute affects the
 // whole track, survives pattern changes and shows the whole grid column red.
@@ -98,8 +98,11 @@ u32 held_track_for(u32 pad) {
     return track == kCurrentTrackPad ? current_track : track;
 }
 const u8 kNoPad = 0xff;
-// Pattern view right-column: the bar count button held now.
-volatile u8 held_length_bars;
+// Pattern view right-column: the bar count button held now (bars 1 to 4), plus
+// whether it passed the hold threshold (adding 4 bars) and whether a pattern
+// pad press already applied it.
+volatile u8 held_length_bars, held_length_long, held_length_used;
+volatile u32 held_length_press_us;
 // Pattern copy chord: while a pattern pad is held, an empty pad in the same
 // track receives a copy. The pad index lets the physical release clear it.
 volatile u8 pattern_copy_active, pattern_copy_track, pattern_copy_source,
@@ -237,6 +240,11 @@ const char* const kScaleLabels[pattern_cc::kScaleChoices] = {
     "chromatic", "major", "minor", "brain", "dorian", "phrygian",
     "lydian", "mixolydian", "locrian"
 };
+const char* const kLengthLabels[pattern_cc::kPatternBars] = {
+    "1 bar", "2 bars", "3 bars", "4 bars",
+    "5 bars", "6 bars", "7 bars", "8 bars"
+};
+const char* const kKeyModeLabels[pattern_cc::kKeyModeChoices] = {"full", "hybrid"};
 // The MIDI task queues settings actions; the controller path applies them and
 // shows the popup in settings_poll().
 
@@ -286,7 +294,7 @@ void popup_text(char* out, u32 size, const char* prefix, const char* label) {
 // Each slot packs the action in the high nibble and its value in the low nibble.
 enum SettingsAction {
     kActionRoot = 1, kActionScale, kActionBrain, kActionQuant, kActionEnable,
-    kActionSceneOrder, kActionSceneQuant, kActionNewPatternLength
+    kActionSceneOrder, kActionSceneQuant, kActionNewPatternLength, kActionKeyMode
 };
 const u32 kSettingsQueue = 16;
 volatile u8 settings_queue[kSettingsQueue];
@@ -306,6 +314,9 @@ void end_fader_modes();
 
 void clear_pattern_modifiers() {
     held_length_bars = 0;
+    held_length_long = 0;
+    held_length_used = 0;
+    held_length_press_us = 0;
     pattern_select_held = 0;
     pattern_copy_active = 0;
     pattern_copy_track = 0;
@@ -462,6 +473,8 @@ void settings_pad(u32 column, u32 row_up) {
         queue_action(kActionEnable, 0);
     } else if (settings_scene_order_cell(column, row_up)) {
         queue_action(kActionSceneOrder, 0);
+    } else if (settings_key_mode_cell(column, row_up)) {
+        queue_action(kActionKeyMode, 0);
     }
 }
 
@@ -493,6 +506,9 @@ u32 settings_key_state(u32 column, u32 row_up) {
         return settings_state(kLedEnable, pattern_cc::enabled());
     if (settings_scene_order_cell(column, row_up))
         return settings_state(kLedSceneOrder, pattern_cc::scene_order() != 0);
+    if (settings_key_mode_cell(column, row_up))
+        return settings_state(kLedKeyMode,
+                              pattern_cc::default_key_mode() == pattern_cc::kKeyModeHybrid);
     return 0;
 }
 
@@ -1734,7 +1750,9 @@ u32 note_on_impl(u8* record) {
     pattern_copy_pad = static_cast<u8>(pad);
     set_active_pattern(track, pattern);
     if (held_length_bars) {
-        pattern_cc::queue_length(track, pattern, held_length_bars);
+        const u32 target = held_length_bars + (held_length_long ? 4u : 0u);
+        pattern_cc::queue_length(track, pattern, target);
+        held_length_used = 1;
         return current_track;
     }
     pattern_cc::control_change(pattern_cc::kFirstCc + track, pattern + 1);
@@ -1846,6 +1864,9 @@ void set_mode(u32 value) {
     release_held_notes();
     clear_pattern_controls();
     current_mode = static_cast<u8>(value);
+    if (current_mode == kModeKeys && !drum_track() &&
+        pattern_cc::default_key_mode() == pattern_cc::kKeyModeHybrid)
+        keys_hybrid = 1;
     clear_settings_queue();
 }
 
@@ -1960,7 +1981,7 @@ void prepare_key_frame(KeyFrame& frame) {
             frame.muted_mask |= 1u << i;
 }
 // Pattern bar and arpeggiator controls shared by hybrid instrument Keys mode
-// and the drum page (column 6 rows 4..7, column 7 rows 4..7).
+// and the drum page (column 6 rows 4..7, column 7 bars 1..8).
 bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state) {
     u32 bar = 0;
     if (hybrid_bar_cell(column, row_up, bar)) {
@@ -1970,6 +1991,7 @@ bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state
         const u32 bars = pattern_cc::pattern_bars(active_track, pattern);
         if (!bars || bar >= bars) { state = 0; return true; }
         state = 1u | kLedPatternBar;
+        if (bar >= 4u) state |= 2u;
         u32 project, live;
         if (pattern_cc::pattern_playing_bar(active_track) == bar + 1u &&
             loaded_project(project) && scene_live(project, live) &&
@@ -2136,6 +2158,12 @@ void settings_poll(u32 now_us) {
             enter_pattern_delete_view();
         }
     }
+    if (current_mode == kModePatterns && held_length_bars && !held_length_long && now_us) {
+        if (!held_length_press_us) held_length_press_us = now_us;
+        const u32 elapsed = now_us - held_length_press_us;
+        if (elapsed >= kButtonHoldUs && elapsed < 0x80000000u)
+            held_length_long = 1;
+    }
     if (fader_button && !fader_button_hold && now_us) {
         if (!fader_press_us) fader_press_us = now_us;
         const u32 elapsed = now_us - fader_press_us;
@@ -2193,12 +2221,19 @@ void settings_poll(u32 now_us) {
                 break;
             }
             case kActionNewPatternLength: {
-                const u32 next = (pattern_cc::new_pattern_length() % kPatternLengthBars) + 1u;
+                const u32 next = (pattern_cc::new_pattern_length() % pattern_cc::kPatternBars) + 1u;
                 pattern_cc::set_new_pattern_length(next);
-                if (next == 1) copy_text(text, "new pattern length: 1 bar", sizeof(text));
-                else if (next == 2) copy_text(text, "new pattern length: 2 bars", sizeof(text));
-                else if (next == 3) copy_text(text, "new pattern length: 3 bars", sizeof(text));
-                else copy_text(text, "new pattern length: 4 bars", sizeof(text));
+                popup_text(text, sizeof(text), "new pattern length: ",
+                           next >= 1u && next <= pattern_cc::kPatternBars
+                               ? kLengthLabels[next - 1u] : nullptr);
+                break;
+            }
+            case kActionKeyMode: {
+                const u32 next = pattern_cc::default_key_mode() == pattern_cc::kKeyModeHybrid
+                    ? pattern_cc::kKeyModeFull : pattern_cc::kKeyModeHybrid;
+                pattern_cc::set_default_key_mode(next);
+                popup_text(text, sizeof(text), "default key mode: ",
+                           next < pattern_cc::kKeyModeChoices ? kKeyModeLabels[next] : nullptr);
                 break;
             }
             case kActionEnable: {
@@ -2381,15 +2416,24 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                         if (value) {
                             if (held_length_bars != bars) {
                                 held_length_bars = static_cast<opxy::u8>(bars);
+                                held_length_long = 0;
+                                held_length_used = 0;
+                                held_length_press_us = clock_us;
+                            }
+                        } else if (held_length_bars == bars) {
+                            if (!held_length_used) {
+                                const opxy::u32 target = bars + (held_length_long ? 4u : 0u);
                                 const opxy::u32 active = active_pattern();
                                 if (active) {
                                     const opxy::u32 index = active - 1u;
                                     opxy::platform::pattern_cc::queue_length(
-                                        index / 16u, index % 16u, bars);
+                                        index / 16u, index % 16u, target);
                                 }
                             }
-                        } else if (held_length_bars == bars) {
                             held_length_bars = 0;
+                            held_length_long = 0;
+                            held_length_used = 0;
+                            held_length_press_us = 0;
                         }
                     }
                 }

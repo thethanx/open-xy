@@ -7,9 +7,10 @@
 // current bank, row r (top first) is pattern r + 1 on the current page.
 // Pattern view: Up/Down (CC 91/92) select pages 1..8 or 9..16; Left/Right
 // (CC 93/94) select track banks 1..8 or 9..16; top four track-column buttons
-// (CC 89, 79, 69, 59) set the active pattern's length; fifth and sixth
-// (CC 49/39) are FX I/II send buttons; seventh (CC 29) is the amber mixer
-// button; bottom (CC 19, purple) is the pattern select hold modifier. A tap on
+// (CC 89, 79, 69, 59) set the active pattern's length on release: a short
+// press sets bars 1 to 4 and a 0.5 s hold adds 4 (bars 5 to 8); fifth and
+// sixth (CC 49/39) are FX I/II send buttons; seventh (CC 29) is the amber
+// mixer button; bottom (CC 19, purple) is the pattern select hold modifier. A tap on
 // a send or mixer button latches its fader page with persistent values; a hold
 // turns every track column into a temporary fader and restores the live values
 // on release. A pad below the track's last pattern creates and launches the
@@ -23,15 +24,16 @@
 // Session in Pattern view opens Performance mode, and from Performance or any
 // other mode opens Pattern view. Keys mode (CC 97) maps an isomorphic grid,
 // with per-track octave; on a drum track the 6x4 sample box plays the 24 drum
-// samples, column 7 holds the arpeggiator controls, column 8 holds the active
-// pattern's bar pads at the top and the red mute modifier at the bottom (hold
-// it and tap a drum pad to mute or restore that pad's saved level). Pressing
-// Keys again on an instrument track toggles a hybrid layout: a 6x6 isomorphic
+// samples, column 7 holds the arpeggiator controls and the red mute modifier
+// at the bottom (hold it and tap a drum pad to mute or restore that pad's saved
+// level), and column 8 holds the active pattern's eight bar pads. On an
+// instrument track Keys mode starts in the saved default layout (full or
+// hybrid); pressing Keys again toggles the hybrid layout: a 6x6 isomorphic
 // grid, a 2x6 melodic punch-in FX box at the top, pitch bend pads in column 7
 // with the arpeggiator toggle and option pads above them, and the active
-// pattern's four bar pads in column 8. User (CC 98) selects settings: root,
+// pattern's eight bar pads in column 8. User (CC 98) selects settings: root,
 // scale, Brain, launch quantization, new pattern length, scene launch
-// quantization, enable and scene order. A mute affects the whole track and
+// quantization, enable, scene order and default key mode. A mute affects the whole track and
 // survives pattern changes; the column shows red. With Launch XY off, controls
 // pass to stock except User can still open settings to enable Launch XY.
 namespace opxy { namespace platform { namespace pattern_notes {
@@ -44,8 +46,9 @@ const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
           kSession = 95, kScene = 96, kKeys = 97, kUser = 98;
 // The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
-// Pattern view track column: top four set length, fifth/sixth send faders,
-// seventh mixer faders, bottom purple (19) pattern select.
+// Pattern view track column: top four set length (short press bars 1 to 4,
+// long press bars 5 to 8), fifth/sixth send faders, seventh mixer faders,
+// bottom purple (19) pattern select.
 const u32 kPatternSelectCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
           kPatternSend2Cc = 39, kPatternLengthBars = 4;
 const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
@@ -142,6 +145,7 @@ using opxy::pattern_notes::kLedQuant;
 using opxy::pattern_notes::kLedBrain;
 using opxy::pattern_notes::kLedEnable;
 using opxy::pattern_notes::kLedOutOfScale;
+using opxy::pattern_notes::kLedKeyMode;
 using opxy::pattern_notes::kLedSceneCurrent;
 using opxy::pattern_notes::kLedSceneUsed;
 using opxy::pattern_notes::kLedSceneOrder;
@@ -248,14 +252,16 @@ const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
 const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
 // The bottom three rows are four 2x3 page-setting groups. Group 0 (columns 0
 // and 1) holds the current page settings; the other three groups stay free for
-// future page settings. Group 0 holds launch quantization (row 2 column 1),
-// new pattern length next to it (row 2 column 2), scene launch quantization in
-// row 3 column 4 and scene order next to it in row 3 column 5 (one-based).
+// future page settings. Group 0 holds launch quantization (row 6 column 1,
+// row_up 2 column 0), new pattern length next to it (row 6 column 2), default
+// key mode at row 6 column 7, scene launch quantization in row 6 column 4 and
+// scene order next to it in row 6 column 5.
 const u32 kSettingsGroupColumns = 2, kSettingsGroupRows = 3, kSettingsGroups = 4;
 const u32 kSettingsLaunchQuantColumn = 0, kSettingsLaunchQuantRow = 2;
 const u32 kSettingsNewPatternLengthColumn = 1, kSettingsNewPatternLengthRow = 2;
 const u32 kSettingsSceneQuantColumn = 3, kSettingsSceneQuantRow = 2;
 const u32 kSettingsSceneOrderColumn = 4, kSettingsSceneOrderRow = 2;
+const u32 kSettingsKeyModeColumn = 6, kSettingsKeyModeRow = 2;
 const u32 kSettingsEnableColumn = 0, kSettingsEnableRow = 0;
 inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
     if (row_up == 6 && column < 7) {
@@ -302,6 +308,9 @@ inline bool settings_enable_cell(u32 column, u32 row_up) {
 }
 inline bool settings_scene_order_cell(u32 column, u32 row_up) {
     return column == kSettingsSceneOrderColumn && row_up == kSettingsSceneOrderRow;
+}
+inline bool settings_key_mode_cell(u32 column, u32 row_up) {
+    return column == kSettingsKeyModeColumn && row_up == kSettingsKeyModeRow;
 }
 inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mask, u32& mode) {
     if (parent_root >= 12 || key >= 12 || family >= 2) return false;
@@ -364,8 +373,8 @@ inline bool punch_cell(u32 column, u32 row_up, u32& note) {
 // bottom-left, the 12 melodic punch-in FX (MIDI 65 to 76) in a 6x2 box at the
 // top-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), the
 // arpeggiator toggle above them (column 6, row_up 7) with three option pads
-// underneath (row_up 6, 5 and 4 for encoder 1, 2 and 3), and the top four pads
-// of column 7 are the bar buttons of the active pattern (bar 1 at row_up 7).
+// underneath (row_up 6, 5 and 4 for encoder 1, 2 and 3), and all eight pads of
+// column 7 are the bar buttons of the active pattern (bar 1 at row_up 7).
 const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
 inline bool hybrid_grid_cell(u32 column, u32 row_up) {
     return column < kHybridGridColumns && row_up < kHybridGridRows;
@@ -393,9 +402,9 @@ inline bool hybrid_arp_option_cell(u32 column, u32 row_up, u32& slot) {
     slot = 6u - row_up;
     return true;
 }
-const u32 kHybridBarColumn = 7, kHybridBarRows = 4;
+const u32 kHybridBarColumn = 7, kHybridBarRows = 8;
 inline bool hybrid_bar_cell(u32 column, u32 row_up, u32& index) {
-    if (column != kHybridBarColumn || row_up < 4 || row_up >= 8) return false;
+    if (column != kHybridBarColumn || row_up >= kHybridBarRows) return false;
     index = 7u - row_up;
     return true;
 }
@@ -462,9 +471,10 @@ inline bool performance_pad_group(u32 column, u32 row_up, bool& instrument) {
     return true;
 }
 
-// The drum page's red mute modifier is the bottom pad of column 8 (column 7,
-// row_up 0). Hold it and tap a drum pad to mute it or restore its saved level.
-const u32 kDrumMuteColumn = 7, kDrumMuteRow = 0;
+// The drum page's red mute modifier is the bottom pad of column 7 (column 6,
+// row_up 0), leaving column 8 for all eight pattern bar pads. Hold it and tap
+// a drum pad to mute it or restore its saved level.
+const u32 kDrumMuteColumn = 6, kDrumMuteRow = 0;
 const i32 kVolumeMutedDb = -30;
 inline bool drum_mute_cell(u32 column, u32 row_up) {
     return column == kDrumMuteColumn && row_up == kDrumMuteRow;
