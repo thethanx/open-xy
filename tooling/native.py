@@ -447,6 +447,9 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
          **({LATE_BLOCKS: True} if late else {})})
+    if any(e.id == 'bar_controls' for e in machines.extensions):
+        from .bar_controls_profile import configure
+        configure(profile)
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
@@ -1346,6 +1349,7 @@ def service_users(machines):
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
             ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
+            ['bar_controls' for e in extensions_of(machines) if e.id == 'bar_controls'] +
             ['padMix' for m in machines if pad_mix(m)] +
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
@@ -1899,6 +1903,8 @@ def check_companion_room(machines, services):
     if 'drum_locks' not in services:
         return
     need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
+    if 'bar_controls' in services:
+        need += 8 * (96 + 16 * 120)  # Maximum bar_controls companion section alongside locks and parts
     require(need <= COMPANION_LIMIT,
             f'{len(machines)} machines leave a project companion less room than its step locks can take: '
             f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')
@@ -2454,6 +2460,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'project_companion' and 'bar_controls' in services:
+            from .bar_controls_profile import companion_unit
+            return cxx(companion_unit(ROOT / TEMPLATES, folder))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
@@ -3497,3 +3506,8 @@ def main(argv=None, command=None):
         if created and args.out.exists():
             shutil.rmtree(args.out)
         return 1
+
+
+# Allocate BAR input units only in selections carrying the extension.
+SDK_UNITS += ('bar_controls', 'bar_controls_hooks', 'bar_controls_display', 'bar_dense_probe')
+UNIT_SERVICES.update(dict.fromkeys(('bar_controls', 'bar_controls_hooks', 'bar_controls_display', 'bar_dense_probe'), 'bar_controls'))
