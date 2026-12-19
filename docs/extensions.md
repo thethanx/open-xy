@@ -369,6 +369,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `bend_keys` | | A Shift double tap makes `-` and `+` a momentary pitch bend of the selected track instead of stock's octave and track transpose, and the next double tap gives them back ([Bend keys](#bend-keys)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
@@ -825,6 +826,36 @@ sites keep stock's bytes and its units (`pattern_notes`, `pattern_notes_hooks`)
 are not linked. The sites, and why they are where they are, are in
 [the firmware contract](abi-1.2.1.md#patterns-from-pad-notes).
 OS 1.2.1 only.
+
+## Bend keys
+
+The `bend_keys` build capability gives `-` and `+` a second job: a pitch bend. Tap
+Shift twice, the second release within 200 ms, and bend mode is set; the same double
+tap clears it. A Shift press longer than 250 ms is a hold, not a tap. Each change
+shows stock's popup in the middle of the screen: `+/- pitch bend activated`, then
+`+/- pitch bend deactivated`.
+
+While bend mode is set, a press of `-` or `+` is taken before stock sees it, so it
+changes no octave and transposes no track. A press stays stock's when another control
+or Shift is held, and on stock's tempo page, where the keys change the tempo; so bend
+mode takes no other use of them, and Metronome's own job with them needs no case. A
+held key bends the selected track at 600 cents a second, as far as the track's own
+bend range, and letting go returns it the same way. A keyboard key held down does not
+stop a bend. The latch holds no pitch, so a track left mid-bend is cleared at once.
+
+The bend is stock's. The keys call the entry stock's strip dispatch calls,
+`0x8d5974e0(0x860c6adc, track, pressure, 0)`, so the track's own bend range applies and
+the voices of any engine move. Full deflection is 8191: a value goes out on a change, a
+held one every 100 ms, and 0 on release. A settings extension turns it on:
+
+```json
+{"id": "bend_keys", "name": "Bend keys",
+ "description": "A Shift double tap makes -/+ a momentary pitch bend; the next double tap gives back their stock keys.",
+ "claims": [], "actions": [], "capabilities": ["bend_keys"]}
+```
+
+Off, its two sites keep stock's bytes and its unit (`bend_latch`) is not linked, so `-`
+and `+` keep stock's job. OS 1.2.1 only.
 
 ## Master processor
 

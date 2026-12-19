@@ -21,6 +21,7 @@
     "aux_brain": {"build": true},
     "pattern_cc": {"build": true},
     "pattern_notes": {"build": true},
+    "bend_keys": {"build": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"]},
     "pitch_constants": {"build": true},
     "hot_code": {"build": true, "step": true},
