@@ -180,7 +180,16 @@ bool monitor_input(bool enabled) {
     monitor_requested = true;
     return extension_monitor_input(enabled);
 }
-const extensions::MotionActions motion_actions = {monitor_input};
+bool launch_pattern(const extensions::Context& expected, u32 track, u32 pattern) {
+    if (!dispatching || transaction.scope != ActionScope::motion ||
+        !(transaction.granted & action_launch_pattern)) return false;
+    bool playing = false;
+    const RecordingContext now = extension_context(playing);
+    if (!(now == expected.recording) || playing != expected.playing ||
+        !(now == current.recording) || playing != current.playing) return false;
+    return extension_launch_pattern(track, pattern);
+}
+const extensions::MotionActions motion_actions = {monitor_input, launch_pattern};
 }
 
 static const ExtensionEntry* monitor_owner() {
@@ -207,6 +216,8 @@ void extensions_sync() {
     if (dispatching || !ready()) return;
     if (extension_checkpoint_backend().sync) extension_checkpoint_backend().sync();
     current.recording = extension_context(current.playing);
+    extension_grid(current.grid);
+    current.transport = extension_transport();
     dispatching = true;
     for (u32 i = 0; i < entry_count; ++i)
         if (entries[i].hooks->context) entries[i].hooks->context(current);

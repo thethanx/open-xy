@@ -8,7 +8,8 @@
     "edit_notes": {"requires": "record_double_tap"},
     "notify": {},
     "monitor_input": {"event": "motion", "exclusive": true},
-    "checkpoint": {}
+    "checkpoint": {},
+    "launch_pattern": {"event": "motion"}
   },
   "capabilities": {
     "long_samples": {},
@@ -18,6 +19,8 @@
     "block_trims": {"build": true},
     "output_slack": {"build": true},
     "aux_brain": {"build": true},
+    "pattern_cc": {"build": true},
+    "pattern_notes": {"build": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"]},
     "pitch_constants": {"build": true},
     "hot_code": {"build": true, "step": true},

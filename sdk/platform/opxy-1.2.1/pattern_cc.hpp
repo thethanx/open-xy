@@ -1,0 +1,157 @@
+#pragma once
+#include <opxy/types.hpp>
+
+// The pattern_cc capability: CC 108 to 123 play pattern 1 to 16 on track 1 to 16.
+// Stock's control-change handler queues requests on the MIDI task, and the
+// controller update pastes them. A value above the track's pattern count is
+// ignored, because stock's paste would clamp it to the last pattern instead.
+namespace opxy { namespace platform { namespace pattern_cc {
+
+// CC 108 is track 1 and CC 123 is track 16; value 1 is pattern 1 and 16 is
+// pattern 16. Stock acts on no CC above 107, so it leaves these alone.
+const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;
+
+// Launch XY settings, stored in user/launchpad.cfg. Launch quantization is in
+// 96-per-quarter transport ticks, except off (start at once) and pattern end,
+// which waits for the track's current pattern to finish.
+enum Quantization {
+    kQuantOff = 0, kQuant32, kQuant16, kQuant8, kQuant4, kQuant2, kQuantBar, kQuantPatternEnd,
+    kQuantizationChoices
+};
+inline u32 quantum_ticks(u32 quantization) {
+    switch (quantization) {
+        case kQuant32: return 12;
+        case kQuant16: return 24;
+        case kQuant8: return 48;
+        case kQuant4: return 96;
+        case kQuant2: return 192;
+        case kQuantBar: return 384;
+        default: return 0;
+    }
+}
+inline bool valid_quantization(u32 quantization) { return quantization < kQuantizationChoices; }
+// The next grid line after a tick (strictly after it), or 0 for off or pattern end.
+inline u32 next_tick(u32 tick, u32 quantum) {
+    if (!quantum) return 0;
+    return (tick / quantum + 1u) * quantum;
+}
+
+// Keys mode: root pitch class 0..11 (C..B). Scale: chromatic, major, minor,
+// or the Brain mode names (dorian, phrygian, lydian, mixolydian, locrian). Brain is
+// one separate setting that replaces both root and scale. Value 3 was the old
+// saved Brain scale and is migrated to the Brain setting.
+enum Root { kRootChoices = 12 };
+enum Scale {
+    kScaleChromatic = 0, kScaleMajor = 1, kScaleMinor = 2, kScaleBrain = 3,
+    kScaleDorian = 4, kScalePhrygian = 5, kScaleLydian = 6, kScaleMixo = 7,
+    kScaleLocrian = 8, kScaleChoices = 9
+};
+inline bool valid_root(u32 root) { return root < kRootChoices; }
+inline bool valid_scale(u32 scale) { return scale < kScaleChoices && scale != kScaleBrain; }
+// Seven-note pitch-class mask relative to the root (bit 0 = root), or 0 for
+// chromatic and brain (brain resolves its mask from the stock Brain triple).
+inline u32 scale_mask(u32 scale) {
+    switch (scale) {
+        case kScaleMajor: return 0x0ab5u;
+        case kScaleMinor: return 0x05adu;
+        case kScaleDorian: return 0x06adu;
+        case kScalePhrygian: return 0x05abu;
+        case kScaleLydian: return 0x0ad5u;
+        case kScaleMixo: return 0x06b5u;
+        case kScaleLocrian: return 0x056bu;
+        default: return 0;
+    }
+}
+
+// What a message or pad asks for: a track from 0 to 15 and a pattern from 0 to 15.
+struct Request {
+    u32 track, index;
+};
+
+// The request a message makes, or false for one this capability does not take:
+// a number outside 108 to 123, value 0, or a value above the 16 patterns.
+inline bool request_for(u32 number, u32 value, Request& out) {
+    if (number < kFirstCc || number >= kFirstCc + kTracks) return false;
+    if (!value || value > kPatterns) return false;
+    out.track = number - kFirstCc;
+    out.index = value - 1;
+    return true;
+}
+
+// Whether the track holds the pattern. A value above its count is ignored: the
+// paste would not refuse it, it would clamp to the last pattern.
+inline bool holds(u32 index, u32 count) { return index < count; }
+
+// Pattern length is stored in steps at the record's first byte, 16 steps per
+// bar. Bars are 1 to 4.
+const u32 kPatternBars = 4, kPatternStepsPerBar = 16;
+inline bool valid_pattern_bars(u32 bars) { return bars >= 1 && bars <= kPatternBars; }
+inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
+
+// Scene mode order: descending starts scene 1 at the top-left (default), and
+// ascending starts scene 1 at the bottom-left. Saved in user/launchpad.cfg.
+enum SceneOrder { kSceneDescending = 0, kSceneAscending = 1, kSceneOrderChoices = 2 };
+inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
+
+// Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
+// selected division. Scene selection has its own launch quantization. Off, MIDI
+// behaves as stock. Default on, 1/32 note for both.
+void ensure_settings();
+bool enabled();
+void set_enabled(bool on);
+u32 quantization();
+void set_quantization(u32 value);
+// Length in bars (1..4) that a newly created pattern starts with.
+u32 new_pattern_length();
+void set_new_pattern_length(u32 bars);
+u32 scene_quantization();
+void set_scene_quantization(u32 value);
+u32 root_note();
+void set_root_note(u32 value);
+u32 scale();
+void set_scale(u32 value);
+bool brain();
+void set_brain(bool on);
+u32 scene_order();
+void set_scene_order(u32 value);
+
+// The track's pattern count, or 0 without a loaded project.
+u32 pattern_count(u32 track);
+
+// A pattern's length in bars (1..4), or 0 for an invalid track or pattern.
+u32 pattern_bars(u32 track, u32 pattern);
+
+// Whether an existing pattern holds no notes.
+bool pattern_empty(u32 track, u32 pattern);
+
+// The active bar (1..4) of the track's current pattern while playing, or 0
+// while stopped or unavailable.
+u32 pattern_playing_bar(u32 track);
+
+// The pattern queued for a track as index + 1, or 0 when none waits.
+u32 queued(u32 track);
+
+// The scene queued to launch as index + 1, or 0 when none waits.
+u32 queued_scene();
+
+// Queue creating the next pattern on a track and launching it (MIDI task).
+void queue_create(u32 track);
+
+// Queue setting one pattern's length in bars, 1 to 4 (MIDI task).
+void queue_length(u32 track, u32 pattern, u32 bars);
+
+// Queue copying a pattern into an existing empty slot or the next slot.
+void queue_copy(u32 track, u32 source, u32 target);
+
+// A control change arrived (MIDI task). Queues a launch and returns at once.
+void control_change(u32 number, u32 value);
+
+// A scene pad was pressed (MIDI task). Queues selecting that scene; the
+// controller update applies the scene launch quantization.
+void queue_scene(u32 scene);
+
+// One controller update (controller path). Schedules and pastes launches and
+// scene selections whose quantization boundary arrived.
+void controller_update(u32 controller);
+
+}}}

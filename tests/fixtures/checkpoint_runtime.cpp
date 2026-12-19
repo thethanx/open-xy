@@ -40,6 +40,9 @@ const ExtensionEntry* extension_collection(u32& count) { count = 2; return known
 const ExtensionRegistry& extension_registry() { return known_registry; }
 const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {nullptr, backend}; return b; }
 RecordingContext extension_context(bool& playing) { playing = true; return context; }
+void extension_grid(extensions::Grid&) {}
+Transport extension_transport() { return Transport{}; }
+bool extension_launch_pattern(u32, u32) { return false; }
 TrackPattern extension_pattern(u32) { return {2, 7680, 3, true}; }
 i32 extension_position(u32) { return 0; }
 u32 extension_scaled_delta(u32, u32 n) { return n; }

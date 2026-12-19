@@ -6,6 +6,7 @@
 #include <extension_stock.cpp>
 #include <input_monitor_stock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
+extern "C" opxy::u32 sdk_pattern_cc_queued(opxy::u32) { return 0; }
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 
@@ -14,8 +15,14 @@ opxy::u32 stock_gui_role() { return 1; }
 using namespace opxy;
 using namespace opxy::platform;
 namespace {
-u32 project_id = 1, selected = 0, input_enabled = 1, screen = 0;
+const u32 kFakeProject = 0x90000000;
+u32 project_id = kFakeProject, selected = 0, input_enabled = 1, screen = 0;
 u32 project_loading, input_source, monitor_active, monitor_writes, monitoring_disabled;
+u32 project_generation = 1, project_change = 1, ticks96 = 0;
+u16 project_bpm = 1200;
+u32 launch_publishes, launch_track;
+u8 pasted_record[33];
+alignas(4) unsigned char project_image[0xd7c + 16 * 0x53f44 + 16];
 u32 live_monitor_word;
 i16 motion_axes[3] = {100, -200, 300};
 u32 pattern_id = 2, track_length = 16, scale = 3, quantization = 0;
@@ -125,6 +132,13 @@ void popup(const char* text,u32 a,u32 b,u32 duration) {
     for (u32 i=0;i<sizeof(expected);++i) failed |= text[i]!=expected[i];
     failed |= a!=1 || b || duration!=0x3f000000u; ++popups;
 }
+void paste_scene(const void* record) {
+    for (u32 i = 0; i < 33; ++i) pasted_record[i] = static_cast<const u8*>(record)[i];
+}
+void publish_track(u32 controller, u32 track) {
+    failed |= controller != 0x860c6adc; launch_track = track; ++launch_publishes;
+}
+const volatile u16* get_bpm() { return &project_bpm; }
 void key(u32 key, bool pressed, u32 elapsed=50000) {
     clock_time += elapsed;
     const u32 event[4]={key, pressed ? 100u : 0u, 123, 456};
@@ -144,6 +158,12 @@ Address host_stock_address(Address address) {
     switch (address) {
         case 0x840a0524: return reinterpret_cast<Address>(&project_id);
         case 0x840a0528: return reinterpret_cast<Address>(&project_loading);
+        case 0x840a0538: return reinterpret_cast<Address>(&project_generation);
+        case 0x840a0530: return reinterpret_cast<Address>(&project_change);
+        case 0x86bd0080: return reinterpret_cast<Address>(&ticks96);
+        case 0x8d584210: return reinterpret_cast<Address>(&get_bpm);
+        case 0x8d585b90: return reinterpret_cast<Address>(&paste_scene);
+        case 0x8d597730: return reinterpret_cast<Address>(&publish_track);
         case 0x86bd4ec0: return reinterpret_cast<Address>(&live_monitor_word);
         case 0x8d5acea8: return reinterpret_cast<Address>(&live_monitor_set);
         case 0x08037ba0: return reinterpret_cast<Address>(motion_axes);
@@ -185,6 +205,9 @@ Address host_stock_address(Address address) {
     }
     static const u32 ratios[32]={3,1,2,1,4,3,1,1,3,4,1,2,1,3,1,4,1,5,1,6,1,7,1,8,1,9,1,12,1,16,1,32};
     if (address>=0x840a36e0 && address<0x840a3760) return reinterpret_cast<Address>(ratios)+(address-0x840a36e0);
+    const Address project_base = kFakeProject;
+    if (address >= project_base && address < project_base + sizeof project_image)
+        return reinterpret_cast<Address>(project_image) + (address - project_base);
     __builtin_trap();
 }
 }}
@@ -204,7 +227,7 @@ int main() {
     // The controller update forwards and refreshes the context.
     sdk_extensions_controller_update(0x860c6adc,17); CHECK(loop_calls==1 && seen.contexts>=1);
     const extensions::RecordingContext& c = seen.context.recording;
-    CHECK(c.project==1 && c.pattern==2 && c.track==0 && c.length==16*480 && c.scale==3);
+    CHECK(c.project==kFakeProject && c.pattern==2 && c.track==0 && c.length==16*480 && c.scale==3);
     CHECK(c.editable && c.recordable && !seen.context.playing);
     CHECK(seen.motions == 1 && seen.motion.x == 100 && seen.motion.y == -200 && seen.motion.z == 300);
     CHECK(seen.motion.valid && seen.motion.time == clock_time && seen.monitor.available && !monitor_writes);
@@ -306,6 +329,48 @@ int main() {
     CHECK(!extension_monitor_input(true) && !monitor_active);
     recorder_mode = 0;
     CHECK(extension_monitor_input(false));
+
+    // The grid and transport in Context, cached by the project's edit counter.
+    project_id = kFakeProject;
+    const u32 track0 = 0xd7c;
+    *reinterpret_cast<u32*>(project_image + track0 + 0x53f40) = 2;
+    *reinterpret_cast<i16*>(project_image + track0 + 0x53f4 + 0x457c + 0x786) = 5;
+    project_image[6] = 0;
+    project_image[0x98] = 1;
+    project_image[0x98 + 16] = 2;
+    ++project_change;
+    ticks96 = 384; playing = 1;
+    sdk_extensions_controller_update(0x860c6adc, 17);
+    CHECK(seen.context.grid.current[0] == 1 && seen.context.grid.counts[0] == 2);
+    CHECK(seen.context.grid.notes[0][1] == 1 && seen.context.grid.notes[0][0] == 0);
+    CHECK(seen.context.grid.muted[0] == 1 && seen.context.grid.muted[1] == 0);
+    CHECK(seen.context.transport.bpm_x10 == 1200 && seen.context.transport.ticks96 == 384 &&
+          seen.context.transport.playing);
+    playing = 0; ticks96 = 0;
+    // A count change moves with the edit counter; the current byte is read every update.
+    *reinterpret_cast<u32*>(project_image + track0 + 0x53f40) = 3;
+    ++project_change;
+    project_image[0x98] = 2;
+    project_image[0x98 + 16] = 0;
+    sdk_extensions_controller_update(0x860c6adc, 17);
+    CHECK(seen.context.grid.counts[0] == 3 && seen.context.grid.current[0] == 2);
+    CHECK(seen.context.grid.muted[0] == 0);
+    // A launch pastes the live scene record, refreshes and publishes one track.
+    last_track = 0;
+    CHECK(extension_launch_pattern(0, 0) && pasted_record[0] == 0 && launch_track == 0 && launch_publishes == 1);
+    CHECK(pasted_record[8] == 0);
+    pasted_record[0] = 9;
+    CHECK(extension_launch_pattern(0, 2) && pasted_record[0] == 9);  // still plays it: no paste
+    pasted_record[0] = 9;
+    CHECK(extension_launch_pattern(0, 1));  // the track now holds 3 patterns: 0 to 2
+    CHECK(pasted_record[0] == 1 && launch_publishes == 2);
+    CHECK(!extension_launch_pattern(0, 3) && !extension_launch_pattern(16, 0));
+    project_loading = 1;
+    CHECK(!extension_launch_pattern(0, 0));
+    sdk_extensions_controller_update(0x860c6adc, 17);
+    CHECK(seen.context.grid.counts[0] == 0 && seen.context.grid.current[0] == 0);
+    CHECK(seen.context.grid.muted[0] == 0);
+    project_loading = 0;
 
     CHECK(!failed);
     return 0;

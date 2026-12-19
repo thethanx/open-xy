@@ -114,6 +114,19 @@ class Extensions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple owners'):
             extensions.check_collection([first, second])
 
+    def test_launch_pattern_is_a_shared_motion_action(self):
+        claims, actions = extensions.registry()
+        self.assertEqual(actions['launch_pattern'], {'event': 'motion'})
+        with Folder() as folder:
+            root = folder.declare(claims=[], actions=['launch_pattern'], motion=True)
+            self.assertEqual(extensions.extension_at(root).actions, ('launch_pattern',))
+            root = folder.declare(claims=[], actions=['launch_pattern'], motion=False)
+            with self.assertRaisesRegex(ValueError, 'motion must be true'):
+                extensions.extension_at(root)
+        first = extensions.Extension('one', PROBE, (), ('launch_pattern',), {})
+        second = extensions.Extension('two', PROBE, (), ('launch_pattern',), {})
+        extensions.check_collection([first, second])
+
     def test_actions_match_the_runtime_bits_and_claims_are_data(self):
         # An action is SDK code: one registry entry and one runtime constant, in
         # registry order. A claim is data: a registry entry naming its key.
@@ -132,7 +145,7 @@ class Extensions(unittest.TestCase):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
                 self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
-                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+                self.assertIn('claim_keys, 2, action_claims, 5, claim_chords', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
