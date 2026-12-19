@@ -25,9 +25,18 @@ inline u32 brain(u32 value) {
     const u32 intervals = scale > 12 ? 0xb35u : 0xab5u;
     return ((intervals << base) | (intervals >> (12 - base))) & 0xfffu;
 }
-inline live_input::Parameters parameters(const live_input::Controls& controls, u32 value) {
+// With a declared button, bits 24-28 carry it instead of the scale:
+// bit 24 held, bits 25-27 the press count, bit 28 the command bit (003b).
+constexpr u32 button_bits(u32 presses, bool held, u32 command = 0) {
+    return ((presses & 7u) << 1) | (held ? 1u : 0u) | ((command & 1u) << 4);
+}
+inline live_input::Parameters parameters(const live_input::Controls& controls, u32 value, bool button = false) {
     live_input::Parameters result = {};
-    result.brain = brain(value);
+    if (button) {
+        result.held = (value >> 24) & 1u;
+        result.presses = (value >> 25) & 7u;
+        result.command = (value >> 28) & 1u;
+    } else result.brain = brain(value);
     u32 shift = 6;
     for (u32 row = 0; row < live_input::row_count; ++row) {
         const auto& spec = controls.rows[row];
@@ -37,6 +46,64 @@ inline live_input::Parameters parameters(const live_input::Controls& controls, u
         shift += bits;
     }
     return result;
+}
+// Found Motive patch (Looper 003d): side frames. With a declared button, the GUI
+// can send a short payload (live_input::side) in place of the choice bits. The
+// first row with a field value that is no valid choice marks the frame; the other
+// choice bit positions (6-23) carry the payload, low bit first. The audio role
+// keeps the last real choices across a side frame.
+constexpr u32 choice_mask = 0x00ffffc0u;
+inline bool side_marker(const live_input::Controls& controls, u32& shift, u32& bits, u32& mark) {
+    u32 at = 6;
+    for (u32 row = 0; row < live_input::row_count; ++row) {
+        const auto& spec = controls.rows[row];
+        const u32 w = live_input::width(spec.count);
+        // Found Motive patch (Looper 001c): the marker is the row's all-ones field when
+        // that is no valid choice (as before, so 004g's frames are unchanged), else the
+        // field of the first choice past the end (count). With 004h's six bar choices
+        // and "2" first chosen, all-ones read as choice 5, a real one, so no row marked
+        // a frame and every side frame was refused.
+        if (w && spec.count < (1u << w)) {
+            const u32 ones = (1u << w) - 1u;
+            mark = (ones ^ spec.initial) >= spec.count ? ones : (spec.count ^ spec.initial) & ones;
+            shift = at; bits = w; return true;
+        }
+        at += w;
+    }
+    return false;
+}
+inline bool side_marker(const live_input::Controls& controls, u32& shift, u32& bits) {
+    u32 mark;
+    return side_marker(controls, shift, bits, mark);
+}
+inline u32 side_capacity(const live_input::Controls& controls) {
+    u32 shift, bits;
+    return side_marker(controls, shift, bits) ? live_input::choice_bits - bits : 0;
+}
+// The choice bits of a side frame carrying payload (marker set).
+inline u32 side_pack(const live_input::Controls& controls, u32 payload) {
+    u32 shift, bits, mark;
+    if (!side_marker(controls, shift, bits, mark)) return 0;
+    u32 result = mark << shift, k = 0;
+    for (u32 at = 6; at < 6 + live_input::choice_bits; ++at) {
+        if (at >= shift && at < shift + bits) continue;
+        if ((payload >> k++) & 1u) result |= 1u << at;
+    }
+    return result;
+}
+// Whether a word is a side frame, and its payload.
+inline bool side_unpack(const live_input::Controls& controls, u32 value, u32& payload) {
+    u32 shift, bits, mark;
+    if (!side_marker(controls, shift, bits, mark)) return false;
+    const u32 field = (1u << bits) - 1u;
+    if (((value >> shift) & field) != mark) return false;
+    payload = 0;
+    u32 k = 0;
+    for (u32 at = 6; at < 6 + live_input::choice_bits; ++at) {
+        if (at >= shift && at < shift + bits) continue;
+        payload |= ((value >> at) & 1u) << k++;
+    }
+    return true;
 }
 constexpr bool monitoring(u32 value) {
     return (value & input_monitor::mask) == input_monitor::mark ||

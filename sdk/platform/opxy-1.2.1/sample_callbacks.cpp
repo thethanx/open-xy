@@ -14,6 +14,10 @@ opxy::u32 sdk_sample_assignment(opxy::u32, opxy::u32, opxy::u32, const opxy::u32
 using opxy::u32;
 using opxy::i32;
 using opxy::PadSettings;
+// Kit 025c: loaded frames of the pad the GUI is editing or painting, set
+// just before the machine's control or panel callback (GUI role only).
+extern "C" u32 sdk_sample_gui_frames;
+u32 sdk_sample_gui_frames;
 using opxy::platform::SampleMachine;
 
 namespace {
@@ -50,6 +54,7 @@ extern "C" u32 sdk_sample_edit(void* raw, u32 index, i32 direction, u32 engine) 
         return 1;
     }
     PadSettings value = settings(m, raw);
+    sdk_sample_gui_frames = opxy::platform::pad_word(raw, 0);
     const opxy::DrumControl event{index & 3, direction, (index & 8) != 0, (index & 4) != 0, held};
     m->control(&value, &event);
     opxy::platform::store_pad_settings(raw, value);
@@ -62,11 +67,12 @@ extern "C" const opxy::DrumPanel* sdk_sample_drum_view(const void* raw, void* sh
     const opxy::SampleRegion region = opxy::platform::sample_gui_region(raw);
     current_panel.reverse = region.reverse;
     current_panel.level = 0x7fffffff;
+    sdk_sample_gui_frames = opxy::platform::pad_word(raw, 0);
     m->panel(settings(m, raw), &region, parameters, &current_panel);
     // Saved pad pitch is at most an octave either way, as the voice plays it.
     const i32 saved = region.pitch_cents;
     current_panel.pitch_cents += saved < -1200 ? -1200 : saved > 1200 ? 1200 : saved;
-    current_panel.shifted[0][15] = current_panel.shifted[1][15] = 0;
+    current_panel.shifted[0][15] = current_panel.shifted[1][15] = current_panel.main[15] = 0;
     for (u32 i = 0; i < 8; ++i) static_cast<u32*>(shadow)[i] = static_cast<const u32*>(raw)[i];
     using namespace opxy::platform::pad_record;
     unsigned char* bytes = static_cast<unsigned char*>(shadow);

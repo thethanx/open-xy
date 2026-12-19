@@ -22,11 +22,16 @@ sdk_sample_multi_press_engine:
 .size sdk_sample_multi_press_engine, .-sdk_sample_multi_press_engine
 
 /* 8c0b2730 replaces a CALL with R0 = track; the caller keeps the button index
- * minus six (4..7) in R5. Pass it as the second argument. */
+ * minus six (4..7) in R5. Pass it as the second argument. Kit 025g: P1 still
+ * points at the page's press latch (8c0b270e just stored the button, or -1
+ * for the same button again); pass its value as the third argument.
+ * Kit 029: 8c0b270e is the OS 1.2.1 store (8c0b326e in 1.2.0, ported by bytes); confirm that P1
+ * still holds the latch (docs/kit-029/HOOKS.md, hook H05). */
 .global sdk_sample_press_engine
 .type sdk_sample_press_engine, STT_FUNC
 sdk_sample_press_engine:
     R1 = R5;
+    R2 = [P1];
     JUMP.L sdk_sample_press_engine_owned;
 .size sdk_sample_press_engine, .-sdk_sample_press_engine
 

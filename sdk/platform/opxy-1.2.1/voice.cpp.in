@@ -242,7 +242,7 @@ int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) 
     // A note that lost its wait takes a voice once one is free.
     if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
     if (Slot* slot = held(handle)) {
-@SWEEP_CONTROLS@@AUDIO_CONTEXT@        @NAMESPACE@::render(@VOICE_OF_HELD@, shared, slot->owner, output, controls, increments@AUDIO_ARGUMENT@);
+@SWEEP_CONTROLS@@AUDIO_CONTEXT@        @NAMESPACE@::render(@VOICE_OF_HELD@, shared, slot->owner, output, controls, increments@TRANSPORT@@AUDIO_ARGUMENT@);
 @AUDIO_END@@IDLE_FOLLOW@        // A taken note's last block fades linearly to silence, as stock fades one.
         if (slot->next) {
             const opxy::i32 frames = static_cast<opxy::i32>(opxy::block_frames), step = 0x7fffffff / (frames - 1);

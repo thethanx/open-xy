@@ -57,6 +57,7 @@ struct DrumPanel {
     bool reverse;         // the direction the pad plays in
     u32 level;            // Q31 scale of the pad's saved volume; 0x7fffffff leaves it unchanged
     char shifted[2][16];  // two NUL-terminated Shift captions of at most 15 characters
+    char main[16];        // kit 025d: optional caption in the middle of the page without Shift, empty for none
 };
 
 // Frozen controls for a forward, one-pass lazy-chop audition. The source range

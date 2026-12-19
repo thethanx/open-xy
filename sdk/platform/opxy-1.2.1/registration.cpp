@@ -133,3 +133,20 @@ int name_matches(const Record& r, const StockString* string) {
     return 1;
 }
 }}}
+
+// Found Motive patch (Looper 004a): the looper's state mirror (opxy/looper_mirror.hpp),
+// here because every build links this unit. Audio board only; zero until a looper writes it.
+#include <opxy/looper_mirror.hpp>
+volatile opxy::u32 sdk_fm_looper_mirror[opxy::looper_mirror::words];
+// Found Motive patch (Looper 004d): the same layout on the screen board, filled by the
+// looper extension's GUI tick from the audio side's state file (the card route), and
+// read by the Looper screen when no audio snapshot arrives. Screen board only.
+volatile opxy::u32 sdk_fm_looper_gui[opxy::looper_mirror::gui_words];
+// Found Motive patch (Looper 004g): the Looper screen's frame count and the state it
+// draws (opxy/looper_mirror.hpp), so the looper extension's GUI tick knows its page
+// is showing and what each loop is doing. Screen board.
+volatile opxy::u32 sdk_fm_looper_screen[opxy::looper_mirror::screen_words];
+// Found Motive patch (Looper 004e): which project is open (opxy/looper_project.hpp).
+// Screen board only, kept by the project save and load hooks (project_companion.cpp).
+#include <opxy/looper_project.hpp>
+opxy::looper_project::Shared sdk_fm_project;

@@ -27,6 +27,9 @@ const char* sdk_synth_title(opxy::u32, opxy::u32) __asm__("sdk_synth_title");
 opxy::u32 (*sdk_aux_engine)(opxy::u32) = nullptr;
 bool (*sdk_aux_owns_page)(opxy::u32) = nullptr;
 bool (*sdk_control_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
+// Found Motive patch (Looper 004h): an extension's taker for unshifted engine-page turns
+// on tracks 1-8 (opxy/looper_mirror.hpp, engine_turn), offered before anything else.
+bool (*sdk_fm_engine_turn)(opxy::u32, opxy::u32, opxy::i32) = nullptr;
 void (*sdk_player_press)(opxy::u32) = nullptr;
 
 namespace {
@@ -432,6 +435,15 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
 // encoders, so an owned synth's position edits the parameter it shows.
 u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
     Track* t;
+    // Found Motive patch (Looper 004h): the Looper screen's turns (the event's step
+    // sign with its detents, 1..8, as sdk_control_turn_offer reads them). Not with a
+    // step held (stock's locks keep those).
+    if (sdk_fm_engine_turn && event && index < opxy::page_controls && track < kTracks && word(kInstrumentPage) == 0 && !step_held()) {
+        const opxy::i32* e = reinterpret_cast<const opxy::i32*>(event);
+        opxy::i32 detents = e[1] < 0 ? -e[1] : e[1];
+        detents = detents < 1 ? 1 : detents > 8 ? 8 : detents;
+        if (sdk_fm_engine_turn(track, index, e[0] > 0 ? detents : e[0] < 0 ? -detents : 0)) return 1;
+    }
     // The instrument controller maps Shift's engine-page row to slots 4..7.
     // Reinterpret it as fine editing of the same visible position, including
     // an alternate selected by a click. Other pages keep stock routing.

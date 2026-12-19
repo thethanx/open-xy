@@ -13,6 +13,7 @@ int sdk_sample_drum_owned() __asm__("sdk_sample_drum_owned");
 opxy::i32 sdk_sample_drum_fade_word(const void*) __asm__("sdk_sample_drum_fade_word");
 opxy::u32 sdk_sample_drum_range(const opxy::i32*, void*, void*) __asm__("sdk_sample_drum_range");
 void sdk_sample_drum_display(unsigned char*, const void*, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_sample_drum_display");
+void sdk_sample_drum_refresh(const void*, opxy::u32) __asm__("sdk_sample_drum_refresh");
 }
 
 namespace {
@@ -27,14 +28,23 @@ bool is_text(Node* node) { return node && field(node, 0) == kTextVtable; }
 i32 spacing(Node* node) { return static_cast<signed char>(node[156]); }
 
 // Changes made to the last painted page, undone before its next repaint.
-// Bounded to the reviewed page's six hidden nodes and two captions.
+// Bounded to the reviewed page's six hidden nodes, the pan row group and two
+// captions.
 struct Visibility { Node* node; u32 shown; };
 struct Caption { Node* node; u32 x, style, mode, spacing; };
 Node* saved_page;
-Visibility flags[8];
+Visibility flags[10];
 u32 flag_count;
 Caption captions[2];
 u32 caption_count;
+// Kit 025f: the main (no-Shift) caption node of the last paint, the live
+// parameters it was painted with, and GUI frames since that paint or a press.
+// Stock repaints the drum page on its own events only, so a machine state
+// change (a press, a freeze render) is pushed into that caption directly.
+Node* main_node;
+i32 main_parameters[8];
+u32 main_age = 0xffffffffu;
+const u32 kMainWindow = 600;  // about 10 s of GUI frames
 
 // Stock GUI vector: allocator, begin, end, capacity. Audio uses Q31; the
 // GUI getter supplies the same eight live values as IEEE float words.
@@ -42,7 +52,7 @@ struct Parameters { u32 allocator; const u32 *begin, *end, *capacity; };
 static_assert(sizeof(Parameters) == 16, "Stock GUI parameter vector layout changed");
 
 void visible(Node* node, u32 shown) {
-    if (!node || flag_count >= 8) return;
+    if (!node || flag_count >= 10) return;
     flags[flag_count++] = Visibility{node, node[92]};
     node[92] = static_cast<unsigned char>(shown);
 }
@@ -75,6 +85,7 @@ void restore(Node* page) {
         set_text(child(page, 108), "R");
     }
     saved_page = nullptr;
+    main_node = nullptr;
     flag_count = caption_count = 0;
 }
 }
@@ -139,7 +150,11 @@ void sdk_sample_drum_display(Node* page, const void* region, u32 third, u32 four
         else owned = false;
     }
     stock<void(Node*, const void*, u32, u32, u32)>(0x8d534000)(page, painted, third, fourth, fifth);
-    if (!owned || !region || !shift_held()) return;
+    if (!owned || !region) return;
+    const bool shift = shift_held();
+    // Kit 025d: without Shift the machine may show one caption in the middle
+    // of the page, on the same row and nodes the Shift captions use.
+    if (!shift && !view->main[0]) return;
     Node* shifted = static_cast<Node*>(find_node(page, "shifted"));
     if (!shifted || !is_text(child(page, 104)) || !is_text(child(page, 156))) return;
     Node* group = child(page, 96);
@@ -155,6 +170,39 @@ void sdk_sample_drum_display(Node* page, const void* region, u32 third, u32 four
     visible(child(page, 108), 0);
     visible(child(page, 148), 0);
     visible(child(page, 152), 0);
+    if (!shift) {
+        // Kit 025e: stock 8d534000 sets the pan row group (page + 96), the
+        // second caption (page + 156) and page + 84 / + 292 visible only
+        // while Shift is held (it stores 8d51f184's Shift byte into each
+        // node's +92 flag). Without Shift the group stayed hidden, so a
+        // caption inside it was never drawn. Show the group itself.
+        visible(group, 1);
+        visible(child(page, 156), 0);
+        caption(child(page, 104), 240, view->main);
+        main_node = child(page, 104);
+        for (u32 i = 0; i < 8; ++i) main_parameters[i] = parameters[i];
+        main_age = 0;
+        return;
+    }
     caption(child(page, 104), 180, view->shifted[0]);
     caption(child(page, 156), 300, view->shifted[1]);
+}
+
+// Kit 025f: rewrite the main caption from the machine's current panel, on
+// the GUI role, while the last paint showed it (no Shift) and for about 10 s
+// after that paint or a press. press = 1 restarts that window.
+void sdk_sample_drum_refresh(const void* region, u32 press) {
+    if (!main_node || !region || shift_held() || sdk_sample_drum_owned() != 1) return;
+    if (press) main_age = 0;
+    else if (main_age >= kMainWindow) return;
+    else ++main_age;
+    if (!press && (main_age & 7u)) return;
+    if (!is_text(main_node) || !main_node[92]) return;
+    u32 shadow[8];
+    const opxy::DrumPanel* view = sdk_sample_drum_view(region, shadow, main_parameters);
+    if (!view || !view->main[0]) return;
+    set_text(main_node, view->main);
+    while (stock<i32(u32, Node*, i32)>(0x8d5ffe74)(field(main_node, 100), main_node + 112, spacing(main_node)) > 110 &&
+           spacing(main_node) > -6)
+        main_node[156] = static_cast<unsigned char>(spacing(main_node) - 1);
 }

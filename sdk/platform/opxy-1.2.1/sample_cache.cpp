@@ -15,6 +15,25 @@ void sdk_sample_cache_keys_lock() __asm__("sdk_sample_cache_keys_lock");
 void sdk_sample_cache_keys_unlock() __asm__("sdk_sample_cache_keys_unlock");
 const void* sdk_sample_cache_sample_acquire(opxy::u32) __asm__("sdk_sample_cache_sample_acquire");
 void sdk_sample_cache_sample_release(opxy::u32) __asm__("sdk_sample_cache_sample_release");
+// Kit 025: budget bytes the preparing machine still has, set before
+// analysis_words. Machines read it weakly (vocaltune/vocal.hpp).
+opxy::u32 sdk_sample_analysis_room_bytes = 0xffffffffu;
+// Kit 025c: a machine asks the file worker to revisit its published
+// analyses (for example to render again with new pad settings). The GUI sets
+// the flag; the worker calls the machine's hook, if linked, for every ready
+// entry, on the same worker that prepared them.
+// Machines reach these weakly by their C names (vocaltune/sample.cpp).
+void sdk_sample_cache_refresh();
+void sdk_sample_publish_barrier();
+void sdk_sample_drum_tick() __asm__("sdk_sample_drum_tick");  // kit 025f (drum_controls_stock.cpp)
+// Kit 025d: the kit 025c worker refresh hook is retired (it never ran on the
+// device, and the kit linker rejects an unresolved weak import).
+// Kit 025d: once per GUI frame (sdk_sample_gui_tick, the hook that already
+// drives the analysis progress overlay on the device), a machine may do a
+// small bounded piece of work on one ready analysis. Returns nonzero when it
+// used this frame. The kit 025c worker refresh never ran on the device: the
+// stock file worker only wakes for a load, so a press never reached it.
+opxy::u32 sdk_sample_analysis_gui(opxy::u32, const opxy::SampleView*, opxy::u32*, opxy::u32) __attribute__((weak));
 }
 
 namespace {
@@ -70,6 +89,11 @@ static bool full_reported;
 // State-4 refusals so far. One status reaches the GUI at a time, so a pass that
 // refused a sample posts that again once later progress has replaced it.
 static u32 refusals;
+static volatile u32 refresh_wanted;
+// Kit 025d: storage the GUI frame hook is writing, and storage a release
+// left for the worker to free once the GUI has let go of it.
+static u32* volatile gui_using;
+static u32* deferred_free;
 
 bool contains(const u32* keys, u32 count, u32 key) {
     for (u32 i = 0; i < count; ++i) if (keys[i] == key) return true;
@@ -195,6 +219,12 @@ void prepare_for(const void* object, const SampleMachine& m) {
     const opxy::SampleView sample = sample_view(object);
     status(1, 0, true);
     // The machine sizes its storage; bound it before converting to bytes.
+    // Kit 025: the machine can size its request to the room left in its
+    // budget (for example pitch words only when a freeze would not fit).
+    {
+        const u32 b = m.analysis_budget, u = used_bytes(m.engine());
+        sdk_sample_analysis_room_bytes = u < b ? b - u : 0;
+    }
     const u32 words = sample.data ? m.analysis_words(&sample) : 0;
     if (!words) {
         failed(free_entry, object, m.engine(), 3);
@@ -298,10 +328,32 @@ extern "C" u32 sdk_sample_cache_take_force_send() {
     return result;
 }
 
+// An out-of-line SSYNC for machine code, which may not use compiler
+// primitives: stores before the call complete before stores after it.
+extern "C" void sdk_sample_publish_barrier() { barrier(); }
+
+extern "C" void sdk_sample_cache_refresh() {
+    refresh_wanted = 1;
+    barrier();
+}
+
+// Kit 025c: on the worker, outside both stock mutexes. A ready entry's PCM
+// and storage stay alive here: release runs on this same worker.
+static void refresh_entries() {
+    if (!refresh_wanted) return;
+    refresh_wanted = 0;
+    barrier();
+}
+
 extern "C" void sdk_sample_cache_prepare_keys() {
     // The maintenance callback has returned, releasing both stock mutexes.
     // Copy a complete committed desired-list transaction while holding +0,
     // then release it before reference acquisition (+4) and any analysis.
+    refresh_entries();
+    if (deferred_free && gui_using != deferred_free) {
+        sdk_sample_cache_free(deferred_free);
+        deferred_free = nullptr;
+    }
     sdk_sample_cache_keys_lock();
     if (!keys_dirty) {
         sdk_sample_cache_keys_unlock();
@@ -356,7 +408,8 @@ extern "C" void sdk_sample_cache_release(const void* object) {
         entry.storage = nullptr;
         entry.bytes = 0;
         if (storage) {
-            sdk_sample_cache_free(storage);
+            if (gui_using == storage && !deferred_free) deferred_free = storage;
+            else sdk_sample_cache_free(storage);
             freed = true;
         }
     }
@@ -404,4 +457,23 @@ extern "C" void sdk_sample_gui_tick() {
     const u32 generation = progress.generation;
     barrier();
     if (progress.sequence == sequence) sdk_sample_progress_update(state, percent, generation);
+    sdk_sample_drum_tick();
+    if (!sdk_sample_analysis_gui) return;
+    // Kit 025d: one bounded machine step per frame. The entry's storage is
+    // marked busy first, then its owner re-checked, so a concurrent release
+    // defers the free instead of freeing storage this step is writing.
+    static u32 next;
+    for (u32 n = 0; n < kEntries; ++n) {
+        Entry& entry = entries[(next + n) % kEntries];
+        if (!entry.owner || !entry.ready || !entry.storage) continue;
+        u32* storage = entry.storage;
+        gui_using = storage;
+        barrier();
+        if (!entry.owner || !entry.ready || entry.storage != storage) { gui_using = nullptr; continue; }
+        const opxy::SampleAnalysis analysis = entry.analysis;
+        const u32 used = sdk_sample_analysis_gui(entry.engine, &analysis.sample, storage, analysis.word_count);
+        barrier();
+        gui_using = nullptr;
+        if (used) { next = (next + n) % kEntries; return; }
+    }
 }

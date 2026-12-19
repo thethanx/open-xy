@@ -21,7 +21,7 @@ opxy::u32 sdk_sample_multi_press(const opxy::u32*, opxy::u32, opxy::u32) __asm__
 opxy::u32 sdk_sample_alias(opxy::u32) __asm__("sdk_sample_alias");
 opxy::u32 sdk_sample_edit(void*, opxy::u32, opxy::i32, opxy::u32) __asm__("sdk_sample_edit");
 opxy::u32 sdk_sample_ui_engine(opxy::u32) __asm__("sdk_sample_ui_engine");
-opxy::u32 sdk_sample_press_engine_owned(opxy::u32, opxy::u32) __asm__("sdk_sample_press_engine_owned");
+opxy::u32 sdk_sample_press_engine_owned(opxy::u32, opxy::u32, opxy::i32) __asm__("sdk_sample_press_engine_owned");
 opxy::u32 sdk_sample_region_control(opxy::u32, opxy::u32, const opxy::u32*, opxy::u32) __asm__("sdk_sample_region_control");
 opxy::u32 sdk_sample_page_turn(opxy::u32, opxy::u32, const opxy::u32*) __asm__("sdk_sample_page_turn");
 opxy::u32 sdk_sample_page_shift() __asm__("sdk_sample_page_shift");
@@ -32,6 +32,20 @@ opxy::u32 sdk_screen_sample_page() __asm__("sdk_screen_sample_page");
 opxy::u32 sdk_sample_selected_engine() __asm__("sdk_sample_selected_engine");
 opxy::u32 sdk_sample_live_pitch_kind(opxy::u32) __asm__("sdk_sample_live_pitch_kind");
 opxy::u32 sdk_sample_key(opxy::u32, opxy::u32) __asm__("sdk_sample_key");
+void sdk_sample_drum_refresh(const void*, opxy::u32) __asm__("sdk_sample_drum_refresh");
+void sdk_sample_press_turned(opxy::u32) __asm__("sdk_sample_press_turned");
+void sdk_sample_drum_tick() __asm__("sdk_sample_drum_tick");
+// Kit 025g debug, read by machines for a marker: every press hook call
+// (count, last button, last latch value, Shift at that call, last track),
+// the calls accepted as a genuine press edge, and GUI frames.
+extern volatile opxy::u32 sdk_sample_press_count;
+extern volatile opxy::u32 sdk_sample_press_button;
+extern volatile opxy::i32 sdk_sample_press_latch;
+extern volatile opxy::u32 sdk_sample_press_shift;
+extern volatile opxy::u32 sdk_sample_press_track;
+extern volatile opxy::u32 sdk_sample_press_edges;
+extern volatile opxy::u32 sdk_sample_press_polled;
+extern volatile opxy::u32 sdk_sample_press_held;
 opxy::u32 sdk_sample_slice_start(void*, opxy::u32, opxy::u32, opxy::u32, const void*) __asm__("sdk_sample_slice_start");
 opxy::u32 sdk_sample_slice_stop(void*, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_sample_slice_stop");
 opxy::u32 sdk_sample_slice_rate(opxy::u32, opxy::u32) __asm__("sdk_sample_slice_rate");
@@ -377,9 +391,35 @@ u32 sdk_sample_live_pitch_kind(u32 id) {
 
 // 8c0b2730 (through the stub in drum_page.s): an encoder press. button
 // is the index minus six (4..7). With drum controls, main first/fourth and
-// Shift second/third go to the machine. Presses on a page whose pad records
+// Shift second/third/fourth go to the machine (Shift fourth press since kit 006;
+// its turn stays stock volume; kit 025d: main second press too, which stock
+// leaves unused on this page).
+// Presses on a page whose pad records
 // hold machine settings never enter stock's mode cycle.
-u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
+volatile u32 sdk_sample_press_count;
+volatile u32 sdk_sample_press_button;
+volatile i32 sdk_sample_press_latch;
+volatile u32 sdk_sample_press_shift;
+volatile u32 sdk_sample_press_track;
+volatile u32 sdk_sample_press_edges;
+namespace {
+// GUI frames (sdk_sample_drum_tick) and the frame of the last accepted press.
+u32 press_frames, press_last = 0xffff0000u;
+const u32 kPressDebounce = 8;  // about 130 ms
+}
+// Kit 025g: kit 025f hardware showed this hook being called with no input
+// and the plain K4 toggle never running. Every call is recorded raw for the
+// marker. Shift presses keep their kit 006 route. A plain press of buttons
+// 4..7 is accepted as a genuine edge only after kPressDebounce GUI frames
+// without another plain 4..7 call, so a stream of spontaneous calls cannot toggle.
+// An accepted plain press of 5 (K2) or 7 (K4) reaches the machine.
+u32 sdk_sample_press_engine_owned(u32 track, u32 button, i32 latch) {
+    const u32 now = press_frames;
+    const u32 quiet = now - press_last;
+    sdk_sample_press_count = sdk_sample_press_count + 1u;
+    sdk_sample_press_button = button;
+    sdk_sample_press_latch = latch;
+    sdk_sample_press_track = track;
     if (track >= kTracks) return kNoEngine;
     const u32 id = track_engine(track);
     // A Shift press on a kit with a second Shift row switches the row
@@ -390,13 +430,74 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     if (own_controls(id)) return id;
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
-    if (drum_controls(id) && (shifted ? button == 5 || button == 6 : button == 4 || button == 7)) {
+    sdk_sample_press_shift = shifted ? 1u : 0u;
+    if (!pad_settings(id)) return sdk_sample_alias(id);
+    bool deliver = false;
+    // Kit 025g: Shift K1 (button 4) is delivered too, for the freeze toggle.
+    if (shifted) deliver = button >= 4 && button <= 7;
+    else if (button >= 4 && button <= 7 && quiet >= kPressDebounce) {
+        sdk_sample_press_edges = sdk_sample_press_edges + 1u;
+        // Kit 025g: plain K2 and K4 presses are polled in
+        // sdk_sample_drum_tick, so they are not delivered here as well.
+        deliver = button == 4;
+    }
+    if (!shifted && button >= 4 && button <= 7) press_last = now;
+    if (drum_controls(id) && deliver) {
         const u32 key = stock<u32(u32)>(0x8d4d6c98)(track);
         if (void* region = pad_region(track, key)) {
             if (sdk_sample_edit(region, button + (shifted ? 8 : 4), 0, id)) publish(key);
+            // Kit 025f: show the new state without waiting for a stock repaint.
+            if (!shifted) sdk_sample_drum_refresh(region, 1);
         }
     }
     return id;
+}
+
+// Kit 025f: once per GUI frame, keep the main caption current (freeze
+// progress) for the selected pad while the drum page shows it.
+//
+// Kit 025g: hardware showed plain (no Shift) encoder presses never reach the
+// press hook on this page; only Shift presses do. Stock's held-key list
+// (encoder_held, keys 10..13) does see every press, so plain K2 and K4 are
+// polled here: a release after a plain press, with no turn of that encoder
+// while it was held, kPressDebounce frames after the last one, is one press.
+volatile u32 sdk_sample_press_polled;   // last polled encoder + 1, 0 = none
+volatile u32 sdk_sample_press_held;     // bit e: encoder e held this frame
+namespace {
+u32 poll_down, poll_turned, poll_shifted, poll_since[4];
+}
+void sdk_sample_press_turned(u32 encoder) { if (encoder < 4) poll_turned |= 1u << encoder; }
+
+void sdk_sample_drum_tick() {
+    ++press_frames;
+    const u32 track = byte(kSelectedTrack);
+    if (track >= kTracks || !drum_controls(track_engine(track))) { poll_down = 0; return; }
+    const u32 key = stock<u32(u32)>(0x8d4d6c98)(track);
+    void* region = pad_region(track, key);
+    const bool shift = shift_held();
+    u32 now = 0;
+    for (u32 e = 0; e < 4; ++e) if (encoder_held(e)) now |= 1u << e;
+    sdk_sample_press_held = now;
+    for (u32 e = 1; e < 4; e += 2) {
+        const u32 bit = 1u << e;
+        if ((now & bit) && !(poll_down & bit)) {
+            poll_since[e] = press_frames;
+            poll_turned &= ~bit;
+            if (shift) poll_shifted |= bit; else poll_shifted &= ~bit;
+        } else if (!(now & bit) && (poll_down & bit)) {
+            if (!(poll_shifted & bit) && !(poll_turned & bit) && !shift && region &&
+                press_frames - poll_since[e] >= 1u && press_frames - press_last >= kPressDebounce) {
+                press_last = press_frames;
+                sdk_sample_press_polled = e + 1u;
+                sdk_sample_press_edges = sdk_sample_press_edges + 1u;
+                if (sdk_sample_edit(region, e + 8u, 0, track_engine(track))) publish(key);
+                sdk_sample_drum_refresh(region, 1);
+            }
+        }
+        if (shift && (now & bit)) poll_shifted |= bit;
+    }
+    poll_down = now;
+    if (region) sdk_sample_drum_refresh(region, 0);
 }
 
 // 8c0b1666: an encoder turn. Stock keeps trim, reverse and volume mutation
@@ -416,6 +517,7 @@ u32 sdk_sample_region_control(u32 key, u32 control, const u32* event, u32 fine) 
         // Keep the engine paired with the active track used for this region.
         // The renderer's cached sample-page track can lag track navigation.
         const u32 index = control | (encoder_held(control & 3) ? 16u : 0u);
+        if (index & 16u) sdk_sample_press_turned(control & 3);
         if (sdk_sample_edit(region, index, static_cast<i32>(event[1]), id)) return publish(key);
         return 0;
     }

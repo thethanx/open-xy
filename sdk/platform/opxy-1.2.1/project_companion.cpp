@@ -31,6 +31,10 @@
 #include "machine_record.hpp"
 #include "stock.hpp"
 #include "master_processor.hpp"
+#if defined(__bfin__)
+#include "barrier.hpp"
+#endif
+#include <opxy/looper_project.hpp>
 namespace master_processor = opxy::platform::master_processor;
 
 using opxy::u32;
@@ -950,11 +954,38 @@ bool apply_companion(void* project, const char* path) {
 }
 }
 
+// Found Motive patch (Looper 004e): the open project's loop set key (opxy/looper_project.hpp).
+// A named save or load sets it from the path; a workspace save writes it, bound to the
+// saved file's size and CRC-32, to workspace.fml, which a workspace load reads back
+// (and uses even when the binding no longer matches; `verified` records it).
+namespace fm {
+namespace lp = opxy::looper_project;
+struct Files {
+    static File* open(const char* path, const char* mode) { return file_open(path, mode); }
+    static u32 read(void* to, u32 bytes, File* f) { return file_read(to, 1, bytes, f); }
+    static u32 write(const void* from, u32 bytes, File* f) { return file_write(from, 1, bytes, f); }
+    static void close(File* f) { file_close(f); }
+    static void remove(const char* path) { stock<u32(const char*)>(0x8c040c24)(path); }
+    static bool measure(const char* path, u32& bytes, u32& crc) { return ::measure(path, read_chunk, bytes, crc); }
+#if defined(__bfin__)
+    static void barrier() { opxy::platform::barrier(); }
+#else
+    static void barrier() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }   // host test fixtures
+#endif
+};
+void saved(const char* path, bool measured, u32 bytes, u32 crc) { lp::saved<Files>(lp::shared(), path, measured, bytes, crc); }
+void loaded(const char* path) { lp::loaded<Files>(lp::shared(), path); }
+}
+
 u32 sdk_project_save(void* project, const char* path) {
     const u32 saved = save(project, path);
     u32 bytes, crc;
-    if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc))
+    bool measured = false;
+    if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
+        measured = true;
         write_companion(project, bytes, crc);
+    }
+    if (saved && path) fm::saved(path, measured, bytes, crc);   // Found Motive patch (Looper 004e)
     return saved;
 }
 
@@ -970,6 +1001,7 @@ u32 sdk_project_load(void* project, const char* path) {
     if (loaded && project && path) {
         sdk_project_locks_loaded(project, apply_companion(project, path));
         sdk_project_loaded(path);
+        fm::loaded(path);   // Found Motive patch (Looper 004e)
     }
     return loaded;
 }

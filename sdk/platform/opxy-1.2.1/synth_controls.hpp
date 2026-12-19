@@ -136,6 +136,7 @@ extern bool (*sdk_aux_owns_page)(opxy::u32) __asm__("sdk_aux_owns_page");
 // to the track's control machine; true when it took it. The control service's
 // GUI tick fills it in; null without it.
 extern bool (*sdk_control_turn)(opxy::u32 track, opxy::u32 slot, const opxy::i32* event) __asm__("sdk_control_turn");
+extern bool (*sdk_fm_engine_turn)(opxy::u32 track, opxy::u32 position, opxy::i32 steps) __asm__("sdk_fm_engine_turn");
 // An encoder click on the note-player page, encoder 0..3: set when a player's
 // page registers (players.cpp), null in builds without a player. It switches a
 // paged player's page or counts another player's click.
