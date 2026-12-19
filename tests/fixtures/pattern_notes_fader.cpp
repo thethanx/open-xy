@@ -103,7 +103,7 @@ u32 publish_calls, last_publish_note;
 u8 last_on_note, last_on_velocity;
 u32 bend_calls, bend_controller, bend_track, bend_source;
 i32 bend_pressure;
-alignas(8) u8 drum_records[24][64];
+alignas(8) u8 drum_records[24][128];
 u32 arp_types[16], arp_on_flags[16], arp_on_sets, arp_type_sets, arp_ensure_calls,
     arp_rebuild_calls, arp_param_sets, last_arp_track, last_arp_set_on, last_arp_type,
     last_arp_slot;
@@ -905,7 +905,8 @@ int main() {
              (opxy::pattern_notes::kLedPitchBendDown |
               opxy::pattern_notes::kLedPitchBendUp)) == 0);
     require(sdk_pattern_notes_key_state(6, 0) == 0);
-    // A drum key whose pad record has no frames is dark and silent.
+    // A drum key whose pad record has no frames is dark and silent when it
+    // also has no sample path.
     reset_memory();
     engine_id = 3;
     *reinterpret_cast<u32*>(drum_records[0]) = 0;
@@ -913,6 +914,26 @@ int main() {
     require(sdk_pattern_notes_key_state(0, 0) == 0);
     require(pad(11) == 0 && last_on_velocity == 0);
     require((sdk_pattern_notes_key_state(1, 0) & 8u) != 0);
+    // A fresh project can have the sample path before the frame count:
+    // the pad still lights and plays.
+    reset_memory();
+    engine_id = 3;
+    *reinterpret_cast<u32*>(drum_records[0]) = 0;
+    std::memcpy(drum_records[0] + 0x20, "/samples/kick.wav", 18);
+    tap_cc(pn::kKeys);
+    require((sdk_pattern_notes_key_state(0, 0) & 8u) != 0);
+    require(pad(11) == 0 && last_on_velocity == 127);
+    release_pad(11);
+    // Drumline has no samples on its pads: all 24 drum pads light and play.
+    reset_memory();
+    engine_id = 4;
+    for (u32 i = 0; i < 24; ++i) std::memset(drum_records[i], 0, sizeof drum_records[i]);
+    tap_cc(pn::kKeys);
+    for (u32 row = 0; row < 4; ++row)
+        for (u32 column = 0; column < 6; ++column)
+            require((sdk_pattern_notes_key_state(column, row) & 8u) != 0);
+    require(pad(11) == 0 && last_on_velocity == 127);
+    release_pad(11);
 
     // Brain with no resolved scale keeps the saved root and lights only the
     // root pitch class; other pads are out of scale and stay dark.

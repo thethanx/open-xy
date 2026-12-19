@@ -679,8 +679,10 @@ marked out of scale and stays dark. On a drum track (stock's drum predicate
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
 6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
 6-column by 2-row group for the first 12 percussion punch-in FX (MIDI notes 53
-to 64 on the punch-in FX track, track 9). Drum keys whose pad record has no
-sample (no record or a zero frame count) are dark and silent. The old column-8
+to 64 on the punch-in FX track, track 9). Drum sampler keys whose pad record has
+no sample (no record, zero frame count and an empty sample path) are dark and
+silent. Drumline (engine 4) and synthesis drum tracks always light and play all
+24 pads. The old column-8
 volume slider is removed. The bottom-right pad (column 8, row_up 0) is the red
 mute modifier (`kLedDrumMute`): hold it and tap a drum pad to save that pad's
 level byte (`+0x1d`, whole dB), set it to off/muted `-30 dB`, mark the project

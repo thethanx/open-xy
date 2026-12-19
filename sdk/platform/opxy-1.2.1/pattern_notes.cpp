@@ -507,12 +507,17 @@ u32 stock_channel(const u8* record) {
 u32 pad_index(u32 column, u32 row_up) { return row_up * 8u + column; }
 }
 
-bool drum_track() {
+namespace {
+bool drum_engine(u32 engine) {
     // Stock's drum predicate (8d5b79f0) is true for its drum sampler (3) and
-    // Drumline/drum synth (4) engine IDs.
-    const u32 engine = track_engine(current_track);
-    return stock<u32(u32)>(0x8d5b79f0)(engine) != 0;
+    // Drumline/drum synth (4) engine IDs. Check the two stock drum engines
+    // directly too, so Drumline always counts even if the drums hook is absent.
+    return engine == 3u || engine == 4u ||
+           stock<u32(u32)>(0x8d5b79f0)(engine) != 0;
 }
+}
+
+bool drum_track() { return drum_engine(track_engine(current_track)); }
 
 namespace {
 // Stock's signed per-key level byte for one drum note, or 0 dB when the key
@@ -521,11 +526,22 @@ i32 drum_note_level(u32 track, u32 note) {
     const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
     return record ? static_cast<signed char>(record[kPadLevel]) : 0;
 }
-// A drum key has a sample when stock's pad record exists and its frame count
-// word (+0) is positive. Keys mode leaves keys without samples dark and silent.
+// A sample drum key has a sample when stock's pad record exists and either
+// its frame count word (+0) is positive or its sample path (+0x20, 96 bytes)
+// is non-empty. A fresh project can hold the path before stock fills in the
+// frame count, so the path is the more reliable test. Drumline (4) and owned
+// synthesis drum kits have no per-key sample: all 24 pads stay available.
 bool drum_note_has_sample(u32 track, u32 note) {
-    const u32* record = static_cast<const u32*>(pad_region(track, note));
-    return record && static_cast<i32>(record[pad_record::kFrames]) > 0;
+    const u32 engine = track_engine(track);
+    if (engine != 3u && drum_engine(engine)) return true;
+    const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
+    if (!record) return false;
+    if (static_cast<i32>(pad_word(record, pad_record::kFrames)) > 0) return true;
+    const char* path = reinterpret_cast<const char*>(record + 0x20);
+    for (u32 i = 0; i < 96u; ++i) {
+        if (path[i] != '\0') return true;
+    }
+    return false;
 }
 // Write one drum pad's saved level byte and publish it, mirroring stock's own
 // per-key editor (8d4d5f18) and dirty marker (8d585ee8).

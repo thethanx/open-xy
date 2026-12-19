@@ -1337,9 +1337,10 @@ reads the Brain's resolved triple (`860bf520`, selecting +0x0c, +0x40 or +0x74 b
 +8) exactly as `live_input_menu.cpp` does; if unavailable it keeps the saved root note and sets
 bit 15 (`kLedOutOfScale`) on every non-root pad, so only the root pitch class lights. On a
 drum track (stock's `track_engine` followed by drum predicate `8d5b79f0`), Keys mode maps the
-bottom-left 6-column by 4-row box to MIDI notes 53 to 76, leaving keys whose stock pad record
-is missing or has zero sample frames dark and silent, except its
-top-left 6-column by 2-row group, which maps to the first 12 percussion punch-in FX (MIDI 53 to
+bottom-left 6-column by 4-row box to MIDI notes 53 to 76. Drum sampler keys whose stock pad
+record is missing, has zero sample frames and an empty sample path (+0x20, 96 bytes) stay dark
+and silent; a Drumline track (engine 4) and other non-sampler drum tracks always light and play
+all 24 pads. Its top-left 6-column by 2-row group maps to the first 12 percussion punch-in FX (MIDI 53 to
 64, row by row from the top) and returns track 9 (the punch-in FX track) from the note-on hook so
 stock's note handler takes its non-selected path to `8d594278` with track 9, as MIDI channel 10
 does. The release hook returns track 9 for those pads and clears flag bit 0; the per-pad held
