@@ -5897,6 +5897,16 @@
       "symbol": "sdk_odd_meter_scale",
       "call": true,
       "service": "odd_meter"
+    },
+    {
+      "kind": "hook",
+      "address": "0x11a0a770",
+      "file_offset": "0xde00",
+      "length": 8,
+      "before": "00de588d14600000",
+      "symbol": "sdk_odd_meter_record",
+      "call": true,
+      "service": "odd_meter"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

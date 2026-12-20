@@ -50,6 +50,7 @@ int main() {
     CHECK(effective_scale(kScaleOne, kSevenEight) == kScaleOne);
     CHECK(effective_scale(4, kFiveFour) == 4);
 
+
     // 3/4: keep steps 0..11 of each bar, drop 12..15, shift bar 2 left by 4.
     notes::Note in[6] = {
         note(0, 60), note(11 * 480, 61), note(12 * 480, 62),

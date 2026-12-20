@@ -74,6 +74,7 @@ inline u8 effective_scale(u8 original, u8 signature) {
     return original;
 }
 
+
 // Playback-only copy of a pattern's notes with the dropped steps removed and
 // each later bar shifted left by the dropped steps before it. Stock's linked
 // slot order is kept; note lengths and payload bytes are unchanged.

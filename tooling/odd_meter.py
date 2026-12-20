@@ -19,6 +19,7 @@ SITES = {
     0x11a0ada0: ('00de588d506b0000', 8, 'sdk_odd_meter_scale', True, '0xe430'),
     0x11a0af46: ('00de588d506b0000', 8, 'sdk_odd_meter_scale', True, '0xe5d6'),
     0x11a0b05e: ('00de588d506b0000', 8, 'sdk_odd_meter_scale', True, '0xe6ee'),
+    0x11a0a770: ('00de588d14600000', 8, 'sdk_odd_meter_record', True, '0xde00'),
 }
 
 
