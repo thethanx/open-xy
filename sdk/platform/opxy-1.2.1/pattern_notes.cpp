@@ -38,6 +38,7 @@ opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_keys_loopview() __asm__("sdk_pattern_notes_keys_loopview");
 opxy::u32 sdk_pattern_notes_keys_column8() __asm__("sdk_pattern_notes_keys_column8");
+opxy::u32 sdk_pattern_notes_keys_drum() __asm__("sdk_pattern_notes_keys_drum");
 opxy::u32 sdk_pattern_notes_keys_column8_fader()
     __asm__("sdk_pattern_notes_keys_column8_fader");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
@@ -166,6 +167,9 @@ volatile FaderHold fader_hold;
 // current pattern of stock's selected track when this is unset or stale.
 volatile u8 active_pattern_valid, active_pattern_track, active_pattern_index;
 volatile u32 active_pattern_project;
+// The stock selected-track byte last seen; a track change clears the active
+// pattern cache so the bar display follows the newly selected track.
+volatile u8 stock_track_seen;
 // Stock's per-track 128-pitch note gate map (note_activity.cpp): set at
 // 8d5b7d54 on every note start, sequenced or live, and cleared at 8d5b7d2c on
 // note-off. It is a GUI-side snapshot, not an audio envelope.
@@ -530,6 +534,7 @@ void reset_launchpad_state() {
     for (u32 i = 0; i < kTracksSelectable; ++i)
         key_octaves[i] = static_cast<i8>(default_key_octave(i));
     const u32 track = byte(0x840a0534);
+    stock_track_seen = static_cast<u8>(track < pattern_cc::kTracks ? track : 0xff);
     if (track < kTracksSelectable) current_track = static_cast<u8>(track);
 }
 
@@ -1817,6 +1822,9 @@ u32 keys_column8() {
         !keys_patterns2_available(current_track)) return kKeysColumn8Bars;
     return page;
 }
+u32 keys_drum() {
+    return keys_column8_active() && drum_track() ? 1u : 0u;
+}
 u32 keys_column8_fader() {
     if (!keys_column8_active() || current_track >= kTracksSelectable)
         return kKeysColumn8None;
@@ -2196,7 +2204,10 @@ void set_mode(u32 value) {
     clear_settings_queue();
 }
 
-u32 selected_track() { return current_track; }
+u32 selected_track() {
+    const u32 track = byte(0x840a0534);
+    return track < pattern_cc::kTracks ? track : current_track;
+}
 
 void release_held_notes() {
     u8 record[0x14] = {};
@@ -2229,6 +2240,8 @@ void set_selected_track(u32 value) {
     }
     current_track = static_cast<u8>(value);
     *at<volatile u8>(0x840a0534) = static_cast<u8>(value);
+    active_pattern_valid = 0;
+    stock_track_seen = static_cast<u8>(value);
 }
 
 u32 active_pattern() { return active_pattern_value(); }
@@ -2481,6 +2494,15 @@ void key_states(u32* states) {
 
 void settings_poll(u32 now_us) {
     clock_us = now_us;
+    const u32 stock_track = byte(0x840a0534);
+    if (stock_track < pattern_cc::kTracks) {
+        if (stock_track != stock_track_seen) {
+            stock_track_seen = static_cast<u8>(stock_track);
+            active_pattern_valid = 0;
+        }
+    } else {
+        stock_track_seen = 0xff;
+    }
     refresh_fader_hold();
     service_loopview_commands();
 #if defined(__bfin__)
@@ -2799,6 +2821,7 @@ opxy::u32 sdk_pattern_notes_mode() { return opxy::platform::pattern_notes::mode(
 void sdk_pattern_notes_set_mode(opxy::u32 value) { opxy::platform::pattern_notes::set_mode(value); }
 opxy::u32 sdk_pattern_notes_keys_loopview() { return opxy::platform::pattern_notes::keys_loopview(); }
 opxy::u32 sdk_pattern_notes_keys_column8() { return opxy::platform::pattern_notes::keys_column8(); }
+opxy::u32 sdk_pattern_notes_keys_drum() { return opxy::platform::pattern_notes::keys_drum(); }
 opxy::u32 sdk_pattern_notes_keys_column8_fader() {
     return opxy::platform::pattern_notes::keys_column8_fader();
 }

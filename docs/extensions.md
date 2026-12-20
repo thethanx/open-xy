@@ -528,10 +528,16 @@ the seventh (CC 29) is the amber mixer button and latches or previews track
 volume faders with mute pads on the bottom row, and the bottom button (CC 19)
 is purple and is the generic Shift pad.
 The active pattern is the last pattern triggered from the pad, or
-else the current pattern of stock's selected track. The top four LEDs always
+else the current pattern of stock's selected track. Selecting another track on
+the XY or from Keys clears the last-triggered pattern cache, so the bar display
+follows the newly selected track's current pattern. The top four LEDs always
 show the active pattern's length (off when there is no active pattern): bars 1
 to 4 are white with the playing bar pulsing light blue; while a bar from 5 to 8
 plays, the four pads show bars 5 to 8 in pink with the playing bar pulsing pink.
+In the Pattern view grid, the selected track's column is highlighted: the
+playing pattern is light blue-green (33, pulsing), other pattern pads with
+notes are dim light blue-green (35), and empty, create and missing pads keep
+their normal states; a muted column stays red.
 The fifth and sixth LEDs are green and light blue; the mixer button is amber and
 the bottom Shift pad is purple. In User
 settings mode the arrows and right column do nothing; Session, Scene, Keys and
@@ -540,14 +546,16 @@ right-column CCs are consumed instead of reaching stock's control-change
 handler, so CC 19, 29 and 39 do not also change stock track parameters. When
 Launch XY is off, only User (CC 98) is consumed; all other CCs pass through,
 including `pattern_cc` (CC 108 to 123). The selected track is stored and written
-to stock's selected-track byte `840a0534`, so stock's routing and GUI follow it.
+to stock's selected-track byte `840a0534`, so stock's routing and GUI follow it;
+`selected_track()` reads that byte while it is 0 to 15, so XY track selection
+is visible to extensions.
 `<opxy/pattern_notes.hpp>` gives an extension `page()`, `set_page(page)`,
 `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`,
 `selected_track()`, `active_pattern()`, `held_pattern()`
 (alias of `active_pattern()`), `send_mode()`, `send_fader(track)`,
 `pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
 `pattern_delete_view()`, `pattern_length_hold()`, `keys_loopview()`,
-`keys_column8()`, `keys_column8_fader()`,
+`keys_column8()`, `keys_drum()`, `keys_column8_fader()`,
 `key_state(column, row_up)`, `key_states(states)`, `settings_poll(now_us)` and
 `reset()`; the Launchpad
 extension resets the page, bank and mode to 0 at connect, reads all 64 pad
@@ -771,7 +779,10 @@ column 7 does (`keys_column8()`): `kKeysColumn8Bars` (default), `Volume`,
 `Send1`, `Send2`, `Patterns1` (patterns 1 to 8), `Patterns2` (patterns 9 to
 16), then wrap. `Patterns2` is skipped when the track has eight or fewer
 patterns or no pattern index 8 to count-1 has notes; if it becomes empty,
-`keys_column8()` falls back to bars. Full Keys mode, loopview and other modes
+`keys_column8()` falls back to bars. `keys_drum()` returns 1 while the column 8
+controls are active on a drum track (the 6x4 drum-pad box) and 0 in hybrid Keys
+mode, so the Launchpad extension can flash the right key area. Full Keys mode,
+loopview and other modes
 return `kKeysColumn8None` and ignore Left/Right. Changing track, toggling the
 hybrid layout or leaving Keys mode resets the view to bars.
 - Bars: existing behavior, pressing a pad queues setting the active pattern's
@@ -940,7 +951,9 @@ green and the other three are dim white. In Keys mode the right column shows
 the selected track green and the other seven dim white; in Pattern view its top
 four length pads show the active pattern's bars 1 to 4 (white, with the playing
 bar pulsing light blue; dark without an active pattern), or bars 5 to 8 in pink
-while a bar from 5 to 8 plays, the fifth and sixth
+while a bar from 5 to 8 plays, and the grid highlights the selected track's
+column (playing pattern light blue-green 33, other note pads dim light
+blue-green 35); the fifth and sixth
 send buttons are green and light blue, the seventh is the amber mixer button
 and the Shift pad is purple on the bottom; in Scene mode the right
 column is dark; in User settings mode the right column is dark. In Scene mode,

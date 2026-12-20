@@ -1252,7 +1252,9 @@ pattern `page * 8 + 8 - (note / 10)`, saves the old velocity, writes `[P0 + 2] =
 when `+4` is 0), a pattern above the track's count is ignored, a pad at the count (the dim white create
 pad) queues a create request. The active pattern used by the track column is the last pattern
 triggered from a pad for the loaded project, or else the current pattern on stock's selected track
-when that pattern still exists. Holding Session 0.4 s in Pattern view
+when that pattern still exists. Selecting another track (a change in stock's selected-track byte
+`840a0534`, or the Keys right-column track selection) clears the last-triggered cache so the bar
+display follows the newly selected track's current pattern. Holding Session 0.4 s in Pattern view
 enters the Pattern delete view (`sdk_pattern_notes_pattern_delete_view()` returns 1):
 existing patterns with notes show red, empty existing patterns amber; a pad press starts a
 hold, `settings_poll` arms it after 0.4 s, and the physical release then queues deleting that
@@ -1406,7 +1408,10 @@ and Session press/release while in delete view leaves it without switching mode;
 Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; pressing Keys while already in Keys mode on an instrument track toggles the hybrid Keys layout around the saved default (leaving Keys mode or resetting clears it, entering Keys loads settings and applies the saved full or hybrid default, and a drum track keeps its layout); Scene held 0.4 s in mode 2 toggles the scene delete view; User can
 still change mode while Launch XY is off so settings mode can re-enable it. In Keys mode the right column CC 19 to 89
 selects tracks 1 to 8 (89 is track 1), updates the stored selected track and writes stock's
-selected-track byte `840a0534`. In Pattern view the top four right-column buttons (89, 79, 69, 59)
+selected-track byte `840a0534`; selecting a track also clears the active-pattern cache. In Pattern
+view the selected track's grid column is highlighted: the playing pattern is light blue-green (33,
+pulsing), other pattern pads with notes are dim light blue-green (35), and empty, create and
+missing pads keep their normal states; a muted column stays red. In Pattern view the top four right-column buttons (89, 79, 69, 59)
 set the active pattern's length on release: a short press sets bars 1 to 4 and holding the Shift pad (19)
 while pressing a bar button adds 4 for bars 5 to 8; their LEDs always show the active pattern's
 bars 1 to 4 in white with the active playing bar pulsing light blue, or bars 5 to 8 in pink
@@ -1428,15 +1433,17 @@ are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `
 `track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track`, `active_pattern`,
 `held_pattern`, `send_mode`, `send_fader`, `pattern_bars`,
 `pattern_playing_bar`, `pattern_delete_view`, `pattern_length_hold`, `keys_loopview`,
-`keys_column8`, `keys_column8_fader`, `key_state`, `key_states`, `settings_poll` and `reset`
-(declared in `<opxy/pattern_notes.hpp>`) for extensions. `keys_column8()` returns the active
+`keys_column8`, `keys_drum`, `keys_column8_fader`, `key_state`, `key_states`, `settings_poll` and `reset`
+(declared in `<opxy/pattern_notes.hpp>`) for extensions. `keys_drum()` returns 1 while the
+column 8 controls are active on a drum track and 0 in hybrid Keys mode. `keys_column8()` returns the active
 Keys column 8 view (`kKeysColumn8*`) or `kKeysColumn8None` in full Keys mode, loopview or another
 mode; `keys_column8_fader()` returns the selected track's fader row 0 to 7 for the volume or send
 views, or `0xffffffff` otherwise. `key_states` fills all 64
 states in one pass, resolving the track's drum or scale data once instead of once per pad.
-`active_pattern` returns the last triggered pattern, or the selected track's current pattern when
-no triggered pattern is valid, as track * 16 + pattern + 1 (0 when none); `held_pattern` is its
-compatibility alias. `send_mode` is 0 (off), 1 (FX I), 2 (FX II) or 3 (track volume
+`selected_track` reads stock's selected-track byte `840a0534` while it is 0 to 15 (else the
+stored track). `active_pattern` returns the last triggered pattern, or the selected track's current
+pattern when no triggered pattern is valid (including after a track change), as track * 16 +
+pattern + 1 (0 when none); `held_pattern` is its compatibility alias. `send_mode` is 0 (off), 1 (FX I), 2 (FX II) or 3 (track volume
 while mute is held); `send_fader(track)` returns the live level as a fader row 0 to 7, or
 `0xffffffff` when unavailable. Send faders use 0 (bottom, off) to 7 (top, 100%); volume faders use
 1 (lowest) to 7 (top, maximum) as seven equal linear Q31 steps, with stock's default volume on

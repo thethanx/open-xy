@@ -87,6 +87,7 @@ extern "C" {
 opxy::u32 sdk_pattern_notes_note_on(opxy::u8*) __asm__("sdk_pattern_notes_note_on");
 opxy::u32 sdk_pattern_notes_note_off(opxy::u8*) __asm__("sdk_pattern_notes_note_off");
 opxy::u32 sdk_pattern_notes_send_mode() __asm__("sdk_pattern_notes_send_mode");
+opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
 opxy::u32 sdk_pattern_notes_send_fader(opxy::u32) __asm__("sdk_pattern_notes_send_fader");
 opxy::u32 sdk_pattern_notes_active_pattern() __asm__("sdk_pattern_notes_active_pattern");
 opxy::u32 sdk_pattern_notes_pattern_delete_view()
@@ -586,6 +587,29 @@ int main() {
     require(pattern_cc::launches == 1 && pattern_cc::last_launch_value == 2);
     require(sdk_pattern_notes_active_pattern() == 2);
     cc(pn::kPatternShiftPadCc, 0);
+    // Selecting another track, from the XY or the Launchpad, drops the last
+    // triggered pattern so the bar display follows the selected track's
+    // current pattern instead of keeping the old track's pattern.
+    selected = 1;  // XY selects track 2
+    sdk_pattern_notes_settings_poll(1000);
+    require(sdk_pattern_notes_selected_track() == 1);
+    require(sdk_pattern_notes_active_pattern() == 17);  // track 2 pattern 1
+    selected = 15;  // XY selects track 16
+    sdk_pattern_notes_settings_poll(2000);
+    require(sdk_pattern_notes_selected_track() == 15);
+    require(sdk_pattern_notes_active_pattern() == 241);  // track 16 pattern 1
+    reset_memory();
+    selected = 4;
+    require(sdk_pattern_notes_selected_track() == 4);
+    selected = 200;  // invalid stock byte falls back to the chosen track
+    require(sdk_pattern_notes_selected_track() == 0);
+    reset_memory();
+    pad(71);
+    require(sdk_pattern_notes_active_pattern() == 2);
+    tap_cc(pn::kKeys);
+    tap_cc(79);  // Keys right column selects track 2
+    require(sdk_pattern_notes_selected_track() == 1);
+    require(sdk_pattern_notes_active_pattern() == 17);
 
     // Pattern copy: hold a used pattern pad and press an empty pad in the same
     // track. The target queues a copy and does not launch; the physical release

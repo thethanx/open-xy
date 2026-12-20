@@ -58,6 +58,14 @@ notes::Container* clock(void* track_clock) {
 
 extern "C" {
 
+// The profile hooks name these symbols without the Blackfin C ABI underscore.
+opxy::platform::notes::Container* sdk_odd_meter_clock(void* clock)
+    __asm__("sdk_odd_meter_clock");
+opxy::u32 sdk_odd_meter_length(opxy::u32 track)
+    __asm__("sdk_odd_meter_length");
+opxy::u32 sdk_odd_meter_scale(opxy::u32 track)
+    __asm__("sdk_odd_meter_scale");
+
 opxy::platform::notes::Container* sdk_odd_meter_clock(void* clock) {
     return opxy::platform::odd_meter::clock(clock);
 }
