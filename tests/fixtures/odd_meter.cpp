@@ -1,4 +1,4 @@
-// Host checks for the odd_meter projection, length and scale rules.
+// Host checks for the odd_meter note filter, position jump and scale rules.
 #include "odd_meter.hpp"
 #include "note_container.hpp"
 #include <cstdio>
@@ -43,6 +43,8 @@ int main() {
     CHECK(effective_length(12, kThreeFour) == 12);
     CHECK(effective_length(20, kThreeFour) == 16);
     CHECK(effective_length(0, kThreeFour) == 0);
+    CHECK(effective_length(30, kSevenEight) == 28);
+    CHECK(effective_length(31, kSevenEight) == 28);
 
     CHECK(effective_scale(kScaleOne, kFourFour) == kScaleOne);
     CHECK(effective_scale(kScaleOne, kFiveFour) == kScaleHalf);
@@ -50,8 +52,21 @@ int main() {
     CHECK(effective_scale(kScaleOne, kSevenEight) == kScaleOne);
     CHECK(effective_scale(4, kFiveFour) == 4);
 
+    // Position jump: played steps stay, dropped steps go to the next bar start.
+    const i32 s = static_cast<i32>(kStepUnits);
+    CHECK(jump_position(0, kSevenEight) == 0);
+    CHECK(jump_position(13 * s, kSevenEight) == 13 * s);
+    CHECK(jump_position(14 * s, kSevenEight) == 16 * s);
+    CHECK(jump_position(15 * s + 100, kSevenEight) == 17 * s + 100);
+    CHECK(jump_position(30 * s, kSevenEight) == 32 * s);
+    CHECK(jump_position(29 * s + 5, kSevenEight) == 29 * s + 5);
+    CHECK(jump_position(12 * s, kThreeFour) == 16 * s);
+    CHECK(jump_position(28 * s, kThreeFour) == 32 * s);
+    CHECK(jump_position(10 * s, kFiveFour) == 16 * s);
+    CHECK(jump_position(14 * s, kFourFour) == 14 * s);
+    CHECK(jump_position(14 * s, 0xff) == 14 * s);
 
-    // 3/4: keep steps 0..11 of each bar, drop 12..15, shift bar 2 left by 4.
+    // 3/4: keep steps 0..11 of each bar, drop 12..15; positions are unchanged.
     notes::Note in[6] = {
         note(0, 60), note(11 * 480, 61), note(12 * 480, 62),
         note(16 * 480, 63), note(27 * 480, 64), note(28 * 480, 65),
@@ -62,22 +77,22 @@ int main() {
     CHECK(out.count == 4);
     CHECK(out.slots[0].note.position == 0 && out.slots[0].note.pitch == 60);
     CHECK(out.slots[1].note.position == 11 * 480 && out.slots[1].note.pitch == 61);
-    CHECK(out.slots[2].note.position == 12 * 480 && out.slots[2].note.pitch == 63);
-    CHECK(out.slots[3].note.position == 23 * 480 && out.slots[3].note.pitch == 64);
+    CHECK(out.slots[2].note.position == 16 * 480 && out.slots[2].note.pitch == 63);
+    CHECK(out.slots[3].note.position == 27 * 480 && out.slots[3].note.pitch == 64);
     bool used[notes::capacity];
     CHECK(notes::valid(out, used));
 
-    // 5/4: 10 steps; a two-bar pattern keeps step 9 of bar 2 at 10 + 9 = 19.
+    // 5/4: 10 steps; bar 2 step 1 stays at 16, step 9 stays at 25.
     notes::Note five[3] = {note(9 * 480, 70), note(10 * 480, 71), note(25 * 480, 72)};
     notes::Container fivein = list(five, 3);
     CHECK(project(fivein, kFiveFour, out));
     CHECK(out.count == 2);
     CHECK(out.slots[0].note.pitch == 70 && out.slots[0].note.position == 9 * 480);
-    CHECK(out.slots[1].note.pitch == 72 && out.slots[1].note.position == 19 * 480);
+    CHECK(out.slots[1].note.pitch == 72 && out.slots[1].note.position == 25 * 480);
 
     // 7/8: 14 steps.
-    notes::Note seven[2] = {note(13 * 480, 80), note(14 * 480, 81)};
-    notes::Container sevenin = list(seven, 2);
+    notes::Note seven[3] = {note(13 * 480, 80), note(14 * 480, 81), note(30 * 480, 82)};
+    notes::Container sevenin = list(seven, 3);
     CHECK(project(sevenin, kSevenEight, out));
     CHECK(out.count == 1 && out.slots[0].note.pitch == 80);
 

@@ -1,7 +1,9 @@
 // Drop steps in odd meter (odd_meter capability): the project's time signature
-// selects how many of stock's 16 steps a bar plays. Notes in the dropped steps
-// are removed from a playback-only projection, and each following bar moves
-// left so every bar starts at the pattern start.
+// selects how many of stock's 16 steps a bar plays. The playback position jumps
+// from the last played step of a bar to the next bar's step 1, so every bar
+// plays its first steps in stock's 16-step layout. Notes in the dropped steps
+// are removed from a playback-only copy; notes in later bars keep their stock
+// positions.
 #pragma once
 #include <opxy/types.hpp>
 #include "note_container.hpp"
@@ -30,6 +32,11 @@ const u32 kStepsPerBar = 16;
 const u32 kStepTicks = 480;
 const u32 kBarTicks = kStepsPerBar * kStepTicks;
 const u32 kTracks = 16;
+
+// Stock's player position (8d5ab82c/8d5ac4d8) counts 1680 fixed-point units per
+// tick, so one 16-step bar is 16 * 480 * 1680 units.
+const u32 kPositionUnitsPerTick = 1680;
+const u32 kStepUnits = kStepTicks * kPositionUnitsPerTick;
 
 // Track scale indices in stock's 1.2.1 table at 0x840a36e0: 3 is 1/1 (a
 // sixteenth-note step), 5 is 1/2 (an eighth-note step).
@@ -75,30 +82,39 @@ inline u8 effective_scale(u8 original, u8 signature) {
 }
 
 
-// Playback-only copy of a pattern's notes with the dropped steps removed and
-// each later bar shifted left by the dropped steps before it. Stock's linked
-// slot order is kept; note lengths and payload bytes are unchanged.
+// Map a player position (in fixed units, from 0) that lies in a bar's dropped
+// steps to the next bar's step 1 plus the same overrun. Positions in a bar's
+// played steps are unchanged.
+inline i32 jump_position(i32 position, u8 signature) {
+    const u32 steps = bar_steps(signature);
+    if (!active(signature) || position < 0) return position;
+    const i32 bar = static_cast<i32>(kStepsPerBar * kStepUnits);
+    i32 offset = position;
+    while (offset >= bar) offset -= bar;
+    if (offset >= static_cast<i32>(steps * kStepUnits))
+        return position + static_cast<i32>((kStepsPerBar - steps) * kStepUnits);
+    return position;
+}
+
+// Playback-only copy of a pattern's notes with the notes in each bar's
+// dropped steps removed. Note positions, lengths, payload bytes and stock's
+// linked slot order are unchanged: the playback position jumps over the
+// dropped steps, so every later bar starts at its own stock step 1.
 inline bool project(const notes::Container& source, u8 signature, notes::Container& destination) {
     const u32 steps = bar_steps(signature);
     if (!active(signature)) return false;
     bool used[notes::capacity];
     if (!notes::valid(source, used)) return false;
     const i32 bar_ticks = static_cast<i32>(kBarTicks);
-    const i32 step_ticks = static_cast<i32>(steps * kStepTicks);
-    const i32 max_ticks = static_cast<i32>(8u * steps * kStepTicks);
+    const i32 played_ticks = static_cast<i32>(steps * kStepTicks);
+    const i32 max_ticks = static_cast<i32>(8u * kStepsPerBar * kStepTicks);
     u32 count = 0;
     for (i32 id = source.head; id != -1; id = source.slots[id].next) {
         const notes::Note& in = source.slots[id].note;
-        i32 bar;
-        if (in.position >= 0) bar = in.position / bar_ticks;
-        else bar = -(((-in.position) + bar_ticks - 1) / bar_ticks);
-        const i32 step = in.position - bar * bar_ticks;
-        if (step >= static_cast<i32>(steps * kStepTicks)) continue;  // dropped step
-        const i32 position = bar * step_ticks + step;
-        if (position < 0 || position >= max_ticks) continue;
-        notes::Note out = in;
-        out.position = position;
-        destination.slots[count].note = out;
+        if (in.position < 0 || in.position >= max_ticks) continue;
+        const i32 step = in.position % bar_ticks;
+        if (step >= played_ticks) continue;  // dropped step
+        destination.slots[count].note = in;
         ++count;
     }
     for (u32 i = 0; i < count; ++i) {

@@ -5810,32 +5810,12 @@
     },
     {
       "kind": "hook",
-      "address": "0x8d5ac4fa",
-      "file_offset": "0x1e3752",
-      "length": 4,
-      "before": "fee383d1",
-      "symbol": "sdk_odd_meter_length",
-      "call": true,
-      "service": "odd_meter"
-    },
-    {
-      "kind": "hook",
-      "address": "0x8d59230a",
-      "file_offset": "0x1c9566",
-      "length": 4,
-      "before": "ffe37ba2",
-      "symbol": "sdk_odd_meter_length",
-      "call": true,
-      "service": "odd_meter"
-    },
-    {
-      "kind": "hook",
-      "address": "0x11a0abe8",
-      "file_offset": "0xe278",
-      "length": 8,
-      "before": "00de588d00680000",
-      "symbol": "sdk_odd_meter_length",
-      "call": true,
+      "address": "0x8d5ab82c",
+      "file_offset": "0x1e2a84",
+      "length": 6,
+      "before": "00e805001030",
+      "symbol": "sdk_odd_meter_advance",
+      "call": false,
       "service": "odd_meter"
     },
     {

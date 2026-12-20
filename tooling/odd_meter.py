@@ -1,8 +1,9 @@
 """Drop steps in odd meter (odd_meter capability): profile audit for OS 1.2.1.
 
-The capability links odd_meter.cpp and replaces sequencer reads with an
-effective length and a playback-only note projection. Every edit is a hook
-owned by the odd_meter service; off, stock bytes stay and no unit is linked.
+The capability links odd_meter.cpp, removes notes in dropped steps, jumps the
+player position over dropped steps and scales 5/4 and 12/8. Every edit is a
+hook owned by the odd_meter service; off, stock bytes stay and no unit is
+linked.
 """
 from .formats import require
 
@@ -10,9 +11,7 @@ SERVICE = 'odd_meter'
 
 SITES = {
     0x8d5ab800: ('083200e80300', 6, 'sdk_odd_meter_clock', False, '0x1e2a58'),
-    0x8d5ac4fa: ('fee383d1', 4, 'sdk_odd_meter_length', True, '0x1e3752'),
-    0x8d59230a: ('ffe37ba2', 4, 'sdk_odd_meter_length', True, '0x1c9566'),
-    0x11a0abe8: ('00de588d00680000', 8, 'sdk_odd_meter_length', True, '0xe278'),
+    0x8d5ab82c: ('00e805001030', 6, 'sdk_odd_meter_advance', False, '0x1e2a84'),
     0x8d5ac630: ('fee390d2', 4, 'sdk_odd_meter_scale', True, '0x1e3888'),
     0x8d592f8c: ('ffe3e29d', 4, 'sdk_odd_meter_scale', True, '0x1ca1e8'),
     0x11a0ac16: ('00de588d506b0000', 8, 'sdk_odd_meter_scale', True, '0xe2a6'),

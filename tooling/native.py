@@ -1206,8 +1206,8 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # is set. Stock's own pitch contact does the bending, so no audio-side unit is needed. Only a
 # build with the bend_keys capability links it.
 UNIT_SERVICES['bend_latch'] = 'bend_keys'
-# Drop steps in odd meter (odd_meter.cpp): the sequencer's playback note projection,
-# effective pattern length and 5/4 and 12/8 default eighth-note scale.
+# Drop steps in odd meter (odd_meter.cpp): playback note filter, position jump
+# over dropped steps and 5/4 and 12/8 default eighth-note scale.
 UNIT_SERVICES['odd_meter'] = 'odd_meter'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
