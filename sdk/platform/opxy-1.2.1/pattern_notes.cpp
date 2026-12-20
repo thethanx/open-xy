@@ -16,6 +16,7 @@
 // whole track, survives pattern changes and shows the whole grid column red.
 #include "pattern_notes.hpp"
 #include "pattern_cc.hpp"
+#include "note_container.hpp"
 #include "stock.hpp"
 #include "stock_sample.hpp"
 #include "machine_record.hpp"
@@ -106,10 +107,11 @@ struct PerfSendHold {
 volatile PerfSendHold perf_send_hold[8];
 volatile u8 perf_send_pad[kPads];
 // Drum page red mute modifier: holding the bottom-right pad and tapping a drum
-// pad mutes it (saves its level and sets it to off) or restores the saved level.
+// pad sets its live note velocity to zero and the pattern notes of that drum
+// pitch to velocity zero; tapping it again restores the saved velocities.
 volatile u8 drum_mute_held;
-volatile i8 drum_mute_saved[kTracksSelectable][kDrumNotes];
-volatile u32 drum_mute_saved_mask[kTracksSelectable];
+volatile u32 drum_mute_mask[kTracksSelectable];
+volatile u8 drum_mute_synced[kTracksSelectable];
 volatile u32 drum_mute_project, drum_mute_generation;
 // Per-track Keys octaves; track 3 (index 2) starts one octave down.
 volatile i8 key_octaves[kTracksSelectable] = {0, 0, -1, 0, 0, 0, 0, 0};
@@ -225,9 +227,7 @@ i32 keys_bend_cents;
 // release stock calls straight away. A mask per pad, not one shared marker, so
 // overlapping messages cannot clear or consume another pad's suppression.
 volatile u8 suppress_pending[kPads];
-const u32 kPadLevel = 0x1d;         // stock's signed per-key level byte, whole dB
 const u32 kProjectDirty = 0x8d585ee8;
-const u32 kPublishPad = 0x8d4d5f18;
 // kProject points to the current project data (scenes, patterns). Stock's GUI
 // parameter object is separate and fixed at kProjectBase; its live track words
 // start at kProjectBase + 0x4080, and 8d5acea8/8d5acf28 take kProjectBase.
@@ -492,12 +492,6 @@ void clear_pad_holds() {
     clear_loopview_commands();
     clear_delete_hold();
 }
-void clear_drum_mute_saved() {
-    for (u32 track = 0; track < kTracksSelectable; ++track) {
-        drum_mute_saved_mask[track] = 0;
-        for (u32 i = 0; i < kDrumNotes; ++i) drum_mute_saved[track][i] = 0;
-    }
-}
 
 void keys_bend_ramp(u32 now) {
     if (!keys_bend_ticked) {
@@ -571,7 +565,10 @@ void reset_launchpad_state() {
     release_held_notes();
     clear_pad_holds();
     clear_pattern_controls();
-    clear_drum_mute_saved();
+    for (u32 track = 0; track < kTracksSelectable; ++track) {
+        drum_mute_mask[track] = 0;
+        drum_mute_synced[track] = 0;
+    }
     drum_mute_project = 0;
     drum_mute_generation = 0;
     scene_held = 0;
@@ -736,12 +733,6 @@ bool loopview_active() {
 u32 keys_loopview() { return loopview_active() ? 1u : 0u; }
 
 namespace {
-// Stock's signed per-key level byte for one drum note, or 0 dB when the key
-// has no pad record.
-i32 drum_note_level(u32 track, u32 note) {
-    const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
-    return record ? static_cast<signed char>(record[kPadLevel]) : 0;
-}
 // A sample drum key has a sample when stock's pad record exists and either
 // its frame count word (+0) is positive or its sample path (+0x20, 96 bytes)
 // is non-empty. A fresh project can hold the path before stock fills in the
@@ -759,44 +750,96 @@ bool drum_note_has_sample(u32 track, u32 note) {
     }
     return false;
 }
-// Write one drum pad's saved level byte and publish it, mirroring stock's own
-// per-key editor (8d4d5f18) and dirty marker (8d585ee8).
-void write_drum_level(u32 track, u32 note, i32 db) {
-    unsigned char* record = static_cast<unsigned char*>(pad_region(track, note));
-    if (!record) return;
-    const i32 current = static_cast<signed char>(record[kPadLevel]);
-    if (current == db) return;
-    record[kPadLevel] = static_cast<unsigned char>(static_cast<signed char>(db));
-    stock<void()>(kProjectDirty)();
-    stock<void(u32)>(kPublishPad)(note);
-}
-// Hold the red mute pad and tap a drum pad: an unmuted pad saves its level and
-// goes to off/muted; a muted pad returns to the saved level (0 dB if none).
-void toggle_drum_mute(u32 track, u32 note) {
-    if (track >= kTracksSelectable || note < kDrumFirstNote ||
-        note >= kDrumFirstNote + kDrumNotes) return;
+// Pattern record layout (docs/abi-1.2.1.md): track blocks hold 16 records of
+// 0x53f4 bytes; each record's note list starts at +0x457c.
+const u32 kMutePatternsOffset = 0xd7c, kMuteTrackBytes = 0x53f44;
+const u32 kMutePatternBytes = 0x53f4, kMuteNotesOffset = 0x457c;
+
+void sync_drum_mute_track(u32 track) {
     const u32 project = word(kProject);
     const u32 generation = word(kProjectGeneration);
     if (project != drum_mute_project || generation != drum_mute_generation) {
-        clear_drum_mute_saved();
+        for (u32 t = 0; t < kTracksSelectable; ++t) {
+            drum_mute_mask[t] = 0;
+            drum_mute_synced[t] = 0;
+        }
         drum_mute_project = project;
         drum_mute_generation = generation;
     }
-    const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
-    if (!record) return;
-    const u32 index = note - kDrumFirstNote;
-    const u32 bit = 1u << index;
-    const i32 current = static_cast<signed char>(record[kPadLevel]);
-    if (volume_muted(current)) {
-        i32 restore = 0;
-        if (drum_mute_saved_mask[track] & bit)
-            restore = static_cast<signed char>(drum_mute_saved[track][index]);
-        write_drum_level(track, note, restore);
-        drum_mute_saved_mask[track] &= ~bit;
+    if (track >= kTracksSelectable || drum_mute_synced[track]) return;
+    drum_mute_synced[track] = 1;
+    drum_mute_mask[track] = 0;
+    if (!project || word(kProject + 4)) return;
+    u32 patterns = pattern_cc::pattern_count(track);
+    if (patterns > pattern_cc::kPatterns) patterns = pattern_cc::kPatterns;
+    const u32 base = project + kMutePatternsOffset + track * kMuteTrackBytes;
+    for (u32 p = 0; p < patterns; ++p) {
+        const notes::Container* list =
+            at<const notes::Container>(base + p * kMutePatternBytes + kMuteNotesOffset);
+        for (u32 i = 0; i < notes::capacity; ++i) {
+            const notes::Note& note = list->slots[i].note;
+            if (!note.padding || note.pitch < kDrumFirstNote ||
+                note.pitch >= kDrumFirstNote + kDrumNotes) continue;
+            drum_mute_mask[track] |= 1u << (note.pitch - kDrumFirstNote);
+        }
+    }
+}
+
+bool drum_muted(u32 track, u32 note) {
+    if (track >= kTracksSelectable || note < kDrumFirstNote ||
+        note >= kDrumFirstNote + kDrumNotes) return false;
+    sync_drum_mute_track(track);
+    return (drum_mute_mask[track] & (1u << (note - kDrumFirstNote))) != 0;
+}
+
+// Set or restore the velocity of every pattern note of one drum pitch on the
+// track. The note's padding byte stores the velocity saved while muted; stock
+// leaves padding unused. The project is marked changed when a note changes.
+void apply_drum_mute(u32 track, u32 note, bool mute) {
+    const u32 project = word(kProject);
+    if (!project || word(kProject + 4)) return;
+    u32 patterns = pattern_cc::pattern_count(track);
+    if (patterns > pattern_cc::kPatterns) patterns = pattern_cc::kPatterns;
+    const u32 base = project + kMutePatternsOffset + track * kMuteTrackBytes;
+    bool changed = false;
+    for (u32 p = 0; p < patterns; ++p) {
+        notes::Container& list =
+            *at<notes::Container>(base + p * kMutePatternBytes + kMuteNotesOffset);
+        bool used[notes::capacity];
+        if (!notes::valid(list, used)) continue;
+        for (u32 i = 0; i < notes::capacity; ++i) {
+            if (!used[i]) continue;
+            notes::Note& entry = list.slots[i].note;
+            if (entry.pitch != static_cast<u8>(note)) continue;
+            if (mute) {
+                if (!entry.velocity) continue;
+                entry.padding = entry.velocity;
+                entry.velocity = 0;
+                changed = true;
+            } else if (entry.padding) {
+                entry.velocity = entry.padding;
+                entry.padding = 0;
+                changed = true;
+            }
+        }
+    }
+    if (changed) stock<void()>(kProjectDirty)();
+}
+
+// Hold the red mute pad and tap a drum pad: mute its live hits and zero its
+// pattern note velocities; tap again to restore the saved velocities.
+void toggle_drum_mute(u32 track, u32 note) {
+    if (track >= kTracksSelectable || note < kDrumFirstNote ||
+        note >= kDrumFirstNote + kDrumNotes) return;
+    sync_drum_mute_track(track);
+    const u32 bit = 1u << (note - kDrumFirstNote);
+    const bool muted = (drum_mute_mask[track] & bit) != 0;
+    if (muted) {
+        drum_mute_mask[track] &= ~bit;
+        apply_drum_mute(track, note, false);
     } else {
-        drum_mute_saved[track][index] = static_cast<i8>(static_cast<signed char>(current));
-        drum_mute_saved_mask[track] |= bit;
-        write_drum_level(track, note, kVolumeMutedDb);
+        drum_mute_mask[track] |= bit;
+        apply_drum_mute(track, note, true);
     }
 }
 }
@@ -1425,7 +1468,7 @@ namespace probe {
 const u32 kFileOpen = 0x8fed0348, kFileWrite = 0x8fed0780, kFileClose = 0x8fed00ae;
 const char kPath[] = "user/keys_probe.txt";
 const u32 kPlaying = 0x860c9b39;
-const u32 kRingSize = 256, kRingMask = 255, kBufferSize = 65536;
+const u32 kRingSize = 64, kRingMask = 63, kBufferSize = 8192;
 enum Kind { kNoteOn = 1, kNoteOff = 2, kBrain = 3, kMidiIn = 4, kUsbMidi = 5 };
 struct Event {
     u8 kind, mode, selected, pad;
@@ -2020,7 +2063,7 @@ u32 note_on_impl(u8* record) {
             } else if (!drum_cell(column, row_up, mapped) ||
                        !drum_note_has_sample(track, mapped)) {
                 return suppress_note_on(record, pad);
-            } else if (volume_muted(drum_note_level(track, mapped))) {
+            } else if (drum_muted(track, mapped)) {
                 return suppress_note_on(record, pad);
             }
         } else if (keys_page_layout) {
@@ -2389,8 +2432,10 @@ void prepare_key_frame(KeyFrame& frame) {
         }
         return;
     }
+    if (frame.track < kTracksSelectable) sync_drum_mute_track(frame.track);
     for (u32 i = 0; i < kDrumNotes; ++i)
-        if (volume_muted(drum_note_level(frame.track, kDrumFirstNote + i)))
+        if (frame.track < kTracksSelectable &&
+            (drum_mute_mask[frame.track] & (1u << i)))
             frame.muted_mask |= 1u << i;
 }
 // Pattern bar and arpeggiator controls shared by hybrid instrument Keys mode

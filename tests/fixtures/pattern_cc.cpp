@@ -104,6 +104,30 @@ int main() {
             pc::valid_key_mode(pc::kKeyModeKeysPage) &&
             !pc::valid_key_mode(pc::kKeyModeChoices),
             "default Keys layout range is wrong");
+    // Old configs (before version 9) load on the keys page; version 9 keeps
+    // the saved choice, including expanded view.
+    require(pc::saved_key_mode(8, pc::kKeyModeExpanded) == pc::kKeyModeKeysPage,
+            "a version 8 config did not default to the keys page");
+    require(pc::saved_key_mode(8, pc::kKeyModeKeysPage) == pc::kKeyModeKeysPage,
+            "a version 8 config lost the keys page");
+    require(pc::saved_key_mode(9, pc::kKeyModeExpanded) == pc::kKeyModeExpanded,
+            "a version 9 config lost expanded view");
+    require(pc::saved_key_mode(9, pc::kKeyModeKeysPage) == pc::kKeyModeKeysPage,
+            "a version 9 config lost the keys page");
+    // A project companion's key and scale must be in range.
+    require(pc::valid_project_key_scale(11, pc::kScaleMajor, 0, 0x0fff),
+            "a valid project key/scale was refused");
+    require(pc::valid_project_key_scale(0, pc::kScaleCustom, 1, 0x0ab5),
+            "a valid custom/Brain project key/scale was refused");
+    require(!pc::valid_project_key_scale(12, pc::kScaleMajor, 0, 0x0fff),
+            "a project root above 11 was taken");
+    require(!pc::valid_project_key_scale(0, pc::kScaleBrain, 0, 0x0fff),
+            "the old Brain scale value was taken as a project scale");
+    require(!pc::valid_project_key_scale(0, pc::kScaleMajor, 2, 0x0fff),
+            "a project Brain flag above 1 was taken");
+    require(!pc::valid_project_key_scale(0, pc::kScaleMajor, 0, 0x0ffe) &&
+            !pc::valid_project_key_scale(0, pc::kScaleMajor, 0, 0x1000),
+            "a project custom mask without the root bit or above 12 bits was taken");
     // Scene order setting: descending (default) and ascending only.
     require(pc::valid_scene_order(pc::kSceneDescending) &&
             pc::valid_scene_order(pc::kSceneAscending) &&

@@ -23,6 +23,10 @@ void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value)
 void sdk_pattern_cc_controller_update(opxy::u32 controller)
     __asm__("sdk_pattern_cc_controller_update");
 opxy::u32 sdk_pattern_cc_queued(opxy::u32 track) __asm__("sdk_pattern_cc_queued");
+void sdk_pattern_cc_project_reset() __asm__("sdk_pattern_cc_project_reset");
+opxy::u32 sdk_pattern_cc_project_get(opxy::u32* out) __asm__("sdk_pattern_cc_project_get");
+void sdk_pattern_cc_project_set(opxy::u32 root, opxy::u32 scale, opxy::u32 brain, opxy::u32 mask)
+    __asm__("sdk_pattern_cc_project_set");
 }
 
 namespace opxy { namespace platform { namespace pattern_cc {
@@ -86,6 +90,9 @@ volatile u8 launch_scene_quantization = kQuant32;  // default: 1/32 note
 volatile u8 launch_new_pattern_bars = 1;  // default: new patterns are one bar
 volatile u8 launch_default_key_mode = kKeyModeKeysPage;  // default: keys page
 volatile u32 launch_custom_mask = kScaleCustomAll;  // default custom: all 12 notes
+// Saved config key/scale, used when a project has no open-xy.launchpad section.
+volatile u8 config_root = 0, config_scale = kScaleChromatic, config_brain = 0;
+volatile u32 config_custom_mask = kScaleCustomAll;
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
@@ -101,6 +108,19 @@ u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain,
                            (new_bars * 71u) ^ (key_mode * 73u) ^
                            ((custom_mask & 0xffu) * 79u) ^
                            (((custom_mask >> 8) & 0x0fu) * 83u) ^ 0x5au);
+}
+
+void set_key_values(u32 root, u32 scale, u32 brain, u32 mask) {
+    launch_root = static_cast<u8>(root);
+    launch_scale = static_cast<u8>(scale);
+    launch_brain = static_cast<u8>(brain);
+    launch_custom_mask = mask & kScaleCustomAll;
+}
+void remember_key_scale() {
+    config_root = launch_root;
+    config_scale = launch_scale;
+    config_brain = launch_brain;
+    config_custom_mask = launch_custom_mask;
 }
 
 void load_settings() {
@@ -125,10 +145,11 @@ void load_settings() {
         if (bytes[9] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], 0)) return;
         launch_enabled = bytes[5];
         launch_quantization = bytes[6];
-        launch_brain = (bytes[7] == 12 || bytes[8] == kScaleBrain) ? 1 : 0;
-        launch_root = bytes[7] == 12 ? 0 : bytes[7];
-        launch_scale = bytes[8] == kScaleBrain ? kScaleChromatic : bytes[8];
+        const u32 brain = (bytes[7] == 12 || bytes[8] == kScaleBrain) ? 1 : 0;
+        set_key_values(bytes[7] == 12 ? 0 : bytes[7],
+                       bytes[8] == kScaleBrain ? kScaleChromatic : bytes[8], brain, kScaleCustomAll);
         launch_scene_quantization = kQuant32;
+        remember_key_scale();
         return;
     }
     if (bytes[4] == 4 && got >= 12 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -137,14 +158,13 @@ void load_settings() {
         if (bytes[11] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10])) return;
         launch_enabled = bytes[5];
         launch_quantization = bytes[6];
-        launch_root = bytes[7];
-        launch_scale = bytes[8];
-        launch_brain = bytes[9];
+        set_key_values(bytes[7], bytes[8], bytes[9], kScaleCustomAll);
         launch_scene_order = bytes[10];
         launch_scene_quantization = kQuant32;
+        remember_key_scale();
         return;
     }
-    if (bytes[4] == 8 && got >= 17 && bytes[5] <= 1 &&
+    if ((bytes[4] == 8 || bytes[4] == 9) && got >= 17 && bytes[5] <= 1 &&
         valid_quantization(bytes[6]) && valid_root(bytes[7]) && valid_scale(bytes[8]) &&
         bytes[9] <= 1 && valid_scene_order(bytes[10]) &&
         valid_quantization(bytes[11]) && valid_pattern_bars(bytes[12]) &&
@@ -155,15 +175,12 @@ void load_settings() {
                                                         bytes[13], mask)) return;
         launch_enabled = bytes[5];
         launch_quantization = bytes[6];
-        launch_root = bytes[7];
-        launch_scale = bytes[8];
-        launch_brain = bytes[9];
+        set_key_values(bytes[7], bytes[8], bytes[9], mask);
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
-        // Old full/hybrid values map directly to expanded view/keys page.
-        launch_default_key_mode = bytes[13];
-        launch_custom_mask = mask;
+        launch_default_key_mode = saved_key_mode(bytes[4], bytes[13]);
+        remember_key_scale();
         return;
     }
     if (bytes[4] == 7 && got >= 15 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -174,14 +191,12 @@ void load_settings() {
                                         bytes[10], bytes[11], bytes[12], bytes[13])) return;
         launch_enabled = bytes[5];
         launch_quantization = bytes[6];
-        launch_root = bytes[7];
-        launch_scale = bytes[8];
-        launch_brain = bytes[9];
+        set_key_values(bytes[7], bytes[8], bytes[9], kScaleCustomAll);
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
         launch_default_key_mode = kKeyModeKeysPage;
-        launch_custom_mask = kScaleCustomAll;
+        remember_key_scale();
         return;
     }
     if (bytes[4] == 6 && got >= 14 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -192,13 +207,12 @@ void load_settings() {
                                         bytes[10], bytes[11], bytes[12])) return;
         launch_enabled = bytes[5];
         launch_quantization = bytes[6];
-        launch_root = bytes[7];
-        launch_scale = bytes[8];
-        launch_brain = bytes[9];
+        set_key_values(bytes[7], bytes[8], bytes[9], kScaleCustomAll);
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
         launch_default_key_mode = kKeyModeKeysPage;
+        remember_key_scale();
         return;
     }
     if (bytes[4] == 5 && got >= 13 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -207,13 +221,12 @@ void load_settings() {
         if (bytes[12] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11])) return;
         launch_enabled = bytes[5];
         launch_quantization = bytes[6];
-        launch_root = bytes[7];
-        launch_scale = bytes[8];
-        launch_brain = bytes[9];
+        set_key_values(bytes[7], bytes[8], bytes[9], kScaleCustomAll);
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = 1;
         launch_default_key_mode = kKeyModeKeysPage;
+        remember_key_scale();
         return;
     }
     launch_custom_mask = kScaleCustomAll;
@@ -222,16 +235,16 @@ void load_settings() {
     if (bytes[10] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9])) return;
     launch_enabled = bytes[5];
     launch_quantization = bytes[6];
-    launch_root = bytes[7];
-    launch_scale = bytes[8];
-    launch_brain = bytes[9];
+    set_key_values(bytes[7], bytes[8], bytes[9], kScaleCustomAll);
     launch_scene_quantization = kQuant32;
     launch_default_key_mode = kKeyModeKeysPage;
+    remember_key_scale();
 }
 
 void save_settings() {
+    remember_key_scale();
     const u16 mask = static_cast<u16>((launch_custom_mask & 0x0fffu) | 1u);
-    u8 bytes[17] = {'O', 'X', 'L', 'P', 8, launch_enabled, launch_quantization,
+    u8 bytes[17] = {'O', 'X', 'L', 'P', 9, launch_enabled, launch_quantization,
                     launch_root, launch_scale, launch_brain, launch_scene_order,
                     launch_scene_quantization, launch_new_pattern_bars,
                     launch_default_key_mode, static_cast<u8>(mask & 0xffu),
@@ -690,6 +703,28 @@ void set_scene_order(u32 value) {
     save_settings();
 }
 
+void project_defaults() {
+    load_settings();
+    set_key_values(config_root, config_scale, config_brain, config_custom_mask);
+}
+
+u32 project_state(u32* out) {
+    if (!out) return 0;
+    load_settings();
+    out[0] = root_note();
+    out[1] = scale();
+    out[2] = brain() ? 1u : 0u;
+    out[3] = custom_mask();
+    return 1;
+}
+
+void project_set(u32 root, u32 scale, u32 brain, u32 mask) {
+    load_settings();
+    const u32 fixed = (mask & kScaleCustomAll) | 1u;
+    if (!valid_project_key_scale(root, scale, brain, fixed)) return;
+    set_key_values(root, scale, brain, fixed);
+}
+
 u32 pattern_count(u32 track) {
     const u32 project = word(kProject);
     if (!project || word(kProject + 4) || track >= kTracks) return 0;
@@ -820,4 +855,17 @@ void sdk_pattern_cc_controller_update(opxy::u32 controller) {
 // The extension grid reads the queued pattern of a track for its LEDs.
 opxy::u32 sdk_pattern_cc_queued(opxy::u32 track) {
     return opxy::platform::pattern_cc::queued(track);
+}
+
+// Per-project key and scale (project_companion.cpp, open-xy.launchpad).
+void sdk_pattern_cc_project_reset() {
+    opxy::platform::pattern_cc::project_defaults();
+}
+
+opxy::u32 sdk_pattern_cc_project_get(opxy::u32* out) {
+    return opxy::platform::pattern_cc::project_state(out);
+}
+
+void sdk_pattern_cc_project_set(opxy::u32 root, opxy::u32 scale, opxy::u32 brain, opxy::u32 mask) {
+    opxy::platform::pattern_cc::project_set(root, scale, brain, mask);
 }

@@ -31,11 +31,13 @@
 #include "machine_record.hpp"
 #include "stock.hpp"
 #include "master_processor.hpp"
+#include "pattern_cc.hpp"
 #if defined(__bfin__)
 #include "barrier.hpp"
 #endif
 #include <opxy/looper_project.hpp>
 namespace master_processor = opxy::platform::master_processor;
+namespace pattern_cc = opxy::platform::pattern_cc;
 
 using opxy::u32;
 using opxy::i32;
@@ -69,6 +71,11 @@ extern "C" u32 sdk_project_players_room(u32 room) __asm__("sdk_project_players_r
 extern "C" void sdk_project_players_part(u32 part) __asm__("sdk_project_players_part");
 extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) __asm__("sdk_project_players_kept");
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
+// Launch XY key/scale section (pattern_cc.cpp), or nothing in a build without pattern_cc.
+extern "C" void sdk_pattern_cc_project_reset() __asm__("sdk_pattern_cc_project_reset");
+extern "C" u32 sdk_pattern_cc_project_get(u32* out) __asm__("sdk_pattern_cc_project_get");
+extern "C" void sdk_pattern_cc_project_set(u32 root, u32 scale, u32 brain, u32 mask)
+    __asm__("sdk_pattern_cc_project_set");
 // What open-xy.locks takes in the companion being written (project_companion.hpp).
 u32 sdk_companion_reserved;
 // The GUI's frame shows what the last save left to say (players.cpp sdk_player_substitute).
@@ -375,6 +382,19 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // Track control's section goes here, before open-xy.machines, written to the file directly.
     w.flush();
     sdk_project_kept(file);
+    u32 launch[4];
+    if (sdk_pattern_cc_project_get(launch)) {
+        w.put("    \"open-xy.launchpad\": {\n      \"brain\": ");
+        w.number(launch[2]);
+        w.put(",\n      \"custom_mask\": ");
+        w.number(launch[3]);
+        w.put(",\n      \"root\": ");
+        w.number(launch[0]);
+        w.put(",\n      \"scale\": ");
+        w.number(launch[1]);
+        w.put(",\n      \"version\": 1\n    },\n");
+        w.flush();
+    }
     if (locks) sdk_project_locks_write(file);
     sdk_companion_reserved = 0;
     w.put("    \"open-xy.machines\": {\n      \"machines\": {");
@@ -1041,6 +1061,39 @@ bool master_section(Parser& p,bool& valid) {
     return read;
 }
 
+// open-xy.launchpad (docs/projects.md): the project's Launch XY key and scale.
+// `ok` says it is a valid object with a positive integer version. Version 1
+// with a valid root, scale, Brain flag and custom mask applies on load; other
+// values leave the saved config defaults.
+bool launch_valid;
+u32 launch_root, launch_scale, launch_brain, launch_custom_mask;
+bool launch_section(Parser& p, bool& ok) {
+    launch_valid = false;
+    launch_root = launch_scale = launch_brain = 0;
+    launch_custom_mask = pattern_cc::kScaleCustomAll;
+    if (p.peek() != '{') return p.skip();
+    bool version_ok = false, root_ok = false, scale_ok = false, brain_ok = false, mask_ok = false;
+    u32 version = 0, root = 0, scale = 0, brain = 0, mask = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (key.is("root")) return p.natural(root, root_ok);
+        if (key.is("scale")) return p.natural(scale, scale_ok);
+        if (key.is("brain")) return p.natural(brain, brain_ok);
+        if (key.is("custom_mask")) return p.natural(mask, mask_ok);
+        return p.skip();
+    });
+    ok = version_ok && version >= 1;
+    if (ok && version == 1 && root_ok && scale_ok && brain_ok && mask_ok &&
+        pattern_cc::valid_project_key_scale(root, scale, brain, mask)) {
+        launch_root = root;
+        launch_scale = scale;
+        launch_brain = brain;
+        launch_custom_mask = mask;
+        launch_valid = true;
+    }
+    return read;
+}
+
 // open-xy.locks (docs/projects.md): false only for malformed JSON; `ok` says it is an
 // object with a positive integer version, as any section. Version 1's pool goes byte by
 // byte to the step locks service's staged pool; locks_ok says it was read whole. A newer
@@ -1176,6 +1229,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     Parser p(file, kCompanionLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
     applies=false;master_applies=false;master_defaults();
+    launch_valid = false;
     locks_ok = false;
     players_ok = false;
     clear_maps();
@@ -1199,6 +1253,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         // Only the last sections object counts.
         applies = false;
         master_applies=false;master_defaults();
+        launch_valid = false;
         locks_ok = false;
         players_ok = false;
         players_listed = players_parted = false;
@@ -1229,6 +1284,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
             }
             if (name.is("open-xy.locks")) {
                 if (!locks_section(p, ok)) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
+            if (name.is("open-xy.launchpad")) {
+                if (!launch_section(p, ok)) return false;
                 if (!note_section(name, ok)) valid = false;
                 return true;
             }
@@ -1323,6 +1383,8 @@ bool apply_companion(void* project, const char* path) {
         measured_crc != crc)
         return false;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
+    if (launch_valid)
+        sdk_pattern_cc_project_set(launch_root, launch_scale, launch_brain, launch_custom_mask);
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_state);
     // Its players in its part: they load only from the part this companion names (its size and
     // CRC-32, as written with it), binding the same project, read whole. Missing, another save's
@@ -1412,6 +1474,7 @@ u32 sdk_project_load(void* project, const char* path) {
     sdk_project_players_begin();
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
+        sdk_pattern_cc_project_reset();
         sdk_project_locks_loaded(project, apply_companion(project, path));
         sdk_project_loaded(path);
         fm::loaded(path);   // Found Motive patch (Looper 004e)

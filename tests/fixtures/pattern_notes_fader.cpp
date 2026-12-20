@@ -4,6 +4,7 @@
 // Stock functions and memory are doubles mapped through host_stock_address.
 #include "stock.hpp"
 #include "pattern_notes.hpp"
+#include "note_container.hpp"
 #include "machine_record.hpp"
 #include <opxy/looper_mirror.hpp>
 #include <cstdio>
@@ -137,7 +138,7 @@ u32 engine_id;
 u8 selected = 0;
 u8 record_armed = 0, record_held = 0;
 char last_popup[48];
-u8 project_bytes[0x1000];
+u8 project_bytes[0x55000];
 u8 note_map[8 * 128];
 u8 note_controller[0x3100];
 u8 brain_resolved[0x100];
@@ -938,10 +939,28 @@ int main() {
 
     // Drum page: no column-8 fader. The red mute modifier moved to the bottom
     // of column 7 (column 6, row_up 0), leaving column 8 for all eight bar
-    // pads. Hold the red pad and tap a drum pad to mute it (save level, set to
-    // off) and tap it again to restore the saved level. Hybrid pattern bars
-    // and arpeggiator controls are also available on the drum page.
+    // pads. Hold the red pad and tap a drum pad to mute it: the pad level is
+    // unchanged, the live hit is silenced, and the pattern notes of that drum
+    // pitch get velocity zero. Tap it again to restore the saved velocities.
     reset_memory();
+    {
+        notes::Container list = {};
+        list.slots[0].note = notes::Note{0, 480, 53, 100, 0, 0};
+        list.slots[1].note = notes::Note{480, 480, 60, 90, 0, 0};
+        list.slots[0].previous = -1;
+        list.slots[0].next = 1;
+        list.slots[1].previous = 0;
+        list.slots[1].next = -1;
+        for (u32 i = 2; i < notes::capacity; ++i) {
+            list.slots[i].previous = -1;
+            list.slots[i].next = i + 1 < notes::capacity ? static_cast<i16>(i + 1) : -1;
+        }
+        list.head = 0;
+        list.tail = 1;
+        list.free = 2;
+        list.count = 2;
+        std::memcpy(project_bytes + 0xd7c + 0x457c, &list, sizeof list);
+    }
     engine_id = 3;
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_key_state(6, 0) ==
@@ -953,32 +972,48 @@ int main() {
             (1u | opxy::pattern_notes::kLedArpToggle));
     require(sdk_pattern_notes_key_state(6, 6) ==
             (1u | opxy::pattern_notes::kLedArpOption));
+    notes::Container* pattern =
+        reinterpret_cast<notes::Container*>(project_bytes + 0xd7c + 0x457c);
     // Drum pad note 53 is pad 11; set its saved level to 5 dB.
     drum_records[0][0x1d] = 5;
     dirty_marks = publish_calls = 0;
     require(pad(17) == 0 && last_on_velocity == 0);  // col 6 row_up 0: mute
     require(pad(11) == 0 && last_on_velocity == 0);
-    require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
-    require(dirty_marks == 1 && publish_calls == 1 && last_publish_note == 53);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
+    require(pattern->slots[0].note.velocity == 0 &&
+            pattern->slots[0].note.padding == 100);
+    require(pattern->slots[1].note.velocity == 90 &&
+            pattern->slots[1].note.padding == 0);
+    require(dirty_marks == 1 && publish_calls == 0);
     require((sdk_pattern_notes_key_state(0, 0) & 32u) != 0);
     release_pad_note_on(17);
     // A muted drum pad does not play while muted and no modifier is held.
     require(pad(11) == 0 && last_on_velocity == 0);
-    require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
-    // Hold red pad again and tap the muted pad: restore 5 dB.
+    // The muted state follows the saved note padding after a project reload.
+    ++generation;
+    require((sdk_pattern_notes_key_state(0, 0) & 32u) != 0);
+    require(pad(11) == 0 && last_on_velocity == 0);
+    // Hold red pad again and tap the muted pad: restore velocity 100 and 5 dB.
     require(pad(17) == 0 && last_on_velocity == 0);
     require(pad(11) == 0 && last_on_velocity == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
+    require(pattern->slots[0].note.velocity == 100 &&
+            pattern->slots[0].note.padding == 0);
+    require(pattern->slots[1].note.velocity == 90 &&
+            pattern->slots[1].note.padding == 0);
     require((sdk_pattern_notes_key_state(0, 0) & 32u) == 0);
     release_pad_note_on(17);
-    // A fresh mute after restoring saves 5 dB again; muting twice then
-    // unmuting restores the saved level, not 0 dB.
+    // Muting again zeroes the velocity; unmuting restores it again.
     require(pad(17) == 0);
     require(pad(11) == 0);
-    require(static_cast<signed char>(drum_records[0][0x1d]) == pn::kVolumeMutedDb);
+    require(pattern->slots[0].note.velocity == 0 &&
+            pattern->slots[0].note.padding == 100);
+    require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
     release_pad_note_on(17);
     require(pad(17) == 0);
     require(pad(11) == 0);
+    require(pattern->slots[0].note.velocity == 100 &&
+            pattern->slots[0].note.padding == 0);
     require(static_cast<signed char>(drum_records[0][0x1d]) == 5);
     release_pad_note_on(17);
     // Drum page pattern bars queue length for the active pattern down to bar

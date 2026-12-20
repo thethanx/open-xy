@@ -65,6 +65,9 @@ int main() {
     CHECK(jump_position(10 * s, kFiveFour) == 16 * s);
     CHECK(jump_position(14 * s, kFourFour) == 14 * s);
     CHECK(jump_position(14 * s, 0xff) == 14 * s);
+    CHECK(jump_position(-5, kSevenEight) == -5);
+    CHECK(jump_position(32 * s, kSevenEight) == 32 * s);
+    CHECK(jump_position(16 * s + 13 * s, kThreeFour) == 33 * s);
 
     // 3/4: keep steps 0..11 of each bar, drop 12..15; positions are unchanged.
     notes::Note in[6] = {

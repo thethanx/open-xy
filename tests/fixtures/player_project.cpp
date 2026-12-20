@@ -645,3 +645,8 @@ int main(int argc, char** argv) {
     std::printf("again:%s\n", loaded_by ? loaded_by : "none");
     return 0;
 }
+
+// What a build without pattern_cc gives the companion's launchpad section.
+extern "C" void sdk_pattern_cc_project_reset() {}
+extern "C" opxy::u32 sdk_pattern_cc_project_get(opxy::u32*) { return 0; }
+extern "C" void sdk_pattern_cc_project_set(opxy::u32, opxy::u32, opxy::u32, opxy::u32) {}

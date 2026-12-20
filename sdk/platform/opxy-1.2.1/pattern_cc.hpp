@@ -115,6 +115,18 @@ inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
 // user/launchpad.cfg.
 enum KeyMode { kKeyModeExpanded = 0, kKeyModeKeysPage = 1, kKeyModeChoices = 2 };
 inline bool valid_key_mode(u32 value) { return value < kKeyModeChoices; }
+// Config versions before 9 used 0 for the old full/expanded default. The
+// current default is the keys page, so old files load on the keys page.
+inline u8 saved_key_mode(u32 version, u8 saved) {
+    return version >= 9 && valid_key_mode(saved) ? saved : kKeyModeKeysPage;
+}
+// A project companion's open-xy.launchpad key/scale (version 1): a root
+// 0..11, a scale without the old Brain value, Brain on/off, and a custom mask
+// with the root bit on.
+inline bool valid_project_key_scale(u32 root, u32 scale, u32 brain, u32 mask) {
+    return valid_root(root) && valid_scale(scale) && brain <= 1u &&
+           mask <= kScaleCustomAll && (mask & 1u);
+}
 
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the
 // selected division. Scene selection has its own launch quantization. Off, MIDI
@@ -145,6 +157,11 @@ bool brain();
 void set_brain(bool on);
 u32 scene_order();
 void set_scene_order(u32 value);
+// Per-project key and scale: reset copies the saved config defaults into the
+// live settings; set changes them without rewriting user/launchpad.cfg.
+void project_defaults();
+u32 project_state(u32* out);
+void project_set(u32 root, u32 scale, u32 brain, u32 mask);
 
 // The track's pattern count, or 0 without a loaded project.
 u32 pattern_count(u32 track);

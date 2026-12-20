@@ -104,8 +104,8 @@ A writer replacing a project rewrites its own sections. It keeps other owners'
 sections unchanged while the previous companion still matched the project it
 replaces, and drops them otherwise. The firmware writes `open-xy.machines`;
 when a track control machine keeps anything, `open-xy.control`; and when a step
-holds SDK locks, `open-xy.locks`; and when a track's note player keeps state
-with the project, `open-xy.players`.
+holds SDK locks, `open-xy.locks`; when a track's note player keeps state
+with the project, `open-xy.players`; and with `pattern_cc`, `open-xy.launchpad`.
 
 ### Canonical form
 
@@ -291,6 +291,27 @@ or unwritten.
 Firmware with an older SDK, and any reader without parts, reads the
 companion alone: `open-xy.parts` is another owner's valid section, so its
 machines, step locks and other sections apply, and its players start fresh.
+
+## `open-xy.launchpad`
+
+Version 1 holds Launch XY's project key and scale:
+
+```json
+"open-xy.launchpad": {
+  "brain": 0,
+  "custom_mask": 4095,
+  "root": 0,
+  "scale": 1,
+  "version": 1
+}
+```
+
+`root` is 0 to 11 (C to B), `scale` is the numeric scale choice (0
+chromatic, 1 major, 2 minor, 4 to 8 Brain modes, 9 custom; 3 is invalid),
+`brain` is 0 or 1, and `custom_mask` is a 12-bit mask with bit 0 (root) on.
+Values outside these ranges ignore the section and use the saved config
+defaults. The firmware writes the section only with `pattern_cc` included and
+applies it on project load without changing `user/launchpad.cfg`.
 
 ## `open-xy.master-filter`
 

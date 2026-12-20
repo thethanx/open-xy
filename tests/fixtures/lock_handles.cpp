@@ -691,3 +691,8 @@ void sdk_machine_tables() {}
 // lock_handles.cpp's step entry tells players' pattern loops after its pass (player_loops.cpp);
 // none here.
 extern "C" void sdk_player_loop_note(opxy::u32, opxy::u32) {}
+
+// What a build without pattern_cc gives the companion's launchpad section.
+extern "C" void sdk_pattern_cc_project_reset() {}
+extern "C" opxy::u32 sdk_pattern_cc_project_get(opxy::u32*) { return 0; }
+extern "C" void sdk_pattern_cc_project_set(opxy::u32, opxy::u32, opxy::u32, opxy::u32) {}

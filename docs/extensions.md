@@ -370,7 +370,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `bend_keys` | | A Shift double tap makes `-` and `+` a momentary pitch bend of the selected track instead of stock's octave and track transpose, and the next double tap gives them back ([Bend keys](#bend-keys)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `odd_meter` | | Drops the unused steps of each 16-step bar in non-4/4 projects so every bar plays only its first steps: 12 steps in 3/4, 6/8 and 12/8, 10 in 5/4, 14 in 7/8; 4/4 keeps 16. Notes in dropped steps do not play, and the playback position jumps from the last played step of a bar to the next bar's step 1. 5/4 and 12/8 use stock's 1/2 track scale when the track still has the default 1/1 scale. Playback only; project bytes stay unchanged. A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `odd_meter` | | Drops unused steps of each 16-step bar in non-4/4 projects so each bar plays only its first steps: 12 in 3/4, 6/8 and 12/8; 10 in 5/4; 14 in 7/8. Notes in dropped steps do not play; playback jumps from the last played step of a bar to the next bar's step 1. 5/4 and 12/8 use stock's 1/2 track scale when the track scale is still 1/1. Playback only; project bytes stay unchanged. 4/4 and an invalid or missing project signature do nothing. A build capability: use `sdk.py build` or the builder, not `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, Keys mode on a `loopview` machine track shows send, filter and loop mute controls, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order, Keys layout and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
@@ -725,18 +725,17 @@ marked out of scale and stays dark. On a drum track (stock's drum predicate
 to 64 on the punch-in FX track, track 9). Drum sampler keys whose pad record has
 no sample (no record, zero frame count and an empty sample path) are dark and
 silent. Drumline (engine 4) and synthesis drum tracks always light and play all
-24 pads. The old column-8
-volume slider is removed. The bottom pad of column 7 (column 6, row_up 0) is
-the red mute modifier (`kLedDrumMute`): hold it and tap a drum pad to save that pad's
-level byte (`+0x1d`, whole dB), set it to off/muted `-30 dB`, mark the project
-changed (`8d585ee8`) and publish the key (`8d4d5f18`) as stock's per-key editor
-does; hold it and tap a muted pad to restore its saved level (0 dB if none was
-saved, or the previous level from before the first mute). A muted drum pad is
-silenced in note-on and stays silent until restored. The drum page also carries
-keys page pattern bars (all eight pads of column 8, setting the active pattern's
-length) and arpeggiator controls (column 7 top pad toggle with rows below as
-options 1 to 3). All other grid cells on a drum track are
-dark and play nothing. While Launch XY is on, the two stock Brain note map
+24 pads. The old column-8 volume slider is removed. The bottom pad of column 7
+(column 6, row_up 0) is the red mute modifier (`kLedDrumMute`): hold it and tap
+a drum pad to mute that pitch. Muting sets every pattern note of that pitch on
+the track to velocity 0, saves the old velocity in the note's padding byte,
+marks the project changed (`8d585ee8`) and blocks live hits; the sample volume
+is not changed. Tapping the muted pad again while holding the red pad restores
+the saved velocities from the padding byte. The mute mask is rebuilt from the
+padding bytes when the project changes. The drum page also carries keys page
+pattern bars (all eight pads of column 8, setting the active pattern's length)
+and arpeggiator controls (column 7 top pad toggle with rows below as options 1
+to 3). All other grid cells on a drum track are dark and play nothing. While Launch XY is on, the two stock Brain note map
 calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
@@ -913,15 +912,18 @@ quantize: 1/4`, `new pattern length: 2 bars`, `Keys layout: keys page`,
 Quick presses apply in order; leaving settings mode clears queued actions.
 Launch XY is on by default. Its enable setting has no pad key now and is
 reserved for the COM menu. The settings are saved in
-`user/launchpad.cfg` (`OXLP`, version 8 with the custom mask low/high bytes
-and checksum; the saved Keys layout, where old full/hybrid values map to
-expanded view/keys page; version 7 files load with the custom mask all 12 notes
-and keys page default; version 6 files load with keys page default; version 5
-files load with new pattern length 1 bar; version 4 and
-older files load with scene launch quantization `1/32`; version 3 files load
-with scene order descending; version 2 files migrate old Brain root/scale
-values to the Brain setting, and version 1 files are read and migrated to
-1/32). Old scale
+`user/launchpad.cfg` (`OXLP`, version 9 with the custom mask low/high bytes
+and checksum; version 9 keeps the chosen Keys layout, and versions 8 and older
+load on the keys page). Key and scale also save per project in the project
+companion section `open-xy.launchpad` version 1 (`root`, `scale`, `brain`,
+`custom_mask`), written only when `pattern_cc` is linked. Loading a project
+resets to the saved config defaults, then applies that section without changing
+`user/launchpad.cfg`; changing key or scale in User settings updates the config
+defaults. Version 7 and older files load with the custom mask all 12 notes;
+version 6 adds new pattern length; version 5 adds scene launch quantization;
+versions 4 and older use scene launch quantization `1/32`; version 3 and older
+use scene order descending; version 2 maps old Brain values to the Brain
+setting; version 1 uses launch quantization `1/32`. Old scale
 values keep their meanings: `chromatic`, `major`, `minor`, then the added
 `dorian`, `phrygian`, `lydian`, `mixolydian`, `locrian` and `custom`; old Brain
 value 3 and old root value 12 become the Brain setting. If Launch XY is off

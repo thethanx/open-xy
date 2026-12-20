@@ -89,8 +89,7 @@ inline i32 jump_position(i32 position, u8 signature) {
     const u32 steps = bar_steps(signature);
     if (!active(signature) || position < 0) return position;
     const i32 bar = static_cast<i32>(kStepsPerBar * kStepUnits);
-    i32 offset = position;
-    while (offset >= bar) offset -= bar;
+    const i32 offset = position % bar;
     if (offset >= static_cast<i32>(steps * kStepUnits))
         return position + static_cast<i32>((kStepsPerBar - steps) * kStepUnits);
     return position;

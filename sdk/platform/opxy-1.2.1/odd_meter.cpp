@@ -38,7 +38,7 @@ const u32 kTrigger = 0x8d5ac4d8;
 
 u8 signature() {
     const u32 project = word(kProject);
-    if (!project || word(kProject + 4)) return 0;
+    if (!project || word(kProject + 4)) return kFourFour;
     return static_cast<u8>(byte(project + kTimeSignatureOffset) & kTimeSignatureMask);
 }
 
@@ -62,10 +62,11 @@ u32 record(u32 track) {
 // wrap the loop. Keep stock's position steps but jump over the dropped steps
 // of every 16-step bar. The raw loop length is stock's own (8d586800).
 u32 advance(u32 player, i32 delta) {
+    if (!player) return stock<u32(u32, i32, u32, u32, u32)>(kTrigger)(player, delta, 1, 1, 0);
     i32 next = static_cast<i32>(word(player + kPositionOffset)) + delta;
     const u8 sig = signature();
     const u32 track = byte(player + kTrackOffset);
-    if (player && active(sig) && track < kTracks) {
+    if (active(sig) && track < kTracks) {
         next = jump_position(next, sig);
         const i32 loop = static_cast<i32>(stock<u32(u32)>(kRawLength)(track) * kStepUnits);
         if (loop > 0 && next >= loop) next = loop;
@@ -87,9 +88,9 @@ notes::Container* clock(void* track_clock) {
     if (!source) return source;
     const u8 sig = signature();
     if (!active(sig) || track >= kTracks) return source;
-    static notes::Container projected[kTracks];
-    if (!project(*source, sig, projected[track])) return source;
-    return &projected[track];
+    static notes::Container projected;
+    if (!project(*source, sig, projected)) return source;
+    return &projected;
 }
 
 }}}
