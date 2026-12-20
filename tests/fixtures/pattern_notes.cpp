@@ -159,6 +159,9 @@ int main() {
                 !pn::settings_root_cell(7, 7, pitch), "a gap in the black keys was taken");
         require(pn::settings_brain_cell(7, 7), "Brain is not top-right");
         require(!pn::settings_brain_cell(6, 7), "Brain was taken twice");
+        require(pn::settings_custom_cell(7, 6), "custom is not below Brain");
+        require(!pn::settings_custom_cell(7, 7) && !pn::settings_custom_cell(6, 6) &&
+                !pn::settings_custom_cell(0, 6), "custom moves or overlaps another pad");
         static const u32 modes[8] = {0, 1, 4, 5, 6, 7, 2, 8};
         u32 scale = 99;
         for (u32 c = 0; c < 8; ++c)
@@ -187,11 +190,10 @@ int main() {
                 !pn::settings_key_mode_cell(6, 1) &&
                 !pn::settings_key_mode_cell(7, 2),
                 "default key mode is not row 6 column 7");
-        require(pn::settings_enable_cell(0, 0) && !pn::settings_enable_cell(1, 0) &&
-                !pn::settings_enable_cell(0, 1), "the enable pad moved");
+        // The old bottom-left Launch XY enable key is gone.
         for (u32 row_up = 0; row_up < pn::kSettingsGroupRows; ++row_up)
             for (u32 column = 0; column < 8; ++column) {
-                const bool known = (column == 0 && row_up == 0) ||
+                const bool known =
                     (column == 0 && row_up == 2) || (column == 1 && row_up == 2) ||
                     (column == 3 && row_up == 2) || (column == 4 && row_up == 2) ||
                     (column == 6 && row_up == 2);
@@ -200,8 +202,7 @@ int main() {
                         !pn::settings_new_pattern_length_cell(column, row_up) &&
                         !pn::settings_scene_quant_cell(column, row_up) &&
                         !pn::settings_scene_order_cell(column, row_up) &&
-                        !pn::settings_key_mode_cell(column, row_up) &&
-                        !pn::settings_enable_cell(column, row_up),
+                        !pn::settings_key_mode_cell(column, row_up),
                         "a page-setting cell outside the controls has a control");
             }
     }
@@ -342,7 +343,7 @@ int main() {
         require(!pn::pattern_length_bar(49, got) && !pn::pattern_length_bar(39, got),
                 "a send button acted as a length button");
         require(pn::kPatternMixerCc == 29 && pn::kPatternSend1Cc == 49 &&
-                pn::kPatternSend2Cc == 39 && pn::kPatternSelectCc == 19,
+                pn::kPatternSend2Cc == 39 && pn::kPatternShiftPadCc == 19,
                 "the track-column CC numbers are wrong");
     }
     // Fader buttons: send 1 (CC 49), send 2 (CC 39) and mixer (CC 29). A
@@ -485,13 +486,13 @@ int main() {
         require(!pn::performance_tape_cell(0, 2, note) &&
                 !pn::performance_tape_cell(0, 6, note),
                 "a pad outside the tape rows was taken as a tape key");
-        // The top two rows set the send level of tracks 1 to 8: lower row 30%,
-        // top row 75%.
+        // The top two rows preview the send level of tracks 1 to 8: lower row
+        // 40%, top row 80%.
         i32 send_word = 0;
         require(pn::performance_send_cell(0, 6, send_word) &&
-                send_word == 0x26666666 &&
+                send_word == 0x33333333 &&
                 pn::performance_send_cell(7, 7, send_word) &&
-                send_word == 0x60000000,
+                send_word == 0x66666666,
                 "performance send rows named the wrong levels");
         require(!pn::performance_send_cell(0, 5, send_word) &&
                 !pn::performance_send_cell(0, 8, send_word),
@@ -618,11 +619,135 @@ int main() {
     require(!pc::valid_scale(pc::kScaleChoices), "a scale outside was accepted");
     require(pn::key_note_mask(0, 0, 0, 0x6adu, 0) == 48, "Brain mask root is not C");
     require(pn::key_note_mask(0, 0, 0, 0x0) == 48, "chromatic mask root is not C");
+    // Custom masks can hold any number of scale notes, with root bit 0 on.
+    require(pn::key_note_mask(0, 0, 0, 0x0001) == 48 &&
+            pn::key_note_mask(1, 0, 0, 0x0001) == 60 &&
+            pn::key_note_mask(0, 1, 0, 0x0001) == 84,
+            "one-note custom mask did not repeat the root by octaves");
+    require(pn::key_note_mask(0, 0, 0, 0x000b) == 48 &&
+            pn::key_note_mask(1, 0, 0, 0x000b) == 49 &&
+            pn::key_note_mask(2, 0, 0, 0x000b) == 51 &&
+            pn::key_note_mask(3, 0, 0, 0x000b) == 60,
+            "three-note custom mask did not follow its degrees");
+    require(pn::key_note_mask(0, 0, 5, 0x0841) == 53 &&
+            pn::key_note_mask(1, 0, 5, 0x0841) == 59 &&
+            pn::key_note_mask(2, 0, 5, 0x0841) == 64,
+            "sparse custom mask relative to root F is wrong");
+    require(pn::key_note_mask(0, 0, 0, 0x0ffe) == 0xffffffffu,
+            "a custom mask without the root bit was accepted");
     // Mute: bit 0x02 marks a muted track; toggling writes 2 or 0 as stock does.
     require(pn::is_muted(2) && pn::is_muted(3), "the mute bit was not read");
     require(!pn::is_muted(0) && !pn::is_muted(1), "a clear mute bit was read as muted");
     require(pn::mute_after(0) == 2 && pn::mute_after(1) == 2, "unmuted did not mute with 2");
     require(pn::mute_after(2) == 0 && pn::mute_after(3) == 0, "muted did not clear to 0");
+    // Loopview Keys layout: cols 4/5 cutoff and resonance, cols 6/7 FX I/II
+    // sends; rows 6..7 cols 0..3 filter on/off and five choices; row 0 cols 0..3
+    // loop mute buttons; all other left cells are dark.
+    {
+        u32 param = 99, role = 99;
+        require(pn::loopview_fader_cell(4, 0, param, role) &&
+                param == 16 && role == pn::kLoopviewRoleCutoff,
+                "column 5 is not the cutoff fader");
+        require(pn::loopview_fader_cell(5, 7, param, role) &&
+                param == 17 && role == pn::kLoopviewRoleResonance,
+                "column 6 is not the resonance fader");
+        require(pn::loopview_fader_cell(6, 3, param, role) &&
+                param == 22 && role == pn::kLoopviewRoleSendFx1,
+                "column 7 is not the FX I send fader");
+        require(pn::loopview_fader_cell(7, 6, param, role) &&
+                param == 23 && role == pn::kLoopviewRoleSendFx2,
+                "column 8 is not the FX II send fader");
+        require(!pn::loopview_fader_cell(3, 0, param, role) &&
+                !pn::loopview_fader_cell(4, 8, param, role),
+                "a cell outside the loopview faders was taken");
+        require(pn::loopview_filter_on_cell(0, 7) &&
+                !pn::loopview_filter_on_cell(1, 7) &&
+                !pn::loopview_filter_on_cell(0, 6),
+                "the loopview filter on/off pad moved");
+        bool seen[5] = {};
+        for (u32 row_up = 6; row_up <= 7; ++row_up)
+            for (u32 column = 0; column < 4; ++column) {
+                u32 choice = 99;
+                const bool taken = pn::loopview_filter_choice_cell(column, row_up, choice);
+                if (pn::loopview_filter_on_cell(column, row_up) ||
+                    (row_up == 6 && column >= 2)) {
+                    require(!taken, "a filter choice pad is in the wrong cell");
+                } else {
+                    require(taken && choice < 5 && !seen[choice],
+                            "a filter choice pad is missing or repeated");
+                    if (taken && choice < 5) seen[choice] = true;
+                }
+            }
+        for (u32 i = 0; i < 5; ++i) require(seen[i], "a filter choice is missing");
+        u32 choice = 99;
+        require(pn::loopview_filter_choice_cell(1, 7, choice) && choice == 0 &&
+                pn::loopview_filter_type(0) == 10,
+                "SVF is not filter choice 0");
+        require(pn::loopview_filter_choice_cell(2, 7, choice) && choice == 1 &&
+                pn::loopview_filter_type(1) == 16,
+                "ladder is not filter choice 1");
+        require(pn::loopview_filter_choice_cell(3, 7, choice) && choice == 2 &&
+                pn::loopview_filter_type(2) == 9,
+                "z lowpass is not filter choice 2");
+        require(pn::loopview_filter_choice_cell(0, 6, choice) && choice == 3 &&
+                pn::loopview_filter_type(3) == 17,
+                "z hipass is not filter choice 3");
+        require(pn::loopview_filter_choice_cell(1, 6, choice) && choice == 4 &&
+                pn::loopview_filter_type(4) == 18,
+                "dynamic is not filter choice 4");
+        require(pn::loopview_filter_type(5) == 0xffffffffu,
+                "an invalid filter choice was accepted");
+        for (u32 column = 0; column < 4; ++column) {
+            u32 loop = 99;
+            require(pn::loopview_loop_cell(column, 0, loop) && loop == column,
+                    "a loop mute button is in the wrong column");
+        }
+        u32 loop = 99;
+        require(!pn::loopview_loop_cell(4, 0, loop) && !pn::loopview_loop_cell(0, 1, loop),
+                "a cell outside the loop mute buttons was taken");
+        const u32 marker = 1u | pn::kLedLoopview |
+                           (pn::kLoopviewRoleCutoff << pn::kLoopviewRoleShift);
+        require(pn::loopview_fader_pad_state(pn::kLoopviewRoleCutoff, 4, 4) ==
+                    (marker | pn::kLoopviewMark) &&
+                pn::loopview_fader_pad_state(pn::kLoopviewRoleCutoff, 4, 2) == marker &&
+                pn::loopview_fader_pad_state(pn::kLoopviewRoleCutoff, 4, 5) == 0 &&
+                pn::loopview_fader_pad_state(pn::kLoopviewRoleCutoff, 8, 0) == 0,
+                "a loopview fader pad state is wrong");
+        require(pn::loopview_mute_payload(0, 0) ==
+                    (1u | ((0x1000u | (4u << 2)) << 2)),
+                "loop 1 mute payload is wrong");
+        require(pn::loopview_mute_payload(3, 2) ==
+                    (1u | ((0x1000u | (2u << 5) | (4u << 2) | 3u) << 2)),
+                "loop 4 mute payload with sequence is wrong");
+    }
+    // Keys column 8 view cycle: right steps through all views and wraps; left
+    // steps back; Patterns 9-16 is skipped when those patterns are empty.
+    {
+        require(pn::keys_column8_step(pn::kKeysColumn8Bars, 1, true) == pn::kKeysColumn8Volume &&
+                pn::keys_column8_step(pn::kKeysColumn8Volume, 1, true) == pn::kKeysColumn8Send1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Send1, 1, true) == pn::kKeysColumn8Send2 &&
+                pn::keys_column8_step(pn::kKeysColumn8Send2, 1, true) == pn::kKeysColumn8Patterns1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, true) == pn::kKeysColumn8Patterns2 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, true) == pn::kKeysColumn8Bars,
+                "right arrow does not step column 8 views");
+        require(pn::keys_column8_step(pn::kKeysColumn8Bars, -1, true) == pn::kKeysColumn8Patterns2 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns2, -1, true) == pn::kKeysColumn8Patterns1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns1, -1, true) == pn::kKeysColumn8Send2,
+                "left arrow does not step column 8 views back");
+        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, false) == pn::kKeysColumn8Bars &&
+                pn::keys_column8_step(pn::kKeysColumn8Bars, -1, false) == pn::kKeysColumn8Patterns1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, false) == pn::kKeysColumn8Volume,
+                "empty patterns 9-16 were not skipped");
+        u32 pattern = 99;
+        require(pn::keys_column8_pattern(pn::kKeysColumn8Patterns1, 7, pattern) && pattern == 0 &&
+                pn::keys_column8_pattern(pn::kKeysColumn8Patterns1, 0, pattern) && pattern == 7 &&
+                pn::keys_column8_pattern(pn::kKeysColumn8Patterns2, 7, pattern) && pattern == 8 &&
+                pn::keys_column8_pattern(pn::kKeysColumn8Patterns2, 0, pattern) && pattern == 15,
+                "column 8 patterns page mapping is wrong");
+        require(!pn::keys_column8_pattern(pn::kKeysColumn8Bars, 7, pattern) &&
+                !pn::keys_column8_pattern(pn::kKeysColumn8Patterns1, 8, pattern),
+                "a cell outside a patterns page was taken");
+    }
     std::printf("ok\n");
     return 0;
 }

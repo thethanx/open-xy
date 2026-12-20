@@ -85,6 +85,7 @@ volatile u8 launch_scene_order = kSceneDescending;  // default: scene 1 top-left
 volatile u8 launch_scene_quantization = kQuant32;  // default: 1/32 note
 volatile u8 launch_new_pattern_bars = 1;  // default: new patterns are one bar
 volatile u8 launch_default_key_mode = kKeyModeFull;  // default: full Keys grid
+volatile u32 launch_custom_mask = kScaleCustomAll;  // default custom: all 12 notes
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
 // How many patterns the track holds: the count word after its 16 records.
@@ -93,17 +94,19 @@ bool playing_now() { return byte(kPlaying) || byte(kPlaying + 1); }
 
 u8 settings_check(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain,
                   u8 scene_order = 0, u8 scene_quantization = 0, u8 new_bars = 0,
-                  u8 key_mode = 0) {
+                  u8 key_mode = 0, u16 custom_mask = 0) {
     return static_cast<u8>(enabled ^ (quantization * 17u) ^ (root * 29u) ^
                            (scale * 43u) ^ (brain * 59u) ^
                            (scene_order * 61u) ^ (scene_quantization * 67u) ^
-                           (new_bars * 71u) ^ (key_mode * 73u) ^ 0x5au);
+                           (new_bars * 71u) ^ (key_mode * 73u) ^
+                           ((custom_mask & 0xffu) * 79u) ^
+                           (((custom_mask >> 8) & 0x0fu) * 83u) ^ 0x5au);
 }
 
 void load_settings() {
     if (settings_loaded) return;
     settings_loaded = true;
-    u8 bytes[15] = {};
+    u8 bytes[17] = {};
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "rb");
     if (!file) return;
     const u32 got = stock<u32(void*, u32, u32, void*)>(kRead)(bytes, 1, sizeof(bytes), file);
@@ -141,6 +144,26 @@ void load_settings() {
         launch_scene_quantization = kQuant32;
         return;
     }
+    if (bytes[4] == 8 && got >= 17 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
+        valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
+        valid_scene_order(bytes[10]) && valid_quantization(bytes[11]) &&
+        valid_pattern_bars(bytes[12]) && valid_key_mode(bytes[13])) {
+        const u16 mask = static_cast<u16>(bytes[14] | (static_cast<u16>(bytes[15] & 0x0fu) << 8));
+        if (!(mask & 1u) || bytes[16] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8],
+                                                        bytes[9], bytes[10], bytes[11], bytes[12],
+                                                        bytes[13], mask)) return;
+        launch_enabled = bytes[5];
+        launch_quantization = bytes[6];
+        launch_root = bytes[7];
+        launch_scale = bytes[8];
+        launch_brain = bytes[9];
+        launch_scene_order = bytes[10];
+        launch_scene_quantization = bytes[11];
+        launch_new_pattern_bars = bytes[12];
+        launch_default_key_mode = bytes[13];
+        launch_custom_mask = mask;
+        return;
+    }
     if (bytes[4] == 7 && got >= 15 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
         valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
         valid_scene_order(bytes[10]) && valid_quantization(bytes[11]) &&
@@ -156,6 +179,7 @@ void load_settings() {
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
         launch_default_key_mode = bytes[13];
+        launch_custom_mask = kScaleCustomAll;
         return;
     }
     if (bytes[4] == 6 && got >= 14 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -190,6 +214,7 @@ void load_settings() {
         launch_default_key_mode = kKeyModeFull;
         return;
     }
+    launch_custom_mask = kScaleCustomAll;
     if (bytes[4] != 3 || got < 11 || bytes[5] > 1 || !valid_quantization(bytes[6]) ||
         !valid_root(bytes[7]) || !valid_scale(bytes[8]) || bytes[9] > 1) return;
     if (bytes[10] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9])) return;
@@ -203,12 +228,14 @@ void load_settings() {
 }
 
 void save_settings() {
-    u8 bytes[15] = {'O', 'X', 'L', 'P', 7, launch_enabled, launch_quantization,
+    const u16 mask = static_cast<u16>((launch_custom_mask & 0x0fffu) | 1u);
+    u8 bytes[17] = {'O', 'X', 'L', 'P', 8, launch_enabled, launch_quantization,
                     launch_root, launch_scale, launch_brain, launch_scene_order,
                     launch_scene_quantization, launch_new_pattern_bars,
-                    launch_default_key_mode, 0};
-    bytes[14] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
-                               bytes[10], bytes[11], bytes[12], bytes[13]);
+                    launch_default_key_mode, static_cast<u8>(mask & 0xffu),
+                    static_cast<u8>((mask >> 8) & 0x0fu), 0};
+    bytes[16] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
+                               bytes[10], bytes[11], bytes[12], bytes[13], mask);
     void* file = stock<void*(const char*, const char*)>(kOpen)(kSettingsPath, "wb");
     if (!file) return;
     stock<u32(const void*, u32, u32, void*)>(kWrite)(bytes, 1, sizeof(bytes), file);
@@ -563,6 +590,7 @@ void set_new_pattern_length(u32 bars) {
     save_settings();
 }
 u32 default_key_mode() {
+    load_settings();
     return valid_key_mode(launch_default_key_mode) ? launch_default_key_mode : kKeyModeFull;
 }
 void set_default_key_mode(u32 value) {
@@ -607,6 +635,33 @@ void set_scale(u32 value) {
     if (!valid_scale(value)) return;
     if (launch_scale == value && !launch_brain) return;
     launch_scale = static_cast<u8>(value);
+    launch_brain = 0;
+    save_settings();
+}
+
+// Custom scale mask: bit 0 is the root and is always on.
+u32 custom_mask() {
+    load_settings();
+    return (launch_custom_mask & 0x0fffu) | 1u;
+}
+
+void set_custom_mask(u32 value) {
+    load_settings();
+    const u32 mask = (value & 0x0fffu) | 1u;
+    if (launch_custom_mask == mask) return;
+    launch_custom_mask = mask;
+    save_settings();
+}
+
+void set_custom_key(u32 value_root, u32 value_mask) {
+    load_settings();
+    if (!valid_root(value_root)) return;
+    const u32 mask = (value_mask & 0x0fffu) | 1u;
+    if (launch_root == value_root && launch_scale == kScaleCustom &&
+        launch_custom_mask == mask && !launch_brain) return;
+    launch_root = static_cast<u8>(value_root);
+    launch_custom_mask = mask;
+    launch_scale = kScaleCustom;
     launch_brain = 0;
     save_settings();
 }

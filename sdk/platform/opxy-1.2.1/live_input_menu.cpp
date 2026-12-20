@@ -13,6 +13,7 @@ void sdk_live_input_publish() __asm__("sdk_live_input_publish");
 opxy::u32 sdk_live_input_option_bits() __asm__("sdk_live_input_option_bits");
 opxy::u32 sdk_live_input_button() __asm__("sdk_live_input_button");
 opxy::u32 sdk_live_input_bank() __asm__("sdk_live_input_bank");
+bool sdk_live_input_side(opxy::u32 payload) __asm__("sdk_live_input_side");
 }
 
 namespace {
@@ -219,6 +220,8 @@ u32 command() {
     return command_bit;
 }
 }}
+
+bool sdk_live_input_side(opxy::u32 payload) { return opxy::live_input::side(payload); }
 
 const char* sdk_live_input_caption(opxy::u32 encoder, bool label) {
     if (encoder >= live_input::second_rows) return nullptr;

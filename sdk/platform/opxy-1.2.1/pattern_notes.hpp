@@ -8,32 +8,37 @@
 // Pattern view: Up/Down (CC 91/92) select pages 1..8 or 9..16; Left/Right
 // (CC 93/94) select track banks 1..8 or 9..16; top four track-column buttons
 // (CC 89, 79, 69, 59) set the active pattern's length on release: a short
-// press sets bars 1 to 4 and a 0.5 s hold adds 4 (bars 5 to 8); fifth and
-// sixth (CC 49/39) are FX I/II send buttons; seventh (CC 29) is the amber
-// mixer button; bottom (CC 19, purple) is the pattern select hold modifier. A tap on
-// a send or mixer button latches its fader page with persistent values; a hold
-// turns every track column into a temporary fader and restores the live values
-// on release. A pad below the track's last pattern creates and launches the
-// next. Scene mode (CC 96, green) shows all 64 scenes; only used scenes are
-// lit (a queued scene pulses), and holding Scene while tapping an empty scene or Session saves the
+// press sets bars 1 to 4, and holding the Shift pad (the purple bottom button, CC 19)
+// while pressing them adds 4 (bars 5 to 8), while the held bar pads show the
+// resulting high bars in pink; fifth and sixth (CC 49/39) are FX I/II send
+// buttons; seventh (CC 29) is the amber mixer button. Pressing a send or
+// mixer button shows its temporary fader page at once; a release without a
+// fader change latches the page with persistent values, while changing a value
+// while held previews live and restores the saved live values on release. A
+// pad below the track's last pattern creates and launches the next. Scene mode
+// (CC 96, green) shows all 64 scenes; only used scenes are lit (a queued scene
+// pulses), and holding Scene while tapping an empty scene or Session saves the
 // active scene there or to the next empty scene; releasing Scene after a save
-// returns to Pattern view. Holding Scene 0.5 s in Scene mode shows used scenes
+// returns to Pattern view. Holding Scene 0.4 s in Scene mode shows used scenes
 // red and pulsing; a pad press deletes that scene, and pressing Scene again or
-// another mode button leaves delete view. Holding Session 0.5 s in Pattern
-// view enters Pattern delete view; a tap on a pattern pad deletes it. Releasing
+// another mode button leaves delete view. Holding Session 0.4 s in Pattern
+// view enters Pattern delete view; holding a pattern pad 0.4 s and releasing
+// it deletes that pattern. Releasing
 // Session in Pattern view opens Performance mode, and from Performance or any
 // other mode opens Pattern view. Keys mode (CC 97) maps an isomorphic grid,
 // with per-track octave; on a drum track the 6x4 sample box plays the 24 drum
 // samples, column 7 holds the arpeggiator controls and the red mute modifier
 // at the bottom (hold it and tap a drum pad to mute or restore that pad's saved
-// level), and column 8 holds the active pattern's eight bar pads. On an
-// instrument track Keys mode starts in the saved default layout (full or
-// hybrid); pressing Keys again toggles the hybrid layout: a 6x6 isomorphic
-// grid, a 2x6 melodic punch-in FX box at the top, pitch bend pads in column 7
-// with the arpeggiator toggle and option pads above them, and the active
-// pattern's eight bar pads in column 8. User (CC 98) selects settings: root,
-// scale, Brain, launch quantization, new pattern length, scene launch
-// quantization, enable, scene order and default key mode. A mute affects the whole track and
+// level), and column 8 shows the selected column 8 view: active pattern bars by
+// default, or the track volume, FX I/II send or pattern 1-8/9-16 views chosen
+// with Left/Right arrows. On an instrument track Keys mode starts in the saved
+// default layout (full or hybrid); pressing Keys again toggles the hybrid
+// layout: a 6x6 isomorphic grid, a 2x6 melodic punch-in FX box at the top,
+// pitch bend pads in column 7 with the arpeggiator toggle and option pads above
+// them, and the same column 8 views. Full Keys mode and loopview ignore
+// Left/Right. User (CC 98) selects settings: root, scale, Brain, custom scale,
+// launch quantization, new pattern length, scene launch quantization, scene
+// order and default key mode. A mute affects the whole track and
 // survives pattern changes; the column shows red. With Launch XY off, controls
 // pass to stock except User can still open settings to enable Launch XY.
 namespace opxy { namespace platform { namespace pattern_notes {
@@ -47,9 +52,9 @@ const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
 // The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
 // Pattern view track column: top four set length (short press bars 1 to 4,
-// long press bars 5 to 8), fifth/sixth send faders, seventh mixer faders,
-// bottom purple (19) pattern select.
-const u32 kPatternSelectCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
+// with the Shift pad held bars 5 to 8), fifth/sixth send faders, seventh mixer faders,
+// bottom purple (19) generic Shift pad.
+const u32 kPatternShiftPadCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
           kPatternSend2Cc = 39, kPatternLengthBars = 4;
 const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
           kPatternSendModeOff = 0, kPatternSendModeFx1 = 1,
@@ -60,7 +65,7 @@ const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
 // stock's default volume maps to row_up 5 (third from the top).
 const u32 kPatternVolumeParam = 41, kPatternVolumeRowMute = 0;
 const u32 kPatternVolumeLevels = 8;
-const u32 kButtonHoldUs = 500000u;  // 0.5 s hold threshold
+const u32 kButtonHoldUs = 400000u;  // 0.4 s hold threshold
 inline u32 fader_mode_for_cc(u32 number) {
     if (number == kPatternMixerCc) return kPatternSendModeVolume;
     if (number == kPatternSend1Cc) return kPatternSendModeFx1;
@@ -140,10 +145,11 @@ using opxy::pattern_notes::kModeSettings;
 using opxy::pattern_notes::kModePerformance;
 using opxy::pattern_notes::kLedWhiteKey;
 using opxy::pattern_notes::kLedBlackKey;
+using opxy::pattern_notes::kLedCustomEdit;
+using opxy::pattern_notes::kLedCustomOff;
 using opxy::pattern_notes::kLedScale;
 using opxy::pattern_notes::kLedQuant;
 using opxy::pattern_notes::kLedBrain;
-using opxy::pattern_notes::kLedEnable;
 using opxy::pattern_notes::kLedOutOfScale;
 using opxy::pattern_notes::kLedKeyMode;
 using opxy::pattern_notes::kLedSceneCurrent;
@@ -160,6 +166,24 @@ using opxy::pattern_notes::kLedPerformancePercussion;
 using opxy::pattern_notes::kLedNewPatternLength;
 using opxy::pattern_notes::kLedArpToggle;
 using opxy::pattern_notes::kLedArpOption;
+using opxy::pattern_notes::kKeysColumn8Bars;
+using opxy::pattern_notes::kKeysColumn8Volume;
+using opxy::pattern_notes::kKeysColumn8Send1;
+using opxy::pattern_notes::kKeysColumn8Send2;
+using opxy::pattern_notes::kKeysColumn8Patterns1;
+using opxy::pattern_notes::kKeysColumn8Patterns2;
+using opxy::pattern_notes::kKeysColumn8None;
+using opxy::pattern_notes::kLedLoopview;
+using opxy::pattern_notes::kLoopviewRoleShift;
+using opxy::pattern_notes::kLoopviewRoleMask;
+using opxy::pattern_notes::kLoopviewRoleSendFx1;
+using opxy::pattern_notes::kLoopviewRoleSendFx2;
+using opxy::pattern_notes::kLoopviewRoleCutoff;
+using opxy::pattern_notes::kLoopviewRoleResonance;
+using opxy::pattern_notes::kLoopviewRoleFilterOn;
+using opxy::pattern_notes::kLoopviewRoleFilterChoice;
+using opxy::pattern_notes::kLoopviewRoleLoopMute;
+using opxy::pattern_notes::kLoopviewMark;
 using opxy::pattern_notes::kSceneUiScenes;
 const u32 kModes = 5;
 
@@ -262,7 +286,6 @@ const u32 kSettingsNewPatternLengthColumn = 1, kSettingsNewPatternLengthRow = 2;
 const u32 kSettingsSceneQuantColumn = 3, kSettingsSceneQuantRow = 2;
 const u32 kSettingsSceneOrderColumn = 4, kSettingsSceneOrderRow = 2;
 const u32 kSettingsKeyModeColumn = 6, kSettingsKeyModeRow = 2;
-const u32 kSettingsEnableColumn = 0, kSettingsEnableRow = 0;
 inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
     if (row_up == 6 && column < 7) {
         static const u8 white[7] = {0, 2, 4, 5, 7, 9, 11};
@@ -283,6 +306,10 @@ inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
 inline bool settings_brain_cell(u32 column, u32 row_up) {
     return column == kSettingsBrainColumn && row_up == kSettingsBrainRow;
 }
+// Custom scale pad below Brain: column 7, row_up 6 (row 2, column 8).
+inline bool settings_custom_cell(u32 column, u32 row_up) {
+    return column == 7 && row_up == 6;
+}
 inline bool settings_scale_cell(u32 column, u32 row_up, u32& scale) {
     if (row_up != 5 || column >= 8) return false;
     static const u8 modes[8] = {
@@ -302,9 +329,6 @@ inline bool settings_new_pattern_length_cell(u32 column, u32 row_up) {
 }
 inline bool settings_scene_quant_cell(u32 column, u32 row_up) {
     return column == kSettingsSceneQuantColumn && row_up == kSettingsSceneQuantRow;
-}
-inline bool settings_enable_cell(u32 column, u32 row_up) {
-    return column == kSettingsEnableColumn && row_up == kSettingsEnableRow;
 }
 inline bool settings_scene_order_cell(u32 column, u32 row_up) {
     return column == kSettingsSceneOrderColumn && row_up == kSettingsSceneOrderRow;
@@ -338,13 +362,14 @@ inline u32 key_note_mask(u32 column, u32 row_up, u32 root, u32 mask, i32 octave 
     if (!mask) {
         offset = column + 5u * row_up;
     } else {
-        u8 steps[7];
+        // Any custom mask has 1 to 12 notes, always including root bit 0.
+        u8 steps[12];
         u32 count = 0;
         for (u32 i = 0; i < 12; ++i)
-            if ((mask & (1u << i)) && count < 7) steps[count++] = static_cast<u8>(i);
-        if (count != 7 || steps[0] != 0) return 0xffffffffu;
+            if (mask & (1u << i)) steps[count++] = static_cast<u8>(i);
+        if (!count || steps[0] != 0) return 0xffffffffu;
         const u32 degree = column + 3u * row_up;
-        offset = (degree / 7u) * 12u + steps[degree % 7u];
+        offset = (degree / count) * 12u + steps[degree % count];
     }
     const i32 note = 48 + static_cast<i32>(root) + static_cast<i32>(offset) + 12 * octave;
     return note >= 0 && note <= 127 ? static_cast<u32>(note) : 0xffffffffu;
@@ -408,6 +433,24 @@ inline bool hybrid_bar_cell(u32 column, u32 row_up, u32& index) {
     index = 7u - row_up;
     return true;
 }
+// Column 8 view cycle: right (+1) and left (-1) step through the views in
+// order and wrap; Patterns 9-16 is skipped when it has no notes.
+inline u32 keys_column8_step(u32 current, i32 direction, bool patterns2_available) {
+    const u32 count = patterns2_available ? 6u : 5u;
+    if (current >= count) current = 0;
+    if (direction > 0) return (current + 1u) % count;
+    if (direction < 0) return current ? current - 1u : count - 1u;
+    return current;
+}
+// Column 8 patterns page cell: row_up 7 (top) is the first pattern of the page,
+// row_up 0 (bottom) is the eighth. Patterns 1-8 are indices 0..7 and patterns
+// 9-16 are indices 8..15.
+inline bool keys_column8_pattern(u32 view, u32 row_up, u32& pattern) {
+    if (row_up >= 8) return false;
+    if (view == kKeysColumn8Patterns1) { pattern = 7u - row_up; return true; }
+    if (view == kKeysColumn8Patterns2) { pattern = 8u + 7u - row_up; return true; }
+    return false;
+}
 // Arpeggio options: slot 0 speed (9 choices), slot 1 pattern (6 choices), slot
 // 2 range (4 octaves). The stock readers bucket the Q31 words with the same
 // formula as stock's discrete encoder turn.
@@ -430,8 +473,8 @@ inline i32 arp_option_word(u32 index, u32 choices) {
 // 12 instrument (melodic) effects, MIDI 65 to 76. Each group runs left to
 // right, top row first. Above them, rows 3 to 5 are the 24 chromatic keys for
 // the tape track (track 14, zero-based 13), MIDI 53 to 76, bottom row lowest.
-// The top two rows (row_up 6 and 7) set the FX I and FX II send levels of
-// tracks 1 to 8: the lower send row sets 30% and the top row sets 75%.
+// The top two rows (row_up 6 and 7) preview the FX I and FX II send levels of
+// tracks 1 to 8: the lower send row sets 40% and the top row sets 80%.
 const u32 kPerformanceRows = 3, kPerformanceColumns = 4,
           kPerformanceEffects = 12, kInstrumentFirstNote = 65;
 const u32 kTapeTrack = 13, kTapeFirstNote = 53, kTapeRows = 3,
@@ -445,8 +488,8 @@ inline bool performance_tape_cell(u32 column, u32 row_up, u32& note) {
     return true;
 }
 inline i32 performance_send_level_word(u32 row_up) {
-    // Q31 linear gain for 30% and 75%.
-    return row_up == kPerformanceSendHighRow ? 0x60000000 : 0x26666666;
+    // Q31 linear gain for 40% and 80%.
+    return row_up == kPerformanceSendHighRow ? 0x66666666 : 0x33333333;
 }
 inline bool performance_send_cell(u32 column, u32 row_up, i32& word) {
     if (column >= 8 ||
@@ -481,6 +524,70 @@ inline bool drum_mute_cell(u32 column, u32 row_up) {
 }
 inline bool volume_muted(i32 db) { return db <= kVolumeMutedDb; }
 
+// Loopview Keys layout: columns 4 and 5 are the filter cutoff and resonance
+// faders; columns 6 and 7 are the track's FX I and FX II send faders. The top
+// two rows of columns 0..3 hold the filter on/off pad (column 0, top row) and
+// the five filter choices (row 7 columns 1..3 for SVF, ladder and z lowpass;
+// row 6 columns 0..1 for z hipass and dynamic); row 6 columns 2..3 and rows
+// 1..5 of columns 0..3 are dark. The bottom row of columns 0..3 toggles the
+// mute of loops 1..4. Faders use all eight rows with the send Q31 levels.
+const u32 kLoopviewSend1Column = 6, kLoopviewSend2Column = 7;
+const u32 kLoopviewCutoffColumn = 4, kLoopviewResonanceColumn = 5;
+const u32 kLoopviewSend1Param = kPatternSend1Param,
+          kLoopviewSend2Param = kPatternSend2Param,
+          kLoopviewCutoffParam = 16, kLoopviewResonanceParam = 17;
+const u32 kLoopviewFilterOnColumn = 0, kLoopviewFilterOnRow = 7;
+const u32 kLoopviewFilterChoices = 5;
+const u32 kLoopviewLoopButtons = 4;
+const u32 kLoopviewSideKind = 1u, kLoopviewCommandMark = 0x1000u,
+          kLoopviewSlotMute = 4u;
+inline bool loopview_fader_cell(u32 column, u32 row_up, u32& param, u32& role) {
+    if (row_up >= 8) return false;
+    if (column == kLoopviewSend1Column) {
+        param = kLoopviewSend1Param; role = kLoopviewRoleSendFx1; return true;
+    }
+    if (column == kLoopviewSend2Column) {
+        param = kLoopviewSend2Param; role = kLoopviewRoleSendFx2; return true;
+    }
+    if (column == kLoopviewCutoffColumn) {
+        param = kLoopviewCutoffParam; role = kLoopviewRoleCutoff; return true;
+    }
+    if (column == kLoopviewResonanceColumn) {
+        param = kLoopviewResonanceParam; role = kLoopviewRoleResonance; return true;
+    }
+    return false;
+}
+inline bool loopview_filter_on_cell(u32 column, u32 row_up) {
+    return column == kLoopviewFilterOnColumn && row_up == kLoopviewFilterOnRow;
+}
+inline bool loopview_filter_choice_cell(u32 column, u32 row_up, u32& choice) {
+    if (row_up == 7 && column >= 1 && column <= 3) { choice = column - 1; return true; }
+    if (row_up == 6 && column < 2) { choice = 3u + column; return true; }
+    return false;
+}
+// Stock filter type IDs in selector order: SVF, ladder, z lowpass, z hipass,
+// dynamic.
+inline u32 loopview_filter_type(u32 choice) {
+    static const u8 types[kLoopviewFilterChoices] = {10, 16, 9, 17, 18};
+    return choice < kLoopviewFilterChoices ? types[choice] : 0xffffffffu;
+}
+inline bool loopview_loop_cell(u32 column, u32 row_up, u32& loop) {
+    if (row_up != 0 || column >= kLoopviewLoopButtons) return false;
+    loop = column;
+    return true;
+}
+inline u32 loopview_fader_pad_state(u32 role, u32 level_row, u32 row_up) {
+    if (level_row >= 8 || row_up > level_row) return 0;
+    return 1u | kLedLoopview | (role << kLoopviewRoleShift) |
+           (row_up == level_row ? kLoopviewMark : 0u);
+}
+// Looper side command frame: kSideKind | (command mark | sequence<<5 | op<<2 | loop)<<2.
+inline u32 loopview_mute_payload(u32 loop, u32 sequence) {
+    const u32 value = kLoopviewCommandMark | ((sequence & 3u) << 5) |
+                      ((kLoopviewSlotMute << 2) | (loop & 3u));
+    return kLoopviewSideKind | (value << 2);
+}
+
 // Stock's scene flag byte marks a muted track with this bit; stock's own mute
 // setter writes exactly 2 when muted and 0 when unmuted.
 const u32 kMuteFlag = 0x02;
@@ -496,7 +603,11 @@ u32 track_bank();
 void set_track_bank(u32 value);
 u32 mode();
 void set_mode(u32 value);
+u32 keys_loopview();
+u32 keys_column8();
+u32 keys_column8_fader();
 u32 selected_track();
+u32 pattern_length_hold();
 u32 key_state(u32 column, u32 row_up);
 void key_states(u32* states);
 u32 key_octave();

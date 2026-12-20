@@ -37,19 +37,22 @@ inline u32 next_tick(u32 tick, u32 quantum) {
 }
 
 // Keys mode: root pitch class 0..11 (C..B). Scale: chromatic, major, minor,
-// or the Brain mode names (dorian, phrygian, lydian, mixolydian, locrian). Brain is
+// the Brain mode names (dorian, phrygian, lydian, mixolydian, locrian), or
+// custom. Custom keeps a saved 12-note mask relative to the root. Brain is
 // one separate setting that replaces both root and scale. Value 3 was the old
 // saved Brain scale and is migrated to the Brain setting.
 enum Root { kRootChoices = 12 };
 enum Scale {
     kScaleChromatic = 0, kScaleMajor = 1, kScaleMinor = 2, kScaleBrain = 3,
     kScaleDorian = 4, kScalePhrygian = 5, kScaleLydian = 6, kScaleMixo = 7,
-    kScaleLocrian = 8, kScaleChoices = 9
+    kScaleLocrian = 8, kScaleCustom = 9, kScaleChoices = 10
 };
 inline bool valid_root(u32 root) { return root < kRootChoices; }
 inline bool valid_scale(u32 scale) { return scale < kScaleChoices && scale != kScaleBrain; }
-// Seven-note pitch-class mask relative to the root (bit 0 = root), or 0 for
-// chromatic and brain (brain resolves its mask from the stock Brain triple).
+const u32 kScaleCustomAll = 0x0fffu;
+// Pitch-class mask relative to the root (bit 0 = root), or 0 for chromatic,
+// brain and custom (brain resolves from the stock triple; custom uses its own
+// saved mask).
 inline u32 scale_mask(u32 scale) {
     switch (scale) {
         case kScaleMajor: return 0x0ab5u;
@@ -131,6 +134,12 @@ u32 root_note();
 void set_root_note(u32 value);
 u32 scale();
 void set_scale(u32 value);
+// Custom scale: a 12-bit mask relative to the root, with bit 0 (root) always
+// kept on. The default is all 12 notes.
+u32 custom_mask();
+void set_custom_mask(u32 value);
+// Select the custom scale with a root and relative mask in one save.
+void set_custom_key(u32 root, u32 mask);
 bool brain();
 void set_brain(bool on);
 u32 scene_order();

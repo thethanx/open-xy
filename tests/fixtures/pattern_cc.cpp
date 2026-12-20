@@ -67,15 +67,17 @@ int main() {
     require(pc::valid_quantization(pc::kQuantOff), "off was refused");
     require(pc::kRootChoices == 12 && pc::valid_root(11) && !pc::valid_root(12),
             "root choices moved");
-    require(pc::kScaleChoices == 9 && !pc::valid_scale(pc::kScaleBrain) &&
-            pc::valid_scale(pc::kScaleLocrian), "scale choices moved");
+    require(pc::kScaleChoices == 10 && !pc::valid_scale(pc::kScaleBrain) &&
+            pc::valid_scale(pc::kScaleLocrian) &&
+            pc::valid_scale(pc::kScaleCustom), "scale choices moved");
     require(!pc::valid_scale(pc::kScaleChoices), "a scale above the range was taken");
     // Old saved scale values keep their meanings; the Brain mode names have
     // their seven-note masks and chromatic/brain have no fixed mask.
     require(pc::kScaleChromatic == 0 && pc::kScaleMajor == 1 &&
             pc::kScaleMinor == 2 && pc::kScaleBrain == 3, "saved scale values moved");
-    require(pc::scale_mask(pc::kScaleChromatic) == 0 && pc::scale_mask(pc::kScaleBrain) == 0,
-            "chromatic or brain has a fixed mask");
+    require(pc::scale_mask(pc::kScaleChromatic) == 0 && pc::scale_mask(pc::kScaleBrain) == 0 &&
+            pc::scale_mask(pc::kScaleCustom) == 0,
+            "chromatic, brain or custom has a fixed mask");
     require(pc::scale_mask(pc::kScaleMajor) == 0x0ab5u &&
             pc::scale_mask(pc::kScaleMinor) == 0x05adu, "major or minor mask moved");
     require(pc::scale_mask(pc::kScaleDorian) == 0x06adu &&

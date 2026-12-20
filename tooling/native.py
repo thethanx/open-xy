@@ -26,7 +26,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, odd_meter, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, kit_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -437,6 +437,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    odd_meter.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     data_moves.check_profile(profile)
     l2_loader.check_profile(profile)
     extensions.check_profile(profile)
@@ -1149,7 +1150,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             'bend_latch',
+             'bend_latch', 'odd_meter',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -1205,6 +1206,9 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # is set. Stock's own pitch contact does the bending, so no audio-side unit is needed. Only a
 # build with the bend_keys capability links it.
 UNIT_SERVICES['bend_latch'] = 'bend_keys'
+# Drop steps in odd meter (odd_meter.cpp): the sequencer's playback note projection,
+# effective pattern length and 5/4 and 12/8 default eighth-note scale.
+UNIT_SERVICES['odd_meter'] = 'odd_meter'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
@@ -1525,11 +1529,12 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
         # The extension grid asks pattern_cc for queued launches: none without it.
         fallbacks['pattern_cc'] = {'sdk_pattern_cc_queued': 'kit_absent'}
-    if 'extensions' in services or 'aux_menu' in services:
+    if 'extensions' in services or 'aux_menu' in services or 'pattern_notes' in services:
         fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',
                                                 'sdk_live_input_rendered', 'sdk_live_input_turn',
                                                 'sdk_live_input_page', 'sdk_live_input_toggle_page',
-                                                'sdk_live_input_caption', 'sdk_live_input_page_hint'), 'kit_absent')
+                                                'sdk_live_input_caption', 'sdk_live_input_page_hint',
+                                                'sdk_live_input_side'), 'kit_absent')
     if 'input_audio' in services:
         fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_audio'] = 'kit_absent'
     if 'input_overlay' in services:
