@@ -33,7 +33,8 @@ int main() {
     CHECK(bar_steps(kSixEight) == 12);
     CHECK(bar_steps(kSevenEight) == 14);
     CHECK(bar_steps(kTwelveEight) == 12);
-    CHECK(bar_steps(0) == 16 && !active(kFourFour) && active(kSevenEight));
+    CHECK(bar_steps(0) == 12 && bar_steps(0xff) == 16 &&
+          !active(kFourFour) && active(kSevenEight));
 
     CHECK(effective_length(64, kFourFour) == 64);
     CHECK(effective_length(64, kThreeFour) == 48);

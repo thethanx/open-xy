@@ -8,19 +8,22 @@
 
 namespace opxy { namespace platform { namespace odd_meter {
 
-// The live project's decoded global header (the same project the scene byte
-// and patterns are read from in pattern_cc.cpp).
+// The live project header (the same project the scene byte and patterns are
+// read from in pattern_cc.cpp). Stock's getter 8d584418 reads byte +0x1f and
+// keeps its low nibble: the time signature enum 0..5. The serialized .xy image
+// has this byte at +0x1c; the live header is three bytes longer.
 const u32 kProject = 0x840a0524;
-const u32 kTimeSignatureOffset = 0x1c;
+const u32 kTimeSignatureOffset = 0x1f;
+const u8 kTimeSignatureMask = 0x0f;
 
-// Stock 1.2.1 time signature enum in the project header.
+// Stock 1.2.1 live time signature enum in the project header low nibble.
 enum Signature : u8 {
-    kThreeFour = 0x10,
-    kFourFour = 0x11,
-    kFiveFour = 0x12,
-    kSixEight = 0x13,
-    kSevenEight = 0x14,
-    kTwelveEight = 0x15,
+    kThreeFour = 0,
+    kFourFour = 1,
+    kFiveFour = 2,
+    kSixEight = 3,
+    kSevenEight = 4,
+    kTwelveEight = 5,
 };
 
 const u32 kStepsPerBar = 16;

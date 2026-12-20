@@ -153,9 +153,6 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // Current column 8 view in drum or hybrid instrument Keys mode, or
 // kKeysColumn8None in full Keys mode, loopview or another mode.
 u32 keys_column8() __asm__("sdk_pattern_notes_keys_column8");
-// Nonzero while Keys mode shows the column 8 controls on a drum track (the
-// 6x4 drum-pad box), 0 in hybrid/full Keys mode, loopview and other modes.
-u32 keys_drum() __asm__("sdk_pattern_notes_keys_drum");
 // Current selected-track fader row (0..7) for the volume or send fader
 // column 8 views, or 0xffffffff when no fader view is active. Volume uses rows
 // 1..7 with row 0 as the mute pad, as the Pattern view mixer does.

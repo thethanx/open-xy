@@ -38,7 +38,6 @@ opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_keys_loopview() __asm__("sdk_pattern_notes_keys_loopview");
 opxy::u32 sdk_pattern_notes_keys_column8() __asm__("sdk_pattern_notes_keys_column8");
-opxy::u32 sdk_pattern_notes_keys_drum() __asm__("sdk_pattern_notes_keys_drum");
 opxy::u32 sdk_pattern_notes_keys_column8_fader()
     __asm__("sdk_pattern_notes_keys_column8_fader");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
@@ -1822,9 +1821,6 @@ u32 keys_column8() {
         !keys_patterns2_available(current_track)) return kKeysColumn8Bars;
     return page;
 }
-u32 keys_drum() {
-    return keys_column8_active() && drum_track() ? 1u : 0u;
-}
 u32 keys_column8_fader() {
     if (!keys_column8_active() || current_track >= kTracksSelectable)
         return kKeysColumn8None;
@@ -2821,7 +2817,6 @@ opxy::u32 sdk_pattern_notes_mode() { return opxy::platform::pattern_notes::mode(
 void sdk_pattern_notes_set_mode(opxy::u32 value) { opxy::platform::pattern_notes::set_mode(value); }
 opxy::u32 sdk_pattern_notes_keys_loopview() { return opxy::platform::pattern_notes::keys_loopview(); }
 opxy::u32 sdk_pattern_notes_keys_column8() { return opxy::platform::pattern_notes::keys_column8(); }
-opxy::u32 sdk_pattern_notes_keys_drum() { return opxy::platform::pattern_notes::keys_drum(); }
 opxy::u32 sdk_pattern_notes_keys_column8_fader() {
     return opxy::platform::pattern_notes::keys_column8_fader();
 }

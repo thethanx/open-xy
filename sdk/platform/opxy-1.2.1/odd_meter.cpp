@@ -1,6 +1,7 @@
 // The odd_meter capability (drop steps in odd meter): stock 1.2.1's sequencer
 // reads a track's pattern notes through 8d5ab800 and its loop length through
-// 8d586800. The time signature is byte 0x1c of the live project header.
+// 8d586800. The time signature is the low nibble of byte 0x1f of the live
+// project header (stock's getter 8d584418).
 //
 // The profile hooks:
 //  - 8d5ab800 (function entry, jump): returns a playback-only projected note
@@ -27,7 +28,7 @@ const u32 kTrackOffset = 0x194;
 u8 signature() {
     const u32 project = word(kProject);
     if (!project || word(kProject + 4)) return 0;
-    return static_cast<u8>(byte(project + kTimeSignatureOffset));
+    return static_cast<u8>(byte(project + kTimeSignatureOffset) & kTimeSignatureMask);
 }
 
 }  // namespace

@@ -1433,9 +1433,8 @@ are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `
 `track_bank`, `set_track_bank`, `mode`, `set_mode`, `selected_track`, `active_pattern`,
 `held_pattern`, `send_mode`, `send_fader`, `pattern_bars`,
 `pattern_playing_bar`, `pattern_delete_view`, `pattern_length_hold`, `keys_loopview`,
-`keys_column8`, `keys_drum`, `keys_column8_fader`, `key_state`, `key_states`, `settings_poll` and `reset`
-(declared in `<opxy/pattern_notes.hpp>`) for extensions. `keys_drum()` returns 1 while the
-column 8 controls are active on a drum track and 0 in hybrid Keys mode. `keys_column8()` returns the active
+`keys_column8`, `keys_column8_fader`, `key_state`, `key_states`, `settings_poll` and `reset`
+(declared in `<opxy/pattern_notes.hpp>`) for extensions. `keys_column8()` returns the active
 Keys column 8 view (`kKeysColumn8*`) or `kKeysColumn8None` in full Keys mode, loopview or another
 mode; `keys_column8_fader()` returns the selected track's fader row 0 to 7 for the volume or send
 views, or `0xffffffff` otherwise. `key_states` fills all 64

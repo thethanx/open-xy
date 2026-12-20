@@ -555,7 +555,7 @@ is visible to extensions.
 (alias of `active_pattern()`), `send_mode()`, `send_fader(track)`,
 `pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
 `pattern_delete_view()`, `pattern_length_hold()`, `keys_loopview()`,
-`keys_column8()`, `keys_drum()`, `keys_column8_fader()`,
+`keys_column8()`, `keys_column8_fader()`,
 `key_state(column, row_up)`, `key_states(states)`, `settings_poll(now_us)` and
 `reset()`; the Launchpad
 extension resets the page, bank and mode to 0 at connect, reads all 64 pad
@@ -779,9 +779,7 @@ column 7 does (`keys_column8()`): `kKeysColumn8Bars` (default), `Volume`,
 `Send1`, `Send2`, `Patterns1` (patterns 1 to 8), `Patterns2` (patterns 9 to
 16), then wrap. `Patterns2` is skipped when the track has eight or fewer
 patterns or no pattern index 8 to count-1 has notes; if it becomes empty,
-`keys_column8()` falls back to bars. `keys_drum()` returns 1 while the column 8
-controls are active on a drum track (the 6x4 drum-pad box) and 0 in hybrid Keys
-mode, so the Launchpad extension can flash the right key area. Full Keys mode,
+`keys_column8()` falls back to bars. Full Keys mode,
 loopview and other modes
 return `kKeysColumn8None` and ignore Left/Right. Changing track, toggling the
 hybrid layout or leaving Keys mode resets the view to bars.
