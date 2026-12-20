@@ -88,6 +88,8 @@ opxy::u32 sdk_pattern_notes_note_on(opxy::u8*) __asm__("sdk_pattern_notes_note_o
 opxy::u32 sdk_pattern_notes_note_off(opxy::u8*) __asm__("sdk_pattern_notes_note_off");
 opxy::u32 sdk_pattern_notes_send_mode() __asm__("sdk_pattern_notes_send_mode");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
+opxy::u32 sdk_pattern_notes_keys_track() __asm__("sdk_pattern_notes_keys_track");
+opxy::u32 sdk_pattern_notes_keys_recording() __asm__("sdk_pattern_notes_keys_recording");
 opxy::u32 sdk_pattern_notes_send_fader(opxy::u32) __asm__("sdk_pattern_notes_send_fader");
 opxy::u32 sdk_pattern_notes_active_pattern() __asm__("sdk_pattern_notes_active_pattern");
 opxy::u32 sdk_pattern_notes_pattern_delete_view()
@@ -133,6 +135,8 @@ const u32 kNoteControllerAt = 0x860c6adc, kNoteMapAt = 0x86bda258;
 u32 project_word = kProjectAt, loading, generation = 1;
 u32 engine_id;
 u8 selected = 0;
+u8 record_armed = 0, record_held = 0;
+char last_popup[48];
 u8 project_bytes[0x1000];
 u8 note_map[8 * 128];
 u8 note_controller[0x3100];
@@ -215,7 +219,12 @@ void stock_set_player_param(u32 track, u32 slot, i32 value) {
     ++arp_param_sets; last_arp_track = track; last_arp_slot = slot; last_arp_param = value;
 }
 u32 stock_brain_map(u32, u32 note, const void*) { return (note + 1u) & 0xffu; }
-void stock_popup(const char*, u32, u32, u32) {}
+void stock_popup(const char* text, u32 line, u32, u32) {
+    if (line != 0) { last_popup[0] = 0; return; }
+    u32 i = 0;
+    if (text) for (; i + 1 < sizeof last_popup && text[i]; ++i) last_popup[i] = text[i];
+    last_popup[i] = 0;
+}
 u32 stock_filter_type_get(u32 track) { return track < pattern_cc::kTracks ? filter_types[track] : 0u; }
 void stock_filter_type_set(u32 track, u32 type) {
     if (track < pattern_cc::kTracks) filter_types[track] = type;
@@ -285,6 +294,9 @@ void reset_memory() {
     loading = 0;
     generation = 1;
     selected = 0;
+    record_armed = 0;
+    record_held = 0;
+    last_popup[0] = 0;
     std::memset(project_bytes, 0, sizeof project_bytes);
     std::memset(note_map, 0, sizeof note_map);
     std::memset(note_controller, 0, sizeof note_controller);
@@ -361,6 +373,8 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x840a0528) return reinterpret_cast<Address>(&loading);
     if (address == 0x840a0534) return reinterpret_cast<Address>(&selected);
     if (address == 0x840a0538) return reinterpret_cast<Address>(&generation);
+    if (address == 0x860c9b3b) return reinterpret_cast<Address>(&record_armed);
+    if (address == 0x860c9b3c) return reinterpret_cast<Address>(&record_held);
     if (address >= kParameters && address < kParameters + sizeof live_word)
         return reinterpret_cast<Address>(live_word) + (address - kParameters);
     if (address >= kProjectAt && address < kProjectAt + sizeof project_bytes)
@@ -413,6 +427,15 @@ extern "C" int kit_absent() { return 0; }
 int main() {
     reset_memory();
     require(sdk_pattern_notes_send_mode() == opxy::pattern_notes::kSendModeOff);
+    // Stock's record flags: held or latched recording reports active.
+    require(sdk_pattern_notes_keys_recording() == 0);
+    record_held = 1;
+    require(sdk_pattern_notes_keys_recording() == 1);
+    record_held = 0;
+    record_armed = 1;
+    require(sdk_pattern_notes_keys_recording() == 1);
+    record_armed = 0;
+    require(sdk_pattern_notes_keys_recording() == 0);
 
     // A tap on the mixer opens the latched volume faders and a second tap
     // closes them. Values sent while open are stored and persist on close.
@@ -608,8 +631,46 @@ int main() {
     require(sdk_pattern_notes_active_pattern() == 2);
     tap_cc(pn::kKeys);
     tap_cc(79);  // Keys right column selects track 2
-    require(sdk_pattern_notes_selected_track() == 1);
-    require(sdk_pattern_notes_active_pattern() == 17);
+    require(sdk_pattern_notes_keys_track() == 1);
+    require(sdk_pattern_notes_selected_track() == 0);  // XY track stays on track 1
+    require(sdk_pattern_notes_active_pattern() == 2);  // Pattern view active unchanged
+
+    // Keys track independence: the Keys track is remembered across mode
+    // switches and XY track changes, and Keys notes route to it while the XY
+    // stays on its own track (two instruments at once). Keys column 8 bars act
+    // on the Keys track's current pattern, not the XY active pattern.
+    reset_memory();
+    project_bytes[0x98 + 1] = 2;  // track 2 current pattern 3 (index 2)
+    project_bytes[0x98 + 4] = 1;  // track 5 current pattern 2 (index 1)
+    tap_cc(pn::kKeys);
+    tap_cc(79);  // Keys selects track 2
+    require(sdk_pattern_notes_keys_track() == 1);
+    require(sdk_pattern_notes_selected_track() == 0);
+    require(pad(11) == 1 && last_on_velocity == 127);  // plays on track 2
+    release_pad(11);
+    tap_cc(pn::kSession);  // leave Keys for Pattern view
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
+    selected = 4;  // XY selects track 5
+    sdk_pattern_notes_settings_poll(1000);
+    require(sdk_pattern_notes_selected_track() == 4);
+    require(sdk_pattern_notes_active_pattern() == 4u * 16u + 2u);  // track 5 pattern 2
+    tap_cc(pn::kKeys);  // return to Keys mode
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
+    require(sdk_pattern_notes_keys_track() == 1);  // still track 2
+    require(sdk_pattern_notes_selected_track() == 4);  // XY still track 5
+    require(pad(11) == 1 && last_on_velocity == 127);  // still plays on track 2
+    release_pad(11);
+    tap_cc(pn::kKeys);  // keys page layout on the Keys track
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Bars);
+    require((sdk_pattern_notes_key_state(7, 7) & pn::kLedPatternBar) != 0);
+    pattern_cc::length_calls = 0;
+    require(pad(78) == 1 && last_on_velocity == 0);  // column 8 bar 2
+    require(pattern_cc::length_calls == 1 &&
+            pattern_cc::last_length_track == 1 &&
+            pattern_cc::last_length_pattern == 2 &&
+            pattern_cc::last_length_bars == 2);
+    require(sdk_pattern_notes_keys_track() == 1);
+    require(sdk_pattern_notes_selected_track() == 4);
 
     // Pattern copy: hold a used pattern pad and press an empty pad in the same
     // track. The target queues a copy and does not launch; the physical release
@@ -986,7 +1047,7 @@ int main() {
         require(record[1] == 53);
     }
 
-    // Hybrid Keys mode on an instrument track: pressing Keys again in Keys
+    // Keys page layout on an instrument track: pressing Keys again in Keys
     // mode shrinks the isomorphic grid to 6x6, puts the 12 melodic punch-in
     // FX in the top 6x2 box, the arpeggiator toggle and its three option pads
     // in column 6 (rows 7 and 6/5/4), the active pattern's eight bar pads in
@@ -1151,8 +1212,9 @@ int main() {
     require(bend_calls == 3 && bend_track == 1 &&
             bend_pressure < 0 && bend_pressure >= -8191);
     release_pad_note_on(17);
-    // Pressing Keys again returns to the full 8x8 grid; leaving Keys mode
-    // clears hybrid so the next Keys entry starts on the full grid.
+    // Pressing Keys again returns to the expanded 8x8 grid; leaving Keys mode
+    // clears the keys page layout so the next Keys entry starts on the saved
+    // default.
     tap_cc(pn::kKeys);
     require((sdk_pattern_notes_key_state(0, 7) & 16u) == 0);
     require((sdk_pattern_notes_key_state(7, 7) &
@@ -1162,7 +1224,7 @@ int main() {
              (opxy::pattern_notes::kLedPitchBendDown |
               opxy::pattern_notes::kLedPitchBendUp)) == 0);
     require((sdk_pattern_notes_key_state(6, 0) & 1u) != 0);
-    tap_cc(pn::kKeys);  // hybrid on
+    tap_cc(pn::kKeys);  // keys page on
     require((sdk_pattern_notes_key_state(0, 7) & 16u) != 0);
     require((sdk_pattern_notes_key_state(7, 7) &
              opxy::pattern_notes::kLedPatternBar) != 0);
@@ -1229,9 +1291,48 @@ int main() {
     require(sdk_pattern_notes_key_state(0, 1) ==
             (1u | opxy::pattern_notes::kLedOutOfScale));
 
+    // User settings piano keyboard: sharps sit directly above their naturals,
+    // and notes outside the chosen key/scale carry kLedOutOfScale (dimmed).
+    reset_memory();
+    cc(pn::kUser, 127);
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeSettings);
+    pattern_cc::root = 0;
+    pattern_cc::scale_value = opxy::platform::pattern_cc::kScaleMajor;
+    pattern_cc::brain_on = false;
+    require(sdk_pattern_notes_key_state(0, 6) ==
+            (1u | opxy::pattern_notes::kLedWhiteKey | 2u));  // C root in scale
+    require(sdk_pattern_notes_key_state(2, 6) ==
+            (1u | opxy::pattern_notes::kLedWhiteKey));  // E in scale
+    require(sdk_pattern_notes_key_state(0, 7) ==
+            (1u | opxy::pattern_notes::kLedBlackKey |
+             opxy::pattern_notes::kLedOutOfScale));  // C# above C, not in C major
+    require(sdk_pattern_notes_key_state(1, 7) ==
+            (1u | opxy::pattern_notes::kLedBlackKey |
+             opxy::pattern_notes::kLedOutOfScale));  // D# above D, not in C major
+    require(sdk_pattern_notes_key_state(2, 7) == 0);  // gap between D# and F#
+    pattern_cc::root = 2;  // D major: D E F# G A B C#
+    require(sdk_pattern_notes_key_state(0, 6) ==
+            (1u | opxy::pattern_notes::kLedWhiteKey |
+             opxy::pattern_notes::kLedOutOfScale));  // C outside
+    require(sdk_pattern_notes_key_state(1, 6) ==
+            (1u | opxy::pattern_notes::kLedWhiteKey | 2u));  // D root
+    require(sdk_pattern_notes_key_state(0, 7) ==
+            (1u | opxy::pattern_notes::kLedBlackKey));  // C# in scale
+    require(sdk_pattern_notes_key_state(1, 7) ==
+            (1u | opxy::pattern_notes::kLedBlackKey |
+             opxy::pattern_notes::kLedOutOfScale));  // D# outside
+    require(sdk_pattern_notes_key_state(3, 7) ==
+            (1u | opxy::pattern_notes::kLedBlackKey));  // F# in scale
+    pattern_cc::scale_value = opxy::platform::pattern_cc::kScaleChromatic;
+    require(sdk_pattern_notes_key_state(0, 6) ==
+            (1u | opxy::pattern_notes::kLedWhiteKey));  // chromatic: no dim
+    require(sdk_pattern_notes_key_state(1, 7) ==
+            (1u | opxy::pattern_notes::kLedBlackKey));
+    cc(pn::kUser, 0);
+
     // User settings: launch quantization (row 6 column 1), new pattern length
     // next to it (row 6 column 2), scene launch quantization in row 6 column 4,
-    // scene order in row 6 column 5 and default key mode in row 6 column 7
+    // scene order in row 6 column 5 and default Keys layout in row 6 column 7
     // cycle or toggle on single presses.
     reset_memory();
     cc(pn::kUser, 127);
@@ -1259,18 +1360,20 @@ int main() {
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::new_bars == 1);
     pattern_cc::key_mode = 0;
-    pad(37);  // default key mode: column 6, row_up 2
+    pad(37);  // default Keys layout: column 6, row_up 2
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::key_mode == 1);
+    require(std::strcmp(last_popup, "Keys layout: keys page") == 0);
     pad(37);
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::key_mode == 0);
+    require(std::strcmp(last_popup, "Keys layout: expanded view") == 0);
     pad(37);
     sdk_pattern_notes_settings_poll(0);
     require(pattern_cc::key_mode == 1);
-    // With hybrid as the default, Keys mode on an instrument track starts in
-    // the hybrid layout; pressing Keys again still toggles to the full grid,
-    // and leaving/re-entering Keys restores the saved default.
+    // With keys page as the default, Keys mode on an instrument track starts on
+    // the keys page; pressing Keys again toggles to expanded view, and
+    // leaving/re-entering Keys restores the saved default.
     cc(pn::kUser, 0);
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
@@ -1282,8 +1385,8 @@ int main() {
     tap_cc(pn::kSession);
     tap_cc(pn::kKeys);
     require((sdk_pattern_notes_key_state(0, 7) & 16u) != 0);
-    // Switching the saved default back to full makes the next Keys entry use
-    // the full 8x8 grid again.
+    // Switching the saved default to expanded view makes the next Keys entry
+    // use the 8x8 grid again.
     pattern_cc::key_mode = 0;
     tap_cc(pn::kUser);
     tap_cc(pn::kKeys);
@@ -1291,7 +1394,7 @@ int main() {
     require((sdk_pattern_notes_key_state(0, 7) & 16u) == 0);
     require((sdk_pattern_notes_key_state(7, 7) &
              opxy::pattern_notes::kLedPatternBar) == 0);
-    // A drum track keeps the drum layout even when hybrid is the default.
+    // A drum track keeps the drum layout even when keys page is the default.
     reset_memory();
     pattern_cc::key_mode = 1;
     engine_id = 3;
@@ -1367,7 +1470,8 @@ int main() {
     require(pattern_cc::custom_mask_value == 0x2adu);
     release_pad(78);  // release custom pad ends edit
     require(sdk_pattern_notes_key_state(0, 6) ==
-            (1u | opxy::pattern_notes::kLedWhiteKey));
+            (1u | opxy::pattern_notes::kLedWhiteKey |
+             opxy::pattern_notes::kLedOutOfScale));  // C off in custom scale: dimmed
     require(sdk_pattern_notes_key_state(1, 6) ==
             (1u | opxy::pattern_notes::kLedWhiteKey | 2u));
     // Keys mode uses the saved custom scale: the root is D and the grid skips

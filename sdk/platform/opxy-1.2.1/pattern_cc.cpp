@@ -84,7 +84,7 @@ volatile u8 launch_brain = 0;         // default: off
 volatile u8 launch_scene_order = kSceneDescending;  // default: scene 1 top-left
 volatile u8 launch_scene_quantization = kQuant32;  // default: 1/32 note
 volatile u8 launch_new_pattern_bars = 1;  // default: new patterns are one bar
-volatile u8 launch_default_key_mode = kKeyModeFull;  // default: full Keys grid
+volatile u8 launch_default_key_mode = kKeyModeKeysPage;  // default: keys page
 volatile u32 launch_custom_mask = kScaleCustomAll;  // default custom: all 12 notes
 
 u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
@@ -144,10 +144,11 @@ void load_settings() {
         launch_scene_quantization = kQuant32;
         return;
     }
-    if (bytes[4] == 8 && got >= 17 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
-        valid_root(bytes[7]) && valid_scale(bytes[8]) && bytes[9] <= 1 &&
-        valid_scene_order(bytes[10]) && valid_quantization(bytes[11]) &&
-        valid_pattern_bars(bytes[12]) && valid_key_mode(bytes[13])) {
+    if (bytes[4] == 8 && got >= 17 && bytes[5] <= 1 &&
+        valid_quantization(bytes[6]) && valid_root(bytes[7]) && valid_scale(bytes[8]) &&
+        bytes[9] <= 1 && valid_scene_order(bytes[10]) &&
+        valid_quantization(bytes[11]) && valid_pattern_bars(bytes[12]) &&
+        valid_key_mode(bytes[13])) {
         const u16 mask = static_cast<u16>(bytes[14] | (static_cast<u16>(bytes[15] & 0x0fu) << 8));
         if (!(mask & 1u) || bytes[16] != settings_check(bytes[5], bytes[6], bytes[7], bytes[8],
                                                         bytes[9], bytes[10], bytes[11], bytes[12],
@@ -160,6 +161,7 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
+        // Old full/hybrid values map directly to expanded view/keys page.
         launch_default_key_mode = bytes[13];
         launch_custom_mask = mask;
         return;
@@ -178,7 +180,7 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
-        launch_default_key_mode = bytes[13];
+        launch_default_key_mode = kKeyModeKeysPage;
         launch_custom_mask = kScaleCustomAll;
         return;
     }
@@ -196,7 +198,7 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
-        launch_default_key_mode = kKeyModeFull;
+        launch_default_key_mode = kKeyModeKeysPage;
         return;
     }
     if (bytes[4] == 5 && got >= 13 && bytes[5] <= 1 && valid_quantization(bytes[6]) &&
@@ -211,7 +213,7 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = 1;
-        launch_default_key_mode = kKeyModeFull;
+        launch_default_key_mode = kKeyModeKeysPage;
         return;
     }
     launch_custom_mask = kScaleCustomAll;
@@ -224,7 +226,7 @@ void load_settings() {
     launch_scale = bytes[8];
     launch_brain = bytes[9];
     launch_scene_quantization = kQuant32;
-    launch_default_key_mode = kKeyModeFull;
+    launch_default_key_mode = kKeyModeKeysPage;
 }
 
 void save_settings() {
@@ -591,7 +593,7 @@ void set_new_pattern_length(u32 bars) {
 }
 u32 default_key_mode() {
     load_settings();
-    return valid_key_mode(launch_default_key_mode) ? launch_default_key_mode : kKeyModeFull;
+    return valid_key_mode(launch_default_key_mode) ? launch_default_key_mode : kKeyModeKeysPage;
 }
 void set_default_key_mode(u32 value) {
     load_settings();

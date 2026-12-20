@@ -1,7 +1,7 @@
 // The pattern_notes capability's pure part (pattern_notes.hpp): which pad note
 // names which track and pattern on each page and track bank, which notes are
 // not grid cells, which arrow control changes select which page or bank, the
-// drum volume slider mapping, the hybrid Keys layout, and the mute flag toggle.
+// drum volume slider mapping, the keys page layout, and the mute flag toggle.
 #include <cstdio>
 #include <cstdlib>
 #include "pattern_notes.hpp"
@@ -135,11 +135,11 @@ int main() {
             "Keys release changed the mode");
     require(pn::mode_after(98, 0, pn::kModePatterns) == pn::kModePatterns,
             "User release changed the mode");
-    // User settings layout: white keys on row_up 6, black keys in one group of
-    // five on row_up 7, Brain top-right, chromatic and the seven modes on
-    // row_up 5. Launch quantization is row_up 2 column 0 with new pattern length
-    // next to it, scene launch quantization and scene order are row_up 2
-    // columns 3 and 4, and enable is bottom-left.
+    // User settings layout: white keys on row_up 6, black keys directly above
+    // their naturals on row_up 7, Brain top-right, chromatic and the seven modes
+    // on row_up 5. Launch quantization is row_up 2 column 0 with new pattern
+    // length next to it, scene launch quantization and scene order are row_up 2
+    // columns 3 and 4.
     {
         static const u32 white[7] = {0, 2, 4, 5, 7, 9, 11};
         for (u32 c = 0; c < 7; ++c) {
@@ -149,13 +149,13 @@ int main() {
         }
         u32 pitch = 99;
         require(!pn::settings_root_cell(7, 6, pitch), "a cell right of the white keys was taken");
-        static const u32 black_col[5] = {1, 2, 3, 4, 5};
+        static const u32 black_col[5] = {0, 1, 3, 4, 5};
         static const u32 black_pitch[5] = {1, 3, 6, 8, 10};
         for (u32 i = 0; i < 5; ++i) {
             require(pn::settings_root_cell(black_col[i], 7, pitch) && pitch == black_pitch[i],
                     "a black key named the wrong pitch");
         }
-        require(!pn::settings_root_cell(0, 7, pitch) && !pn::settings_root_cell(6, 7, pitch) &&
+        require(!pn::settings_root_cell(2, 7, pitch) && !pn::settings_root_cell(6, 7, pitch) &&
                 !pn::settings_root_cell(7, 7, pitch), "a gap in the black keys was taken");
         require(pn::settings_brain_cell(7, 7), "Brain is not top-right");
         require(!pn::settings_brain_cell(6, 7), "Brain was taken twice");

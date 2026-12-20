@@ -109,10 +109,11 @@ inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
 enum SceneOrder { kSceneDescending = 0, kSceneAscending = 1, kSceneOrderChoices = 2 };
 inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
 
-// Default instrument Keys layout: full is the 8x8 isomorphic grid, hybrid adds
-// punch-in FX, pitch bend, arpeggiator controls and pattern bars. Saved in
+// Default instrument Keys layout: keys page adds punch-in FX, pitch bend,
+// arpeggiator controls and pattern bars to a 6x6 grid; expanded view hides
+// those controls and shows only the 8x8 isomorphic grid. Saved in
 // user/launchpad.cfg.
-enum KeyMode { kKeyModeFull = 0, kKeyModeHybrid = 1, kKeyModeChoices = 2 };
+enum KeyMode { kKeyModeExpanded = 0, kKeyModeKeysPage = 1, kKeyModeChoices = 2 };
 inline bool valid_key_mode(u32 value) { return value < kKeyModeChoices; }
 
 // Launch XY: on, MIDI notes and CC 108 to 123 launch patterns, quantized by the

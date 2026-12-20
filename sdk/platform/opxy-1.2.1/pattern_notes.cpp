@@ -9,7 +9,8 @@
 // scenes red and pulsing for deletion. Keys mode maps an isomorphic note grid,
 // with drum box, punch-in FX and column 8 controls on drum tracks. User mode sets
 // root, scale, Brain, launch quantization, new pattern length, scene launch
-// quantization, scene order and default key mode. Note hooks run on the MIDI task; launches queue for the
+// quantization, scene order and default Keys layout (keys page or expanded
+// view). Note hooks run on the MIDI task; launches queue for the
 // pattern_cc controller update and settings pad presses queue for
 // settings_poll(). Stock COM/System menus are not touched. A mute affects the
 // whole track, survives pattern changes and shows the whole grid column red.
@@ -41,6 +42,8 @@ opxy::u32 sdk_pattern_notes_keys_column8() __asm__("sdk_pattern_notes_keys_colum
 opxy::u32 sdk_pattern_notes_keys_column8_fader()
     __asm__("sdk_pattern_notes_keys_column8_fader");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
+opxy::u32 sdk_pattern_notes_keys_track() __asm__("sdk_pattern_notes_keys_track");
+opxy::u32 sdk_pattern_notes_keys_recording() __asm__("sdk_pattern_notes_keys_recording");
 opxy::u32 sdk_pattern_notes_active_pattern() __asm__("sdk_pattern_notes_active_pattern");
 opxy::u32 sdk_pattern_notes_held_pattern() __asm__("sdk_pattern_notes_held_pattern");
 opxy::u32 sdk_pattern_notes_send_mode() __asm__("sdk_pattern_notes_send_mode");
@@ -81,12 +84,13 @@ volatile u8 current_page;
 volatile u8 current_bank;
 volatile u8 current_mode;
 volatile u8 current_track;
-// Keys mode on an instrument track: 1 shows the hybrid layout (6x6 grid,
-// melodic punch-in FX, pitch bend pads, arp controls and pattern bars). Cleared
-// when Keys mode is left or the state resets.
-volatile u8 keys_hybrid;
-// Keys column 8 view in drum/hybrid Keys mode (kKeysColumn8*). Reset when the
-// layout or selected track changes and when Keys mode is left.
+// Keys mode on an instrument track: 1 shows the keys page layout (6x6 grid,
+// melodic punch-in FX, pitch bend pads, arp controls and pattern bars); 0 is
+// the expanded view (8x8 grid only). Cleared when Keys mode is left or the
+// state resets.
+volatile u8 keys_page_layout;
+// Keys column 8 view in drum/keys page Keys mode (kKeysColumn8*). Reset when
+// the layout or selected track changes and when Keys mode is left.
 volatile u8 keys_column8_page;
 // Custom scale edit: holding the custom scale pad shows the 12-note settings
 // keyboard and lets note pads toggle pitch classes off and on.
@@ -169,6 +173,10 @@ volatile u32 active_pattern_project;
 // The stock selected-track byte last seen; a track change clears the active
 // pattern cache so the bar display follows the newly selected track.
 volatile u8 stock_track_seen;
+// Keys mode keeps its own track (current_track), independent of the XY's
+// selected track (840a0534), so the pad can play a second instrument while
+// the XY stays on another track. Column 8 bars and keys page bars use the Keys
+// track's current pattern.
 // Stock's per-track 128-pitch note gate map (note_activity.cpp): set at
 // 8d5b7d54 on every note start, sequenced or live, and cleared at 8d5b7d2c on
 // note-off. It is a GUI-side snapshot, not an audio envelope.
@@ -184,6 +192,11 @@ bool note_active(u32 track, u32 note) {
     return track < kTracksSelectable && note < 128u &&
            byte(kNoteMap + track * 128u + note) != 0;
 }
+// Stock's live-record flags beside the two play bytes: armed (recording latched
+// with Record+Play) and Record held. Either one means notes played now are
+// being recorded.
+const u32 kRecordArmed = 0x860c9b3bu, kRecordHeld = 0x860c9b3cu;
+bool live_recording() { return byte(kRecordArmed) || byte(kRecordHeld); }
 bool note_in_table(u32 track, u32 note) {
     if (track >= kTracksSelectable || note >= 128u) return false;
     u32 count = word(kNoteTableCount);
@@ -200,7 +213,7 @@ bool note_in_table(u32 track, u32 note) {
 const u32 kLoopviewQueueSize = 8;
 volatile u8 loopview_queue[kLoopviewQueueSize];
 volatile u8 loopview_head, loopview_tail, loopview_seq;
-// Hybrid Keys pitch bend pads: written by the MIDI task and ramped on the
+// Keys page pitch bend pads: written by the MIDI task and ramped on the
 // controller path by apply_keys_bend(). keys_bend_cents follows the held pad
 // towards +/-200 cents at 600 cents a second and returns to 0 on release.
 volatile u8 keys_bend_up, keys_bend_down, keys_bend_track = kNoPad;
@@ -290,7 +303,9 @@ const char* const kLengthLabels[pattern_cc::kPatternBars] = {
     "1 bar", "2 bars", "3 bars", "4 bars",
     "5 bars", "6 bars", "7 bars", "8 bars"
 };
-const char* const kKeyModeLabels[pattern_cc::kKeyModeChoices] = {"full", "hybrid"};
+const char* const kKeyModeLabels[pattern_cc::kKeyModeChoices] = {
+    "expanded view", "keys page"
+};
 // The MIDI task queues settings actions; the controller path applies them and
 // shows the popup in settings_poll().
 
@@ -327,6 +342,42 @@ u32 resolved_root(u32& mask) {
     }
     mask = pattern_cc::scale_mask(pattern_cc::scale());
     return pattern_cc::root_note();
+}
+
+// The selected key/scale as a root and pitch-class mask for the User settings
+// keyboard. limited is false for chromatic (all 12 notes lit); an unresolved
+// Brain shows only its saved root note.
+struct SettingsScale {
+    u32 root, mask;
+    bool limited;
+};
+SettingsScale settings_scale() {
+    SettingsScale s = {pattern_cc::root_note(), pattern_cc::kScaleCustomAll, false};
+    if (pattern_cc::brain()) {
+        u32 brain_root = 0, brain_mask = 0, brain_scale = 0;
+        if (brain_state(brain_root, brain_mask, brain_scale)) {
+            s.root = brain_root;
+            s.mask = brain_mask;
+        } else {
+            s.root = pattern_cc::root_note();
+            s.mask = 1u;
+        }
+        s.limited = true;
+        return s;
+    }
+    const u32 scale = pattern_cc::scale();
+    if (scale == pattern_cc::kScaleChromatic) return s;
+    if (scale == pattern_cc::kScaleCustom) {
+        s.mask = pattern_cc::custom_mask();
+        s.limited = true;
+        return s;
+    }
+    const u32 mask = pattern_cc::scale_mask(scale);
+    if (mask) {
+        s.mask = mask;
+        s.limited = true;
+    }
+    return s;
 }
 
 void append_text(char* out, u32 size, const char* text) {
@@ -423,7 +474,7 @@ void clear_pattern_controls() {
     session_hold_started = 0;
     session_press_us = 0;
     pattern_delete_mode = 0;
-    keys_hybrid = 0;
+    keys_page_layout = 0;
     keys_column8_page = kKeysColumn8Bars;
     keys_bend_up = 0;
     keys_bend_down = 0;
@@ -591,9 +642,15 @@ u32 settings_key_state(u32 column, u32 row_up) {
         if (!on) state |= kLedCustomOff;
         return state;
     }
-    if (settings_root_cell(column, row_up, value))
-        return settings_state(row_up == 6 ? kLedWhiteKey : kLedBlackKey,
-                              !brain && root == value);
+    if (settings_root_cell(column, row_up, value)) {
+        u32 state = settings_state(row_up == 6 ? kLedWhiteKey : kLedBlackKey,
+                                   !brain && root == value);
+        const SettingsScale selected_scale = settings_scale();
+        if (selected_scale.limited &&
+            !pitch_in_mask(value, selected_scale.root, selected_scale.mask))
+            state |= kLedOutOfScale;
+        return state;
+    }
     if (settings_brain_cell(column, row_up))
         return settings_state(kLedBrain, brain);
     if (settings_custom_cell(column, row_up))
@@ -613,7 +670,7 @@ u32 settings_key_state(u32 column, u32 row_up) {
         return settings_state(kLedSceneOrder, pattern_cc::scene_order() != 0);
     if (settings_key_mode_cell(column, row_up))
         return settings_state(kLedKeyMode,
-                              pattern_cc::default_key_mode() == pattern_cc::kKeyModeHybrid);
+                              pattern_cc::default_key_mode() == pattern_cc::kKeyModeKeysPage);
     return 0;
 }
 
@@ -804,6 +861,15 @@ void cycle_hybrid_arp_option(u32 slot) {
     const u32 next = (current + 1u) % choices;
     stock<void(u32, u32, i32)>(kSetPlayerParam)(track, slot, arp_option_word(next, choices));
 }
+u32 track_pattern_value(u32 track) {
+    u32 project, live;
+    if (track >= pattern_cc::kTracks || !loaded_project(project) || !scene_live(project, live))
+        return 0;
+    const u32 pattern = byte(live + track);
+    if (pattern >= pattern_cc::kPatterns || pattern >= pattern_cc::pattern_count(track))
+        return 0;
+    return track * 16u + pattern + 1u;
+}
 u32 active_pattern_value() {
     u32 project;
     if (!loaded_project(project)) return 0;
@@ -813,17 +879,10 @@ u32 active_pattern_value() {
         if (active_pattern_index < pattern_cc::pattern_count(track))
             return track * 16u + active_pattern_index + 1u;
     }
-    u32 live;
-    if (!scene_live(project, live)) return 0;
-    const u32 track = byte(0x840a0534);
-    if (track >= pattern_cc::kTracks) return 0;
-    const u32 pattern = byte(live + track);
-    if (pattern >= pattern_cc::kPatterns || pattern >= pattern_cc::pattern_count(track))
-        return 0;
-    return track * 16u + pattern + 1u;
+    return track_pattern_value(byte(0x840a0534));
 }
 void queue_active_pattern_bar(u32 bar) {
-    const u32 active = active_pattern_value();
+    const u32 active = track_pattern_value(current_track);
     if (!active) return;
     const u32 index = active - 1u;
     pattern_cc::queue_length(index / 16u, index % 16u, bar + 1u);
@@ -944,7 +1003,7 @@ bool keys_column8_active() {
     if (current_track >= kTracksSelectable) return false;
     if (loopview_active()) return false;
     if (drum_track()) return true;
-    return keys_hybrid != 0;
+    return keys_page_layout != 0;
 }
 void keys_column8_cycle(i32 direction) {
     if (!keys_column8_active()) return;
@@ -1964,7 +2023,7 @@ u32 note_on_impl(u8* record) {
             } else if (volume_muted(drum_note_level(track, mapped))) {
                 return suppress_note_on(record, pad);
             }
-        } else if (keys_hybrid) {
+        } else if (keys_page_layout) {
             if (handle_hybrid_controls(column, row_up))
                 return suppress_note_on(record, pad);
             bool bend_up = false;
@@ -2191,11 +2250,11 @@ void set_mode(u32 value) {
     release_held_notes();
     clear_pattern_controls();
     current_mode = static_cast<u8>(value);
-    keys_hybrid = 0;
+    keys_page_layout = 0;
     if (current_mode == kModeKeys && !drum_track() && !loopview_active()) {
         pattern_cc::ensure_settings();
-        if (pattern_cc::default_key_mode() == pattern_cc::kKeyModeHybrid)
-            keys_hybrid = 1;
+        if (pattern_cc::default_key_mode() == pattern_cc::kKeyModeKeysPage)
+            keys_page_layout = 1;
     }
     clear_settings_queue();
 }
@@ -2204,6 +2263,12 @@ u32 selected_track() {
     const u32 track = byte(0x840a0534);
     return track < pattern_cc::kTracks ? track : current_track;
 }
+
+u32 keys_track() {
+    return current_track < kTracksSelectable ? current_track : 0;
+}
+
+u32 keys_recording() { return live_recording() ? 1u : 0u; }
 
 void release_held_notes() {
     u8 record[0x14] = {};
@@ -2235,9 +2300,6 @@ void set_selected_track(u32 value) {
         keys_column8_page = kKeysColumn8Bars;
     }
     current_track = static_cast<u8>(value);
-    *at<volatile u8>(0x840a0534) = static_cast<u8>(value);
-    active_pattern_valid = 0;
-    stock_track_seen = static_cast<u8>(value);
 }
 
 u32 active_pattern() { return active_pattern_value(); }
@@ -2301,7 +2363,7 @@ void prepare_key_frame(KeyFrame& frame) {
         return;
     }
     frame.drum = drum_track();
-    frame.hybrid = !frame.drum && keys_hybrid != 0;
+    frame.hybrid = !frame.drum && keys_page_layout != 0;
     frame.octave = current_track < kTracksSelectable
         ? static_cast<i32>(key_octaves[current_track]) : default_key_octave(frame.track);
     frame.root = frame.mask = frame.muted_mask = 0;
@@ -2337,7 +2399,7 @@ bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state
     u32 bar = 0;
     if (hybrid_bar_cell(column, row_up, bar)) {
         if (keys_column8() != kKeysColumn8Bars) { state = 0; return true; }
-        const u32 active = active_pattern_value();
+        const u32 active = track_pattern_value(frame.track);
         if (!active) return true;
         const u32 index = active - 1u, active_track = index / 16u, pattern = index % 16u;
         const u32 bars = pattern_cc::pattern_bars(active_track, pattern);
@@ -2600,10 +2662,10 @@ void settings_poll(u32 now_us) {
                 break;
             }
             case kActionKeyMode: {
-                const u32 next = pattern_cc::default_key_mode() == pattern_cc::kKeyModeHybrid
-                    ? pattern_cc::kKeyModeFull : pattern_cc::kKeyModeHybrid;
+                const u32 next = pattern_cc::default_key_mode() == pattern_cc::kKeyModeKeysPage
+                    ? pattern_cc::kKeyModeExpanded : pattern_cc::kKeyModeKeysPage;
                 pattern_cc::set_default_key_mode(next);
-                popup_text(text, sizeof(text), "default key mode: ",
+                popup_text(text, sizeof(text), "Keys layout: ",
                            next < pattern_cc::kKeyModeChoices ? kKeyModeLabels[next] : nullptr);
                 break;
             }
@@ -2747,7 +2809,7 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                 } else if (current_mode == kModeKeys) {
                     if (number == kKeys) {
                         if (!drum_track() && !loopview_active()) {
-                            keys_hybrid = keys_hybrid ? 0 : 1;
+                            keys_page_layout = keys_page_layout ? 0 : 1;
                             keys_column8_page = kKeysColumn8Bars;
                             release_held_notes();
                             keys_bend_up = 0;
@@ -2821,6 +2883,10 @@ opxy::u32 sdk_pattern_notes_keys_column8_fader() {
     return opxy::platform::pattern_notes::keys_column8_fader();
 }
 opxy::u32 sdk_pattern_notes_selected_track() { return opxy::platform::pattern_notes::selected_track(); }
+opxy::u32 sdk_pattern_notes_keys_track() { return opxy::platform::pattern_notes::keys_track(); }
+opxy::u32 sdk_pattern_notes_keys_recording() {
+    return opxy::platform::pattern_notes::keys_recording();
+}
 opxy::u32 sdk_pattern_notes_active_pattern() { return opxy::platform::pattern_notes::active_pattern(); }
 opxy::u32 sdk_pattern_notes_held_pattern() { return opxy::platform::pattern_notes::held_pattern(); }
 opxy::u32 sdk_pattern_notes_send_mode() { return opxy::platform::pattern_notes::send_mode(); }

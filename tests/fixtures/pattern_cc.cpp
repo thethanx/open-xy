@@ -98,11 +98,12 @@ int main() {
     require(pc::pattern_length_steps(1) == 16 && pc::pattern_length_steps(4) == 64 &&
             pc::pattern_length_steps(8) == 128,
             "pattern length steps are wrong");
-    // Default key mode: full (0) and hybrid (1) only.
-    require(pc::valid_key_mode(pc::kKeyModeFull) &&
-            pc::valid_key_mode(pc::kKeyModeHybrid) &&
+    // Default Keys layout: expanded view (0) and keys page (1) only.
+    require(pc::kKeyModeExpanded == 0 && pc::kKeyModeKeysPage == 1 &&
+            pc::valid_key_mode(pc::kKeyModeExpanded) &&
+            pc::valid_key_mode(pc::kKeyModeKeysPage) &&
             !pc::valid_key_mode(pc::kKeyModeChoices),
-            "default key mode range is wrong");
+            "default Keys layout range is wrong");
     // Scene order setting: descending (default) and ascending only.
     require(pc::valid_scene_order(pc::kSceneDescending) &&
             pc::valid_scene_order(pc::kSceneAscending) &&

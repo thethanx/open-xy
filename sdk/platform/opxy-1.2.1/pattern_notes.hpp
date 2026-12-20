@@ -32,13 +32,15 @@
 // level), and column 8 shows the selected column 8 view: active pattern bars by
 // default, or the track volume, FX I/II send or pattern 1-8/9-16 views chosen
 // with Left/Right arrows. On an instrument track Keys mode starts in the saved
-// default layout (full or hybrid); pressing Keys again toggles the hybrid
-// layout: a 6x6 isomorphic grid, a 2x6 melodic punch-in FX box at the top,
-// pitch bend pads in column 7 with the arpeggiator toggle and option pads above
-// them, and the same column 8 views. Full Keys mode and loopview ignore
-// Left/Right. User (CC 98) selects settings: root, scale, Brain, custom scale,
-// launch quantization, new pattern length, scene launch quantization, scene
-// order and default key mode. A mute affects the whole track and
+// default layout (keys page or expanded view); pressing Keys again toggles the
+// keys page layout: a 6x6 isomorphic grid, a 2x6 melodic punch-in FX box at the
+// top, pitch bend pads in column 7 with the arpeggiator toggle and option pads
+// above them, and the same column 8 views. Expanded view shows only the 8x8
+// isomorphic grid, and expanded view and loopview ignore Left/Right. User
+// (CC 98) selects settings: root, scale, Brain, custom scale, launch
+// quantization, new pattern length, scene launch quantization, scene order and
+// default Keys layout (keys page or expanded view). A mute affects the whole
+// track and
 // survives pattern changes; the column shows red. With Launch XY off, controls
 // pass to stock except User can still open settings to enable Launch XY.
 namespace opxy { namespace platform { namespace pattern_notes {
@@ -278,7 +280,7 @@ const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
 // and 1) holds the current page settings; the other three groups stay free for
 // future page settings. Group 0 holds launch quantization (row 6 column 1,
 // row_up 2 column 0), new pattern length next to it (row 6 column 2), default
-// key mode at row 6 column 7, scene launch quantization in row 6 column 4 and
+// Keys layout at row 6 column 7, scene launch quantization in row 6 column 4 and
 // scene order next to it in row 6 column 5.
 const u32 kSettingsGroupColumns = 2, kSettingsGroupRows = 3, kSettingsGroups = 4;
 const u32 kSettingsLaunchQuantColumn = 0, kSettingsLaunchQuantRow = 2;
@@ -293,8 +295,8 @@ inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
         return true;
     }
     if (row_up == 7) {
-        if (column == 1) pitch = 1;
-        else if (column == 2) pitch = 3;
+        if (column == 0) pitch = 1;
+        else if (column == 1) pitch = 3;
         else if (column == 3) pitch = 6;
         else if (column == 4) pitch = 8;
         else if (column == 5) pitch = 10;
@@ -394,7 +396,7 @@ inline bool punch_cell(u32 column, u32 row_up, u32& note) {
     note = kPunchFirstNote + (8 - 1 - row_up) * kPunchColumns + column;
     return true;
 }
-// Hybrid Keys layout on an instrument track: a 6x6 isomorphic grid at the
+// Keys page layout on an instrument track: a 6x6 isomorphic grid at the
 // bottom-left, the 12 melodic punch-in FX (MIDI 65 to 76) in a 6x2 box at the
 // top-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), the
 // arpeggiator toggle above them (column 6, row_up 7) with three option pads
@@ -607,6 +609,8 @@ u32 keys_loopview();
 u32 keys_column8();
 u32 keys_column8_fader();
 u32 selected_track();
+u32 keys_track();
+u32 keys_recording();
 u32 pattern_length_hold();
 u32 key_state(u32 column, u32 row_up);
 void key_states(u32* states);
