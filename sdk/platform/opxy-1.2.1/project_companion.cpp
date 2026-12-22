@@ -1430,7 +1430,7 @@ void loaded(const char* path) { lp::loaded<Files>(lp::shared(), path); }
 u32 sdk_project_save(void* project, const char* path) {
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
     const u32 saved = save(project, path);
-    u32 bytes, crc;
+    u32 bytes = 0, crc = 0;
     bool measured = false;
     if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
         measured = true;
