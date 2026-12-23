@@ -1421,7 +1421,8 @@ the drum velocity modifiers) and 30/31 (`kLedArpToggle`, `kLedArpOption`) mark t
 marks held or on (and while a velocity modifier is held), bit 4 marks the playing bar in the
 right column; `kLedPatternBar` is legacy and no longer set by the capability; loopview roles
 include `kLoopviewRoleFilterEnvelope` and `kLoopviewRoleFilterKey`; the keys page flag clears
-when Keys mode is left or the state resets, and a drum track keeps its drum layout. Entering Keys
+when Keys mode is left, and a state reset in Keys mode returns an instrument track to the keys page;
+a drum track keeps its drum layout. Entering Keys
 mode always uses the keys page on an instrument track; a second Keys press shows expanded view;
 changing to another instrument track returns to the keys page. `kLedKeyMode` and the Keys layout
 config byte are legacy only; the capability no longer sets or reads them to choose a layout.

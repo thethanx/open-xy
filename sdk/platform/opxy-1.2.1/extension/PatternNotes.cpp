@@ -444,6 +444,8 @@ void clear_loopview_commands() {
 
 void end_fader_modes();
 bool loaded_project(u32& project);
+bool hybrid_keys_layout();
+void apply_default_keys_layout();
 
 void clear_delete_hold() {
     delete_hold_pad = kNoPad;
@@ -636,6 +638,7 @@ void reset_launchpad_state() {
     const u32 track = byte(0x840a0534);
     stock_track_seen = static_cast<u8>(track < pattern_cc::kTracks ? track : 0xff);
     if (track < kKeysTracks) current_track = static_cast<u8>(track);
+    apply_default_keys_layout();
 }
 
 // A User settings pad press (MIDI task): queue the change for settings_poll().
@@ -779,6 +782,16 @@ bool loopview_active() {
 }
 
 u32 keys_loopview() { return loopview_active() ? 1u : 0u; }
+
+namespace {
+// Instrument Keys tracks without loopview always start on the hybrid page.
+bool hybrid_keys_layout() {
+    return current_mode == kModeKeys && !drum_track() && !loopview_active();
+}
+void apply_default_keys_layout() {
+    keys_page_layout = hybrid_keys_layout() ? 1 : 0;
+}
+}
 
 namespace {
 // A sample drum key has a sample when stock's pad record exists and either
@@ -2579,7 +2592,7 @@ void set_mode(u32 value) {
         sync_keys_track();
         // Instrument tracks always enter on the hybrid keys page; expanded
         // view is reached only by pressing Keys again in Keys mode.
-        if (!drum_track() && !loopview_active()) keys_page_layout = 1;
+        apply_default_keys_layout();
     }
     clear_settings_queue();
 }
@@ -2626,7 +2639,8 @@ void release_held_notes() {
 
 void set_selected_track(u32 value) {
     if (value >= kKeysTracks) return;
-    if (value != current_track) {
+    const bool changed = value != current_track;
+    if (changed) {
         end_fader_modes();
         release_held_notes();
         clear_pad_holds();
@@ -2637,7 +2651,7 @@ void set_selected_track(u32 value) {
     current_track = static_cast<u8>(value);
     // A newly selected instrument track starts on the hybrid keys page, not in
     // expanded view.
-    keys_page_layout = (!drum_track() && !loopview_active()) ? 1 : 0;
+    if (changed) apply_default_keys_layout();
 }
 
 u32 active_pattern() { return active_pattern_value(); }
@@ -3214,7 +3228,7 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                 } else if (current_mode == kModeKeys) {
                     sync_keys_track();
                     if (number == kKeys) {
-                        if (!drum_track() && !loopview_active()) {
+                        if (hybrid_keys_layout()) {
                             end_fader_modes();
                             keys_page_layout = keys_page_layout ? 0 : 1;
                             keys_column8_page = kKeysColumn8Patterns1;

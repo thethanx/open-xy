@@ -88,7 +88,6 @@ volatile u8 launch_brain = 0;         // default: off
 volatile u8 launch_scene_order = kSceneDescending;  // default: scene 1 top-left
 volatile u8 launch_scene_quantization = kQuant32;  // default: 1/32 note
 volatile u8 launch_new_pattern_bars = 1;  // default: new patterns are one bar
-volatile u8 launch_default_key_mode = kKeyModeKeysPage;  // default: keys page
 volatile u32 launch_custom_mask = kScaleCustomAll;  // default custom: all 12 notes
 // Saved config key/scale, used when a project has no open-xy.launchpad section.
 volatile u8 config_root = 0, config_scale = kScaleChromatic, config_brain = 0;
@@ -179,7 +178,8 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
-        launch_default_key_mode = saved_key_mode(bytes[4], bytes[13]);
+        // The saved Keys layout byte is legacy; Keys mode always starts on the
+        // keys page.
         remember_key_scale();
         return;
     }
@@ -195,7 +195,6 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
-        launch_default_key_mode = kKeyModeKeysPage;
         remember_key_scale();
         return;
     }
@@ -211,7 +210,6 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = bytes[12];
-        launch_default_key_mode = kKeyModeKeysPage;
         remember_key_scale();
         return;
     }
@@ -225,7 +223,6 @@ void load_settings() {
         launch_scene_order = bytes[10];
         launch_scene_quantization = bytes[11];
         launch_new_pattern_bars = 1;
-        launch_default_key_mode = kKeyModeKeysPage;
         remember_key_scale();
         return;
     }
@@ -237,7 +234,6 @@ void load_settings() {
     launch_quantization = bytes[6];
     set_key_values(bytes[7], bytes[8], bytes[9], kScaleCustomAll);
     launch_scene_quantization = kQuant32;
-    launch_default_key_mode = kKeyModeKeysPage;
     remember_key_scale();
 }
 
@@ -247,7 +243,7 @@ void save_settings() {
     u8 bytes[17] = {'O', 'X', 'L', 'P', 9, launch_enabled, launch_quantization,
                     launch_root, launch_scale, launch_brain, launch_scene_order,
                     launch_scene_quantization, launch_new_pattern_bars,
-                    launch_default_key_mode, static_cast<u8>(mask & 0xffu),
+                    static_cast<u8>(kKeyModeKeysPage), static_cast<u8>(mask & 0xffu),
                     static_cast<u8>((mask >> 8) & 0x0fu), 0};
     bytes[16] = settings_check(bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
                                bytes[10], bytes[11], bytes[12], bytes[13], mask);

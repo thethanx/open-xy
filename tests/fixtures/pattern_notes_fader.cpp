@@ -1889,6 +1889,11 @@ int main() {
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
     require((sdk_pattern_notes_key_state(6, 3) &
              opxy::pattern_notes::kLedClear) != 0);
+    // A reconnect reset while expanded in Keys mode returns to the hybrid page.
+    sdk_pattern_notes_reset();
+    require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModeKeys);
+    require((sdk_pattern_notes_key_state(6, 3) &
+             opxy::pattern_notes::kLedClear) != 0);
     // Changing to another instrument track returns to the hybrid keys page.
     tap_cc(pn::kKeys);  // expanded view
     require((sdk_pattern_notes_key_state(6, 3) &

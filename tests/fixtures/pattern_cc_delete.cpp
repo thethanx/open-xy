@@ -102,9 +102,39 @@ void reset_all() {
 }
 void update() { pc::controller_update(0); }
 
-void* stock_open(const char*, const char*) { return nullptr; }
-u32 stock_read(void*, u32, u32, void*) { return 0; }
-u32 stock_write(const void*, u32, u32, void*) { return 0; }
+u8* cfg_read_file = nullptr;
+u32 cfg_read_pos = 0;
+u8 cfg_written[17];
+u32 cfg_written_count = 0;
+void* stock_open(const char* path, const char* mode) {
+    if (!path || std::strcmp(path, "user/launchpad.cfg") != 0) return nullptr;
+    if (mode && mode[0] == 'r') {
+        if (!cfg_read_file) return nullptr;
+        cfg_read_pos = 0;
+        return cfg_read_file;
+    }
+    if (mode && mode[0] == 'w') {
+        cfg_written_count = 0;
+        return cfg_written;
+    }
+    return nullptr;
+}
+u32 stock_read(void* dst, u32 size, u32 count, void* file) {
+    if (!cfg_read_file || file != cfg_read_file || !size) return 0;
+    u32 total = size * count;
+    if (cfg_read_pos + total > sizeof cfg_written) total = sizeof cfg_written - cfg_read_pos;
+    std::memcpy(dst, cfg_read_file + cfg_read_pos, total);
+    cfg_read_pos += total;
+    return total / size;
+}
+u32 stock_write(const void* src, u32 size, u32 count, void* file) {
+    if (file != cfg_written || !size) return 0;
+    u32 total = size * count;
+    if (total > sizeof cfg_written) total = sizeof cfg_written;
+    std::memcpy(cfg_written, src, total);
+    cfg_written_count = total;
+    return total / size;
+}
 int stock_close(void*) { return 0; }
 void stock_dirty() { ++dirty_calls; }
 void stock_refresh(u32) { ++refresh_calls; }
@@ -158,6 +188,42 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
 }
 
 int main() {
+    // A version 9 config with the legacy expanded Keys layout byte loads on the
+    // keys page, and the next save writes the keys page byte. The real
+    // PatternCc loader runs here, before any other call loads settings.
+    {
+        u8 config[17] = {'O', 'X', 'L', 'P', 9, 1, pc::kQuant32, 0, pc::kScaleChromatic, 0,
+                         pc::kSceneDescending, pc::kQuant32, 3, pc::kKeyModeExpanded,
+                         0xff, 0x0f, 0};
+        const u32 check = 1u ^ (static_cast<u32>(pc::kQuant32) * 17u) ^
+                          (static_cast<u32>(pc::kQuant32) * 67u) ^ (3u * 71u) ^
+                          (static_cast<u32>(pc::kKeyModeExpanded) * 73u) ^
+                          (0xffu * 79u) ^ (0x0fu * 83u) ^ 0x5au;
+        config[16] = static_cast<u8>(check);
+        cfg_read_file = config;
+        pc::ensure_settings();
+        require(pc::new_pattern_length() == 3);
+        require(pc::default_key_mode() == pc::kKeyModeKeysPage);
+        pc::set_scene_order(pc::kSceneAscending);
+        require(cfg_written_count == 17);
+        require(cfg_written[0] == 'O' && cfg_written[1] == 'X' &&
+                cfg_written[2] == 'L' && cfg_written[3] == 'P' && cfg_written[4] == 9);
+        require(cfg_written[12] == 3);
+        require(cfg_written[13] == static_cast<u8>(pc::kKeyModeKeysPage));
+        const u32 saved_mask = cfg_written[14] | ((cfg_written[15] & 0x0fu) << 8);
+        const u32 saved_check = cfg_written[5] ^ (cfg_written[6] * 17u) ^
+                                (cfg_written[7] * 29u) ^ (cfg_written[8] * 43u) ^
+                                (cfg_written[9] * 59u) ^ (cfg_written[10] * 61u) ^
+                                (cfg_written[11] * 67u) ^ (cfg_written[12] * 71u) ^
+                                (cfg_written[13] * 73u) ^ ((saved_mask & 0xffu) * 79u) ^
+                                (((saved_mask >> 8) & 0x0fu) * 83u) ^ 0x5au;
+        require(cfg_written[16] == static_cast<u8>(saved_check));
+        cfg_read_file = nullptr;
+        cfg_written_count = 0;
+        pc::set_new_pattern_length(1);      // restore defaults for later cases
+        pc::set_scene_order(pc::kSceneDescending);
+    }
+
     // Deleting from the middle shifts later records down, clears the freed
     // record, drops the count, and remaps every scene slot for that track only.
     reset_all();
