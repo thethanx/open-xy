@@ -25,7 +25,7 @@
  * then continues at 8c06a5a8 (SP += -0x10).
  */
 .section .text
-.include "sdk/platform/opxy-1.2.1/hook.inc"
+.include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .align 2
 .extern sdk_pattern_notes_note_on
 .extern sdk_pattern_notes_note_off

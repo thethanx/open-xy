@@ -15,7 +15,7 @@
  * the frame. R0 still holds the controller there, so the C++ update gets it.
  */
 .section .text
-.include "sdk/platform/opxy-1.2.1/hook.inc"
+.include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
 .align 2
 .extern sdk_pattern_cc_control_change
 .extern sdk_pattern_cc_controller_update
