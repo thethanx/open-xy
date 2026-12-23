@@ -2,8 +2,8 @@
 // Kit 030: one quadrature sine-table pass over a block, two partials at once:
 // acc[i] += table[ph]*c + table[ph+quarter]*s, phase and both gains ramping.
 // On the Blackfin it is hand pipelined; elsewhere it is the plain loop.
-#include "q31.hpp"
-#include "types.hpp"
+#include <opxy/math/Q31.hpp>
+#include <opxy/core/Types.hpp>
 #include "audio.hpp"
 
 namespace opxy {

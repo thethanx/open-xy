@@ -2,10 +2,10 @@
 // persistent values, held single temporary faders with restore, scene save
 // gestures, the Shift pad, Performance mode and the held-note Brain bypass.
 // Stock functions and memory are doubles mapped through host_stock_address.
-#include "stock.hpp"
-#include "pattern_notes.hpp"
-#include "note_container.hpp"
-#include "machine_record.hpp"
+#include "Stock.hpp"
+#include "PatternNotes.hpp"
+#include "NoteContainer.hpp"
+#include "MachineRecord.hpp"
 #include <opxy/looper_mirror.hpp>
 #include <cstdio>
 #include <cstdlib>

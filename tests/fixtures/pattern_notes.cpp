@@ -4,7 +4,7 @@
 // drum volume slider mapping, the keys page layout, and the mute flag toggle.
 #include <cstdio>
 #include <cstdlib>
-#include "pattern_notes.hpp"
+#include "PatternNotes.hpp"
 
 using namespace opxy;
 namespace pn = opxy::platform::pattern_notes;

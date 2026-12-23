@@ -192,7 +192,7 @@ class Extensions(unittest.TestCase):
             self.assertIn('opxy::extensions::probe::prepare_input(parameters)', adapter)
             self.assertIn('static_assert(opxy::live_input::valid_controls', adapter)
             table = extensions.generate_collection(output, [configured]).read_text()
-            self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); }', table)
+            self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); sdk_live_input_extension_tick(); }', table)
             with self.assertRaisesRegex(ValueError, 'Only one live input processor'):
                 extensions.check_collection([probe, replace(probe, id='other', claims=(), actions=())])
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])

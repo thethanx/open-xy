@@ -9,8 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "bend_latch.hpp"
-#include "stock.hpp"  // the mapped one: its `at` reaches the doubles below
+#include "BendLatch.hpp"
+#include "Stock.hpp"  // the mapped one: its `at` reaches the doubles below
 
 using opxy::u32;
 using opxy::i32;

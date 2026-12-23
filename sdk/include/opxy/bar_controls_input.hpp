@@ -1,5 +1,5 @@
 #pragma once
-#include <opxy/extension.hpp>
+#include <opxy/extension/Extension.hpp>
 
 namespace bar_controls {
 

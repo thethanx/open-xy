@@ -3,7 +3,7 @@
 // track does not hold is ignored.
 #include <cstdio>
 #include <cstdlib>
-#include "pattern_cc.hpp"
+#include "PatternCc.hpp"
 
 using namespace opxy;
 namespace pc = opxy::platform::pattern_cc;

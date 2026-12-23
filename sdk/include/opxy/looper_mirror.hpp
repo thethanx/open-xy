@@ -6,7 +6,7 @@
 // The array is defined in registration.cpp, which every build links, so either
 // part links without the other (an absent looper leaves it all zero).
 #pragma once
-#include "types.hpp"
+#include <opxy/core/Types.hpp>
 
 namespace opxy { namespace looper_mirror {
 const u32 words = 14;

@@ -7,7 +7,7 @@
 // kept in a small sidecar beside it (workspace.fml) that each workspace save rewrites.
 // A load uses the sidecar's key even when its size and CRC-32 binding no longer matches
 // the file (a lost loop set is worse than a wrong one); `verified` says whether it did.
-#include <opxy/types.hpp>
+#include <opxy/core/Types.hpp>
 
 namespace opxy { namespace looper_project {
 const u32 key_bytes = 40, path_bytes = 128;

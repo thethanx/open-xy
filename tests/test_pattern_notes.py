@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tooling import extensions, native
+from tooling import extensions, native, platform_files
 from tooling.extensions import extension_at
 from tooling.firmware import active_services, patch_active
 from tooling.pipeline import ROOT, config, document
@@ -85,7 +85,7 @@ class Profile(unittest.TestCase):
         profile = config()
         found = {p['address']: p for p in edits(profile, 'pattern_notes')}
         self.assertEqual(len(found), 7)
-        hooks = (PLATFORM / 'pattern_notes_hooks.s').read_text(encoding='utf-8')
+        hooks = (PLATFORM / platform_files.relative('pattern_notes_hooks.s')).read_text(encoding='utf-8')
         for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4), (MIDI_SITE, 4), (USB_SITE, 8)):
             patch = found[address]
             self.assertEqual((patch['address'], patch['kind'], patch['length'], patch['call'],
@@ -95,8 +95,8 @@ class Profile(unittest.TestCase):
             lines = body(hooks, symbol)
             self.assertIsNotNone(lines, symbol)
             self.assertEqual(lines, lines_expected)
-        self.assertIn('void sdk_pattern_notes_midi_in(', (PLATFORM / 'pattern_notes.cpp').read_text(encoding='utf-8'))
-        self.assertIn('void sdk_pattern_notes_usb_midi(', (PLATFORM / 'pattern_notes.cpp').read_text(encoding='utf-8'))
+        self.assertIn('void sdk_pattern_notes_midi_in(', (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'))
+        self.assertIn('void sdk_pattern_notes_usb_midi(', (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'))
         self.assertEqual(found[USB_SITE[0]]['file_offset'], '0xa17dc')
         for address, symbol, before in ((CC_SITE[0], CC_SITE[1], CC_SITE[2]),) + BRAIN_SITES:
             patch = found[address]
@@ -106,7 +106,7 @@ class Profile(unittest.TestCase):
                              (address, 'hook', length, True, symbol, before))
             self.assertNotIn('symbols', patch)
             function = symbol[:-5] if address != CC_SITE[0] and symbol.endswith('_hook') else symbol
-            self.assertIn(function + '(', (PLATFORM / 'pattern_notes.cpp').read_text(encoding='utf-8'))
+            self.assertIn(function + '(', (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'))
         # The 8d sites are in the app segment, the same address-to-file delta as the pattern_cc sites.
         cc = edits(profile, 'pattern_cc')
         self.assertEqual(sorted(p['address'] for p in cc), sorted(CC_SITES))
@@ -147,22 +147,19 @@ class Grid(unittest.TestCase):
     def test_the_fader_and_mixer_paths_against_stock_doubles(self):
         with tempfile.TemporaryDirectory(prefix='pattern-notes-fader-') as folder:
             work = Path(folder)
-            stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (PLATFORM / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (work / 'stock.hpp').write_text(stock, encoding='utf-8')
-            for name in ('pattern_notes.cpp', 'pattern_notes.hpp', 'pattern_cc.hpp'):
-                text = (PLATFORM / name).read_text(encoding='utf-8')
-                (work / ('pattern_notes_impl.cpp' if name == 'pattern_notes.cpp' else name)).write_text(
-                    text, encoding='utf-8')
+            (work / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (work / 'pattern_notes_impl.cpp').write_text(
+                (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'), encoding='utf-8')
             binary = work / ('pattern_notes_fader.exe' if os.name == 'nt' else 'pattern_notes_fader')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                       '-I' + str(work), '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(ROOT / 'sdk/platform'), '-I' + str(PLATFORM),
+            command = [HOST_CXX, '-std=c++17', '-O2', '-Wall', '-Werror',
+                       '-I' + str(work), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/pattern_notes_fader.cpp'),
                        str(work / 'pattern_notes_impl.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
@@ -176,8 +173,8 @@ class Grid(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='pattern-notes-') as folder:
             binary = Path(folder) / ('pattern_notes.exe' if os.name == 'nt' else 'pattern_notes')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/pattern_notes.cpp'), '-o', str(binary)]
+            command = [HOST_CXX, '-std=c++17', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
+                       str(ROOT / 'tests/fixtures/pattern_notes.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)

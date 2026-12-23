@@ -37,7 +37,7 @@ def configure(profile):
 
 def companion_unit(platform, folder):
     """Extend the already composed SDK serializer, including other machines' sections."""
-    source = (platform / 'project_companion.cpp').read_text()
+    source = (platform / 'project/ProjectCompanion.cpp').read_text()
 
     def edit(before, after):
         nonlocal source
@@ -45,12 +45,14 @@ def companion_unit(platform, folder):
             raise ValueError(f'Unexpected project serializer on SDK 1.45 near {before!r}')
         source = source.replace(before, after)
 
-    edit('// The control service', 'int bar_edit_saved(void*,opxy::u8*,unsigned*,unsigned);\n'
-         'void bar_edit_loaded(void*,const opxy::u8*,unsigned,unsigned,unsigned);\n// The control service')
+    edit('extern "C" u32 sdk_project_kept(void* file) __asm__("sdk_project_kept");',
+         'int bar_edit_saved(void*,opxy::u8*,unsigned*,unsigned);\n'
+         'void bar_edit_loaded(void*,const opxy::u8*,unsigned,unsigned,unsigned);\n'
+         'extern "C" u32 sdk_project_kept(void* file) __asm__("sdk_project_kept");')
     edit('    void number(u32 v)', '    bool complete = true;\n    void number(u32 v)')
     edit('if (length_) file_write(text, length_, 1, file_);',
          'if (length_ && file_write(text,length_,1,file_)!=1) complete=false;')
-    edit('u32 write_companion(void* project,', '#include "bar_edit_write.inc"\n\n'
+    edit('u32 write_companion(void* project,', '#include "BarEditWrite.inc"\n\n'
          'u32 write_companion(BarSave& state, void* project,')
     edit('    const u32 whole = locks_budget();',
          '    state.complete = false;\n'
@@ -61,7 +63,7 @@ def companion_unit(platform, folder):
     edit("    // Track control's section goes here", "    write_bar_row(w,state);\n    // Track control's section goes here")
     edit('    file_close(file);\n    // A part an earlier save',
          '    state.complete=stock<int(File*)>(0x8fed00ae)(file)==0 && w.complete;\n    // A part an earlier save')
-    edit('// Other owners\' sections whose last value', '#include "bar_edit_read.inc"\n\n// Other owners\' sections whose last value')
+    edit('/// Other owners\' sections whose last value', '#include "BarEditRead.inc"\n\n/// Other owners\' sections whose last value')
     edit('    Parser p(file, kCompanionLimit);','    reset_track_reads();\n    Parser p(file, kCompanionLimit);')
     edit("        // Only the last sections object counts.", "        reset_track_reads();  // Only the last sections object counts.")
     anchor = '        bool machines_ok = true;\n        const bool members = p.object([&](const Text& name) {\n'

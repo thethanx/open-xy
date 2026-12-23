@@ -1,9 +1,9 @@
 // Host test of the real pattern_cc delete path: the queue guards, record shift,
 // count, freed record, scene remap, pending launch indices, and deleting the
 // last pattern (cleared, or refused while a note is still held by stock).
-#include "stock.hpp"
-#include "pattern_cc.hpp"
-#include "note_container.hpp"
+#include "Stock.hpp"
+#include "PatternCc.hpp"
+#include "NoteContainer.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

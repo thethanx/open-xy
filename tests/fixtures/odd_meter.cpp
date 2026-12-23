@@ -1,6 +1,6 @@
 // Host checks for the odd_meter note filter, position jump and scale rules.
-#include "odd_meter.hpp"
-#include "note_container.hpp"
+#include "OddMeter.hpp"
+#include "NoteContainer.hpp"
 #include <cstdio>
 using namespace opxy;
 using namespace opxy::platform;

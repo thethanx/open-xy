@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tooling import platform_files
 
 from test_sample_services import HOST_CXX
 
@@ -20,7 +21,7 @@ class BendLatch(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='bend-latch-') as folder:
             folder = Path(folder)
             # Stock's addresses reach the fixture's host doubles, as test_idle_cut maps them.
-            stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (PLATFORM / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)',
@@ -28,13 +29,13 @@ class BendLatch(unittest.TestCase):
             # word() reads the screen by plain address, so it maps through the same hook.
             stock = stock.replace('reinterpret_cast<const volatile u32*>(address)',
                                   'reinterpret_cast<const volatile u32*>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            # The unit is built from this folder, so it takes the mapped stock.hpp beside it.
-            (folder / 'bend_latch.cpp').write_text((PLATFORM / 'bend_latch.cpp').read_text(encoding='utf-8'))
+            (folder / 'Stock.hpp').write_text(stock)
+            # The unit is built from this folder, so it takes the mapped Stock.hpp beside it.
+            (folder / 'bend_latch.cpp').write_text((PLATFORM / platform_files.relative('BendLatch.cpp')).read_text(encoding='utf-8'))
             binary = folder / ('bend_latch.exe' if os.name == 'nt' else 'bend_latch')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-Wall', '-Werror', '-I' + str(folder),
-                       '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, '-std=c++17', '-Wall', '-Werror', '-I' + str(folder),
+                       '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/bend_latch_service.cpp'), str(folder / 'bend_latch.cpp'),
                        '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)

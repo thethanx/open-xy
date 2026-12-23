@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tooling import extensions, native
+from tooling import extensions, native, platform_files
 from tooling.extensions import extension_at
 from tooling.firmware import active_services, patch_active
 from tooling.pipeline import ROOT, config, document
@@ -73,7 +73,7 @@ class Profile(unittest.TestCase):
         profile = config()
         found = {p['address']: p for p in edits(profile)}
         self.assertEqual(sorted(found), sorted(SITES))
-        hooks = (PLATFORM / 'pattern_cc_hooks.s').read_text(encoding='utf-8')
+        hooks = (PLATFORM / platform_files.relative('pattern_cc_hooks.s')).read_text(encoding='utf-8')
         # Both sites are in stock code: the segment's address-to-file delta is the same for each.
         deltas = {int(p['address'], 16) - int(p['file_offset'], 16) for p in found.values()}
         self.assertEqual(len(deltas), 1)
@@ -90,9 +90,9 @@ class Profile(unittest.TestCase):
                 self.assertEqual(lines[-len(last):], last)
 
     def test_the_range_and_the_queue(self):
-        header = (PLATFORM / 'pattern_cc.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / platform_files.relative('PatternCc.hpp')).read_text(encoding='utf-8')
         self.assertIn('const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;', header)
-        source = (PLATFORM / 'pattern_cc.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / platform_files.relative('PatternCc.cpp')).read_text(encoding='utf-8')
         # The MIDI task only queues; the paste runs on the controller path.
         self.assertIn('if (!request_for(number, value, request)) return;', source)
         self.assertIn('if (!launch_enabled) return;', source)
@@ -131,22 +131,21 @@ class Range(unittest.TestCase):
     def test_delete_shifts_records_scenes_and_pending_launches(self):
         with tempfile.TemporaryDirectory(prefix='pattern-cc-delete-') as folder:
             work = Path(folder)
-            stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (PLATFORM / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (work / 'stock.hpp').write_text(stock, encoding='utf-8')
-            for name in ('pattern_cc.cpp', 'pattern_cc.hpp', 'note_container.hpp'):
-                (work / name).write_text((PLATFORM / name).read_text(encoding='utf-8'), encoding='utf-8')
+            (work / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (work / 'pattern_cc_impl.cpp').write_text(
+                (PLATFORM / platform_files.relative('PatternCc.cpp')).read_text(encoding='utf-8'), encoding='utf-8')
             binary = work / ('pattern_cc_delete.exe' if os.name == 'nt' else 'pattern_cc_delete')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                       '-I' + str(work), '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(ROOT / 'sdk/platform'), '-I' + str(PLATFORM),
+            command = [HOST_CXX, '-std=c++17', '-O2', '-Wall', '-Werror',
+                       '-I' + str(work), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/pattern_cc_delete.cpp'),
-                       str(work / 'pattern_cc.cpp'), '-o', str(binary)]
+                       str(work / 'pattern_cc_impl.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
@@ -158,8 +157,8 @@ class Range(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='pattern-cc-') as folder:
             binary = Path(folder) / ('pattern_cc.exe' if os.name == 'nt' else 'pattern_cc')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/pattern_cc.cpp'), '-o', str(binary)]
+            command = [HOST_CXX, '-std=c++17', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
+                       str(ROOT / 'tests/fixtures/pattern_cc.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
