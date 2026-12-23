@@ -508,19 +508,19 @@ int main() {
         require(!pn::hybrid_bend_cell(5, 0, up) && !pn::hybrid_bend_cell(7, 0, up) &&
                 !pn::hybrid_bend_cell(6, 2, up),
                 "a cell outside the pitch bend pads was taken");
-        require(pn::hybrid_arp_toggle_cell(5, 7) &&
-                !pn::hybrid_arp_toggle_cell(6, 7) &&
-                !pn::hybrid_arp_toggle_cell(5, 6),
+        require(pn::hybrid_arp_toggle_cell(0, 7) &&
+                !pn::hybrid_arp_toggle_cell(1, 7) &&
+                !pn::hybrid_arp_toggle_cell(0, 6),
                 "the hybrid arpeggiator toggle moved");
-        require(pn::hybrid_arp_hold_cell(6, 7) &&
-                !pn::hybrid_arp_hold_cell(5, 7) &&
-                !pn::hybrid_arp_hold_cell(6, 6),
+        require(pn::hybrid_arp_hold_cell(0, 6) &&
+                !pn::hybrid_arp_hold_cell(0, 7) &&
+                !pn::hybrid_arp_hold_cell(1, 6),
                 "the hybrid arpeggiator hold pad moved");
         struct ControlCell { u32 column, row_up; pn::ArpControl control; };
         const ControlCell controls[] = {
-            {5, 6, pn::kArpRateDown}, {6, 6, pn::kArpRateUp},
-            {6, 5, pn::kArpTypeUp}, {6, 4, pn::kArpTypeDown},
-            {6, 3, pn::kArpOctaveUp}, {6, 2, pn::kArpOctaveDown}
+            {1, 7, pn::kArpRateUp}, {1, 6, pn::kArpRateDown},
+            {2, 7, pn::kArpTypeUp}, {2, 6, pn::kArpTypeDown},
+            {3, 7, pn::kArpOctaveUp}, {3, 6, pn::kArpOctaveDown}
         };
         for (const ControlCell& cell : controls) {
             pn::ArpControl control = pn::kArpControlCount;
@@ -530,12 +530,66 @@ int main() {
         }
         {
             pn::ArpControl control = pn::kArpControlCount;
-            require(!pn::hybrid_arp_control_cell(5, 7, control) &&
-                    !pn::hybrid_arp_control_cell(7, 6, control) &&
-                    !pn::hybrid_arp_control_cell(6, 1, control) &&
-                    !pn::hybrid_arp_control_cell(6, 0, control),
+            require(!pn::hybrid_arp_control_cell(0, 7, control) &&
+                    !pn::hybrid_arp_control_cell(4, 6, control) &&
+                    !pn::hybrid_arp_control_cell(1, 5, control) &&
+                    !pn::hybrid_arp_control_cell(2, 0, control),
                     "a cell outside the hybrid arpeggiator step pads was taken");
         }
+        // Filter page: top row columns 0..6 are On/off, type left, type right,
+        // Frequency, Resonance, Envelope and Key; bottom row columns 0..6 are
+        // the horizontal fader. Column 7 (zero-based) belongs to column 8.
+        struct FilterCell { u32 column, row_up; pn::FilterControl control; };
+        const FilterCell filter_cells[] = {
+            {0, 7, pn::kFilterControlOnOff}, {1, 7, pn::kFilterControlTypeLeft},
+            {2, 7, pn::kFilterControlTypeRight}, {3, 7, pn::kFilterControlFrequency},
+            {4, 7, pn::kFilterControlResonance}, {5, 7, pn::kFilterControlEnvelope},
+            {6, 7, pn::kFilterControlKey}
+        };
+        bool seen_filter[7] = {};
+        for (const FilterCell& cell : filter_cells) {
+            pn::FilterControl control = pn::kFilterControlCount;
+            require(pn::hybrid_filter_cell(cell.column, cell.row_up, control) &&
+                        control == cell.control,
+                    "a filter control pad is in the wrong cell");
+            seen_filter[cell.column] = true;
+        }
+        for (u32 i = 0; i < 7; ++i) require(seen_filter[i], "a filter control pad is missing");
+        pn::FilterControl control = pn::kFilterControlCount;
+        require(!pn::hybrid_filter_cell(7, 7, control) && !pn::hybrid_filter_cell(0, 6, control),
+                "a cell outside the filter control row was taken");
+        u32 filter_index = 99;
+        require(pn::hybrid_filter_fader_cell(0, 6, filter_index) && filter_index == 0 &&
+                pn::hybrid_filter_fader_cell(6, 6, filter_index) && filter_index == 6 &&
+                !pn::hybrid_filter_fader_cell(7, 6, filter_index) &&
+                !pn::hybrid_filter_fader_cell(0, 7, filter_index),
+                "the filter horizontal fader cells are wrong");
+        require(pn::filter_control_param(pn::kFilterControlFrequency) == 16 &&
+                pn::filter_control_param(pn::kFilterControlResonance) == 17 &&
+                pn::filter_control_param(pn::kFilterControlEnvelope) == 18 &&
+                pn::filter_control_param(pn::kFilterControlKey) == 19 &&
+                pn::filter_control_param(pn::kFilterControlOnOff) == 0xffffffffu,
+                "a filter target names the wrong track parameter");
+        require(pn::filter_type_step(10, 1) == 16 &&
+                pn::filter_type_step(16, 1) == 9 &&
+                pn::filter_type_step(18, 1) == 10 &&
+                pn::filter_type_step(10, -1) == 18 &&
+                pn::filter_type_step(77, 1) == 10 &&
+                pn::filter_type_step(77, -1) == 18,
+                "filter type stepping is wrong");
+        require(pn::filter_fader_level_word(0) == 0 &&
+                pn::filter_fader_level_word(6) == 0x7fffffff &&
+                pn::filter_fader_row(0) == 0 &&
+                pn::filter_fader_row(0x7fffffff) == 6 &&
+                pn::filter_fader_row(pn::filter_fader_level_word(4)) == 4,
+                "filter fader levels are wrong");
+        require(pn::keys_corner_step(pn::kKeysCornerBars, 1) == pn::kKeysCornerArp &&
+                pn::keys_corner_step(pn::kKeysCornerArp, 1) == pn::kKeysCornerFilter &&
+                pn::keys_corner_step(pn::kKeysCornerFilter, 1) == pn::kKeysCornerBars &&
+                pn::keys_corner_step(pn::kKeysCornerBars, -1) == pn::kKeysCornerFilter &&
+                pn::keys_corner_step(pn::kKeysCornerFilter, -1) == pn::kKeysCornerArp &&
+                pn::keys_corner_step(pn::kKeysCornerArp, -1) == pn::kKeysCornerBars,
+                "top-corner page stepping is wrong");
         require(pn::hybrid_clear_notes_cell(4, 7) &&
                 pn::hybrid_clear_params_cell(4, 6) &&
                 !pn::hybrid_clear_notes_cell(4, 6) &&

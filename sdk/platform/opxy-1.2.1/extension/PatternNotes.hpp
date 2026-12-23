@@ -37,18 +37,20 @@
 // (active) track across tracks 1 to 16 and maps an isomorphic grid, with
 // per-track octave; on a drum track the 6x4 sample box plays the 24 drum
 // samples, the top-left holds the active pattern's 2x4 bars and the red Clear
-// notes and Clear parameters pads, column 6/7 hold the arpeggiator controls
-// and the red mute modifier at the bottom (hold it and tap a drum pad to mute
-// or restore that pad's saved level), and column 8 shows the active column 8
-// view: pattern launch by default, then velocity, track volume and the FX I/II
-// sends chosen with Left/Right arrows, Send 1/Send 2/Mixer taps, or a held
-// Send/Mixer preview. In column 8 pattern views the Shift pad gates the next-
-// pattern create pad. On an instrument track Keys mode starts
-// in the saved default layout (keys page or expanded view); pressing Keys again
-// toggles the keys page layout: a 6x6 isomorphic grid, the active pattern's 2x4
-// bars and red Clear pads at the top-left, pitch bend pads in column 7 with the
-// arpeggiator controls above them, and the same column 8 views. Expanded view shows only the 8x8
-// isomorphic grid, and expanded view and loopview ignore Left/Right. User
+// notes and Clear parameters pads, and the red mute modifier is at the bottom
+// of column 7 (hold it and tap a drum pad to mute or restore that pad's saved
+// level); the top corner switches with Left/Right between the bar controls
+// (default), the 2x4 arpeggiator controls and the filter page (7 selectors in
+// row 1 and a 7-pad horizontal fader in row 2 for the selected target), while
+// column 8 shows the active column 8 view: pattern launch by default, then
+// velocity, track volume and the FX I/II sends chosen with Shift+Left/Right,
+// Send 1/Send 2/Mixer taps, or a held Send/Mixer preview. In column 8 pattern
+// views the Shift pad gates the next-pattern create pad. On an instrument track
+// Keys mode starts in the saved default layout (keys page or expanded view);
+// pressing Keys again toggles the keys page layout: a 6x6 isomorphic grid,
+// the same top-corner pages at the top-left, pitch bend pads in column 7 and
+// the same column 8 views. Expanded view shows only the 8x8 isomorphic grid,
+// and expanded view and loopview ignore Left/Right. User
 // (CC 98) selects settings: root, scale, Brain, custom scale, launch
 // quantization, new pattern length, scene launch quantization, scene order and
 // default Keys layout (keys page or expanded view). A mute affects the whole
@@ -156,6 +158,10 @@ inline bool pattern_length_bar(u32 number, u32& bars) {
 }
 const u32 kTrackBanks = 2, kTracksPerBank = 8;
 
+using opxy::pattern_notes::kKeysCornerBars;
+using opxy::pattern_notes::kKeysCornerArp;
+using opxy::pattern_notes::kKeysCornerFilter;
+using opxy::pattern_notes::kKeysCornerNone;
 using opxy::pattern_notes::kModePatterns;
 using opxy::pattern_notes::kModeKeys;
 using opxy::pattern_notes::kModeScenes;
@@ -202,6 +208,8 @@ using opxy::pattern_notes::kLoopviewRoleResonance;
 using opxy::pattern_notes::kLoopviewRoleFilterOn;
 using opxy::pattern_notes::kLoopviewRoleFilterChoice;
 using opxy::pattern_notes::kLoopviewRoleLoopMute;
+using opxy::pattern_notes::kLoopviewRoleFilterEnvelope;
+using opxy::pattern_notes::kLoopviewRoleFilterKey;
 using opxy::pattern_notes::kLoopviewMark;
 using opxy::pattern_notes::kSceneUiScenes;
 const u32 kModes = 5;
@@ -401,13 +409,13 @@ inline bool drum_cell(u32 column, u32 row_up, u32& note) {
 // The punch-in FX track (track 9, 0-based, MIDI 53 to 76).
 const u32 kPunchInTrack = 9, kPunchFirstNote = 53;
 // Keys page layout on an instrument track: a 6x6 isomorphic grid at the
-// bottom-left, the active pattern's bars 1 to 8 in a 2x4 box at the top-left
-// (columns 0 to 3, row_up 7 for bars 1 to 4 and row_up 6 for bars 5 to 8), the
-// red Clear notes and Clear parameters pads in column 4 (row_up 7 and 6), pitch
-// bend pads in column 6 (row_up 0 down, row_up 1 up), the arpeggiator toggle in
-// column 5 row_up 7, the hold pad in column 6 row_up 7, the rate down and up
-// pads at row_up 6 (columns 5 and 6), the type pads in column 6 rows 5 and 4
-// and the octave up and down pads in column 6 rows 3 and 2 (0-based columns).
+// bottom-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), and a
+// top-corner page in row_up 6..7 columns 0..6. Left/Right arrows step the page:
+// Bars (default; bars 2x4 in columns 0..3 plus red Clear notes/parameters in
+// column 4), Arp (2x4 grid: column 0 on/off and hold, column 1 rate up/down,
+// column 2 type up/down, column 3 range up/down), and Filter (top row columns
+// 0..6: On/off, type left, type right, Frequency, Resonance, Envelope, Key;
+// bottom row columns 0..6: horizontal fader for the selected target).
 const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
 inline bool hybrid_grid_cell(u32 column, u32 row_up) {
     return column < kHybridGridColumns && row_up < kHybridGridRows;
@@ -419,32 +427,99 @@ inline bool hybrid_bend_cell(u32 column, u32 row_up, bool& up) {
     if (row_up == kHybridBendDownRow) { up = false; return true; }
     return false;
 }
-const u32 kHybridArpColumn = 5, kHybridArpToggleRow = 7;
-inline bool hybrid_arp_toggle_cell(u32 column, u32 row_up) {
-    return column == kHybridArpColumn && row_up == kHybridArpToggleRow;
+// Keys top-corner pages. Left/Right step forward/back and wrap.
+inline u32 keys_corner_step(u32 current, i32 direction) {
+    if (current > kKeysCornerFilter) current = kKeysCornerBars;
+    if (direction > 0) return (current + 1u) % 3u;
+    if (direction < 0) return current ? current - 1u : 2u;
+    return current;
 }
-const u32 kHybridArpHoldColumn = 6, kHybridArpHoldRow = 7;
+// Arp page 2x4 grid: column 0 is on/off (row 7) and hold (row 6); columns 1 to
+// 3 are up (row 7) and down (row 6) pairs for rate, type and range.
+const u32 kHybridArpToggleColumn = 0, kHybridArpToggleRow = 7;
+inline bool hybrid_arp_toggle_cell(u32 column, u32 row_up) {
+    return column == kHybridArpToggleColumn && row_up == kHybridArpToggleRow;
+}
+const u32 kHybridArpHoldColumn = 0, kHybridArpHoldRow = 6;
 inline bool hybrid_arp_hold_cell(u32 column, u32 row_up) {
     return column == kHybridArpHoldColumn && row_up == kHybridArpHoldRow;
 }
-// Arpeggiator step controls (0-based columns): rate down (column 5, row_up 6),
-// rate up (column 6, row_up 6), type up and down (column 6, row_up 5/4),
-// octave up and down (column 6, row_up 3/2).
 enum ArpControl {
     kArpRateDown = 0, kArpRateUp, kArpTypeUp, kArpTypeDown,
     kArpOctaveUp, kArpOctaveDown, kArpControlCount
 };
 inline bool hybrid_arp_control_cell(u32 column, u32 row_up, ArpControl& control) {
-    if (column == 5 && row_up == 6) { control = kArpRateDown; return true; }
-    if (column != 6) return false;
-    switch (row_up) {
-        case 6: control = kArpRateUp; return true;
-        case 5: control = kArpTypeUp; return true;
-        case 4: control = kArpTypeDown; return true;
-        case 3: control = kArpOctaveUp; return true;
-        case 2: control = kArpOctaveDown; return true;
-        default: return false;
+    if (column == 1 && (row_up == 7 || row_up == 6)) {
+        control = row_up == 7 ? kArpRateUp : kArpRateDown; return true;
     }
+    if (column == 2 && (row_up == 7 || row_up == 6)) {
+        control = row_up == 7 ? kArpTypeUp : kArpTypeDown; return true;
+    }
+    if (column == 3 && (row_up == 7 || row_up == 6)) {
+        control = row_up == 7 ? kArpOctaveUp : kArpOctaveDown; return true;
+    }
+    return false;
+}
+// Filter page: row 7 columns 0..6 are On/off, type left, type right and the
+// Frequency, Resonance, Envelope and Key fader targets; row 6 columns 0..6 are
+// the seven pads of the horizontal fader for the selected target.
+enum FilterControl {
+    kFilterControlOnOff = 0, kFilterControlTypeLeft, kFilterControlTypeRight,
+    kFilterControlFrequency, kFilterControlResonance, kFilterControlEnvelope,
+    kFilterControlKey, kFilterControlCount
+};
+inline bool hybrid_filter_cell(u32 column, u32 row_up, FilterControl& control) {
+    if (row_up != 7 || column >= 7) return false;
+    control = static_cast<FilterControl>(column);
+    return true;
+}
+inline bool hybrid_filter_fader_cell(u32 column, u32 row_up, u32& index) {
+    if (row_up != 6 || column >= 7) return false;
+    index = column;
+    return true;
+}
+const u32 kFilterCutoffParam = 16, kFilterResonanceParam = 17,
+          kFilterEnvelopeParam = 18, kFilterKeyParam = 19;
+inline u32 filter_control_param(FilterControl control) {
+    if (control == kFilterControlFrequency) return kFilterCutoffParam;
+    if (control == kFilterControlResonance) return kFilterResonanceParam;
+    if (control == kFilterControlEnvelope) return kFilterEnvelopeParam;
+    if (control == kFilterControlKey) return kFilterKeyParam;
+    return 0xffffffffu;
+}
+const u32 kFilterTypeChoices = 5, kFilterFaderLevels = 7;
+inline u32 filter_type_id(u32 choice) {
+    static const u8 types[kFilterTypeChoices] = {10, 16, 9, 17, 18};
+    return choice < kFilterTypeChoices ? types[choice] : 0xffffffffu;
+}
+inline u32 filter_type_step(u32 current, i32 direction) {
+    u32 index = kFilterTypeChoices;
+    for (u32 i = 0; i < kFilterTypeChoices; ++i)
+        if (filter_type_id(i) == current) { index = i; break; }
+    if (index >= kFilterTypeChoices) return direction > 0 ? filter_type_id(0)
+                                                          : filter_type_id(kFilterTypeChoices - 1u);
+    if (direction > 0) return filter_type_id((index + 1u) % kFilterTypeChoices);
+    if (direction < 0) return filter_type_id(index ? index - 1u : kFilterTypeChoices - 1u);
+    return current;
+}
+// Seven linear Q31 steps from 0 (left, off) to 0x7fffffff (right, maximum).
+inline i32 filter_fader_level_word(u32 column) {
+    static const i32 words[kFilterFaderLevels] = {
+        0x00000000, 0x15555555, 0x2aaaaaaa, 0x40000000,
+        0x55555555, 0x6aaaaaaa, 0x7fffffff
+    };
+    return words[column < kFilterFaderLevels ? column : kFilterFaderLevels - 1u];
+}
+inline u32 filter_fader_row(i32 value) {
+    const u32 word = value < 0 ? 0u : static_cast<u32>(value);
+    const u32 target = word > 0x7fffffffu ? 0x7fffffffu : word;
+    u32 best = 0, best_delta = 0xffffffffu;
+    for (u32 column = 0; column < kFilterFaderLevels; ++column) {
+        const u32 level = static_cast<u32>(filter_fader_level_word(column));
+        const u32 delta = level > target ? level - target : target - level;
+        if (delta < best_delta) { best = column; best_delta = delta; }
+    }
+    return best;
 }
 // Top-left 2x4 pattern bars: top row (row_up 7) bars 1 to 4, second row
 // (row_up 6) bars 5 to 8.
@@ -628,8 +703,7 @@ inline bool loopview_filter_choice_cell(u32 column, u32 row_up, u32& choice) {
 // Stock filter type IDs in selector order: SVF, ladder, z lowpass, z hipass,
 // dynamic.
 inline u32 loopview_filter_type(u32 choice) {
-    static const u8 types[kLoopviewFilterChoices] = {10, 16, 9, 17, 18};
-    return choice < kLoopviewFilterChoices ? types[choice] : 0xffffffffu;
+    return filter_type_id(choice);
 }
 inline bool loopview_loop_cell(u32 column, u32 row_up, u32& loop) {
     if (row_up != 0 || column >= kLoopviewLoopButtons) return false;
@@ -664,6 +738,7 @@ void set_track_bank(u32 value);
 u32 mode();
 void set_mode(u32 value);
 u32 keys_loopview();
+u32 keys_corner();
 u32 keys_column8();
 u32 keys_column8_fader();
 u32 pattern_create_shift();

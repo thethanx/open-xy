@@ -39,6 +39,7 @@ void sdk_pattern_notes_set_track_bank(opxy::u32 value)
 opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32 value) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_keys_loopview() __asm__("sdk_pattern_notes_keys_loopview");
+opxy::u32 sdk_pattern_notes_keys_corner() __asm__("sdk_pattern_notes_keys_corner");
 opxy::u32 sdk_pattern_notes_keys_column8() __asm__("sdk_pattern_notes_keys_column8");
 opxy::u32 sdk_pattern_notes_keys_column8_fader()
     __asm__("sdk_pattern_notes_keys_column8_fader");
@@ -85,6 +86,7 @@ void release_held_notes();
 void set_selected_track(u32 value);
 void sync_keys_track();
 namespace {
+void set_stored_parameter(u32 track, u32 index, i32 value);
 // Written by the MIDI task on a button press and by the extension at connect;
 // one byte each, so a read never sees a half-written value.
 volatile u8 current_page;
@@ -99,6 +101,11 @@ volatile u8 keys_page_layout;
 // Keys column 8 view in drum/keys page Keys mode (kKeysColumn8*). Reset when
 // the layout or selected track changes and when Keys mode is left.
 volatile u8 keys_column8_page;
+// Keys top-corner page in drum/keys page Keys mode (kKeysCorner*). Left and
+// Right arrows step it; it resets to the bars page on mode, track or layout
+// changes. keys_filter_target is 0..3 for Frequency, Resonance, Envelope, Key.
+volatile u8 keys_corner_page;
+volatile u8 keys_filter_target;
 // Velocity column 8 view row 0 to 7 for notes sent to the Launchpad Keys
 // track in Keys mode. Defaults to row 7 (velocity 127).
 volatile u8 keys_velocity_level = kKeysVelocityDefaultRow;
@@ -502,6 +509,8 @@ void clear_pattern_controls() {
     pattern_delete_mode = 0;
     keys_page_layout = 0;
     keys_column8_page = kKeysColumn8Patterns1;
+    keys_corner_page = kKeysCornerBars;
+    keys_filter_target = 0;
     keys_bend_up = 0;
     keys_bend_down = 0;
     drum_mute_held = 0;
@@ -1038,23 +1047,71 @@ void release_clear_hold(u8 pad) {
     if (clear_hold_pad != pad || clear_hold_armed) return;
     clear_clear_hold();
 }
+void toggle_filter_on() {
+    const u32 type = stock<u32(u32)>(kFilterTypeGet)(current_track);
+    const u32 on = stock<u32(u32)>(kFilterOnGet)(current_track) ? 0u : 1u;
+    stock<void(u32, u32)>(kFilterOnSet)(current_track, on);
+    stock<void(u32, u32, u32)>(kFilterPublish)(current_track, type, on);
+}
+void set_filter_type(u32 type) {
+    if (type > 18u) return;
+    const u32 on = stock<u32(u32)>(kFilterOnGet)(current_track) ? 1u : 0u;
+    stock<void(u32, u32)>(kFilterTypeSet)(current_track, type);
+    stock<void(u32, u32, u32)>(kFilterPublish)(current_track, type, on);
+}
+void step_filter_type(i32 direction) {
+    set_filter_type(filter_type_step(
+        stock<u32(u32)>(kFilterTypeGet)(current_track), direction));
+}
+u32 keys_corner_page_current() {
+    return keys_corner_page <= kKeysCornerFilter ? keys_corner_page : kKeysCornerBars;
+}
 bool handle_hybrid_controls(u32 column, u32 row_up) {
-    if (hybrid_arp_toggle_cell(column, row_up)) {
-        toggle_hybrid_arp();
-        return true;
+    const u32 page = keys_corner_page_current();
+    if (page == kKeysCornerArp) {
+        if (hybrid_arp_toggle_cell(column, row_up)) {
+            toggle_hybrid_arp();
+            return true;
+        }
+        if (hybrid_arp_hold_cell(column, row_up)) {
+            toggle_hybrid_arp_hold();
+            return true;
+        }
+        ArpControl control = kArpRateDown;
+        if (hybrid_arp_control_cell(column, row_up, control)) {
+            const bool up = control == kArpRateUp || control == kArpTypeUp ||
+                            control == kArpOctaveUp;
+            const u32 slot = (control == kArpRateDown || control == kArpRateUp) ? 0u
+                           : (control == kArpTypeUp || control == kArpTypeDown) ? 1u : 2u;
+            step_hybrid_arp_option(slot, up);
+            return true;
+        }
+        return false;
     }
-    if (hybrid_arp_hold_cell(column, row_up)) {
-        toggle_hybrid_arp_hold();
-        return true;
-    }
-    ArpControl control = kArpRateDown;
-    if (hybrid_arp_control_cell(column, row_up, control)) {
-        const bool up = control == kArpRateUp || control == kArpTypeUp ||
-                        control == kArpOctaveUp;
-        const u32 slot = (control == kArpRateDown || control == kArpRateUp) ? 0u
-                       : (control == kArpTypeUp || control == kArpTypeDown) ? 1u : 2u;
-        step_hybrid_arp_option(slot, up);
-        return true;
+    if (page == kKeysCornerFilter) {
+        FilterControl control = kFilterControlOnOff;
+        if (hybrid_filter_cell(column, row_up, control)) {
+            if (control == kFilterControlOnOff) {
+                toggle_filter_on();
+                return true;
+            }
+            if (control == kFilterControlTypeLeft || control == kFilterControlTypeRight) {
+                step_filter_type(control == kFilterControlTypeRight ? 1 : -1);
+                return true;
+            }
+            keys_filter_target = static_cast<u8>(control - kFilterControlFrequency);
+            return true;
+        }
+        u32 index = 0;
+        if (hybrid_filter_fader_cell(column, row_up, index)) {
+            const u32 param = filter_control_param(
+                static_cast<FilterControl>(kFilterControlFrequency + keys_filter_target));
+            u32 project;
+            if (param <= 19u && loaded_project(project))
+                set_stored_parameter(current_track, param, filter_fader_level_word(index));
+            return true;
+        }
+        return false;
     }
     if (hybrid_clear_notes_cell(column, row_up)) {
         start_clear_hold(pad_index(column, row_up), 1);
@@ -1267,19 +1324,12 @@ void loopview_press(u32 column, u32 row_up) {
         return;
     }
     if (loopview_filter_on_cell(column, row_up)) {
-        const u32 type = stock<u32(u32)>(kFilterTypeGet)(current_track);
-        const u32 on = stock<u32(u32)>(kFilterOnGet)(current_track) ? 0u : 1u;
-        stock<void(u32, u32)>(kFilterOnSet)(current_track, on);
-        stock<void(u32, u32, u32)>(kFilterPublish)(current_track, type, on);
+        toggle_filter_on();
         return;
     }
     u32 choice = 0;
     if (loopview_filter_choice_cell(column, row_up, choice)) {
-        const u32 type = loopview_filter_type(choice);
-        if (type > 18u) return;
-        const u32 on = stock<u32(u32)>(kFilterOnGet)(current_track) ? 1u : 0u;
-        stock<void(u32, u32)>(kFilterTypeSet)(current_track, type);
-        stock<void(u32, u32, u32)>(kFilterPublish)(current_track, type, on);
+        set_filter_type(loopview_filter_type(choice));
         return;
     }
     u32 loop = 0;
@@ -2117,6 +2167,10 @@ void tick(u32 now_us) {
 }
 #endif
 
+u32 keys_corner() {
+    if (!keys_column8_active()) return kKeysCornerNone;
+    return keys_corner_page_current();
+}
 u32 keys_column8() {
     if (!keys_column8_active()) return kKeysColumn8None;
     if (keys_fader_temp()) return keys_column8_view_for_mode(fader_hold.mode);
@@ -2579,6 +2633,8 @@ void set_selected_track(u32 value) {
         release_held_notes();
         clear_pad_holds();
         keys_column8_page = kKeysColumn8Patterns1;
+        keys_corner_page = kKeysCornerBars;
+        keys_filter_target = 0;
     }
     current_track = static_cast<u8>(value);
 }
@@ -2683,10 +2739,71 @@ void prepare_key_frame(KeyFrame& frame) {
             volume_muted(drum_note_level(frame.track, kDrumFirstNote + i)))
             frame.muted_mask |= 1u << i;
 }
-// Pattern bar, Clear and arpeggiator controls shared by hybrid instrument Keys
-// mode and the drum page: top-left 2x4 bars, column 5 rows 1 and 2 Clear pads,
-// arpeggiator toggle/hold/rate/type/octave pads in columns 6 and 7.
+u32 filter_target_role(u32 target) {
+    if (target == 0u) return kLoopviewRoleCutoff;
+    if (target == 1u) return kLoopviewRoleResonance;
+    if (target == 2u) return kLoopviewRoleFilterEnvelope;
+    return kLoopviewRoleFilterKey;
+}
+// Pattern bar, Clear, arpeggiator and filter controls shared by hybrid
+// instrument Keys mode and the drum page's top-corner pages.
 bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state) {
+    const u32 page = keys_corner_page_current();
+    if (page == kKeysCornerArp) {
+        if (hybrid_arp_toggle_cell(column, row_up)) {
+            state = 1u | kLedArpToggle;
+            if (arp_on(frame.track)) state |= 2u;
+            return true;
+        }
+        if (hybrid_arp_hold_cell(column, row_up)) {
+            state = 1u | kLedArpToggle;
+            if (arp_on(frame.track) && arp_hold_on(frame.track)) state |= 2u;
+            return true;
+        }
+        ArpControl control = kArpRateDown;
+        if (hybrid_arp_control_cell(column, row_up, control)) {
+            state = 1u | kLedArpOption;
+            if (arp_on(frame.track)) state |= 2u;
+            return true;
+        }
+        return false;
+    }
+    if (page == kKeysCornerFilter) {
+        const u32 on = stock<u32(u32)>(kFilterOnGet)(frame.track) ? 1u : 0u;
+        FilterControl control = kFilterControlOnOff;
+        if (hybrid_filter_cell(column, row_up, control)) {
+            if (control == kFilterControlOnOff) {
+                state = 1u | kLedLoopview |
+                        (kLoopviewRoleFilterOn << kLoopviewRoleShift) |
+                        (on ? kLoopviewMark : 0u);
+                return true;
+            }
+            if (control == kFilterControlTypeLeft || control == kFilterControlTypeRight) {
+                state = 1u | kLedLoopview |
+                        (kLoopviewRoleFilterChoice << kLoopviewRoleShift) |
+                        (on ? kLoopviewMark : 0u);
+                return true;
+            }
+            const u32 target = static_cast<u32>(control - kFilterControlFrequency);
+            state = 1u | kLedLoopview |
+                    (filter_target_role(target) << kLoopviewRoleShift) |
+                    (target == keys_filter_target ? kLoopviewMark : 0u);
+            return true;
+        }
+        u32 index = 0;
+        if (hybrid_filter_fader_cell(column, row_up, index)) {
+            const u32 target = keys_filter_target <= 3u ? keys_filter_target : 0u;
+            const u32 param = filter_control_param(
+                static_cast<FilterControl>(kFilterControlFrequency + target));
+            const u32 level = filter_fader_row(track_parameter(frame.track, param));
+            if (index > level) { state = 0; return true; }
+            state = 1u | kLedLoopview |
+                    (filter_target_role(target) << kLoopviewRoleShift) |
+                    (index == level ? kLoopviewMark : 0u);
+            return true;
+        }
+        return false;
+    }
     u32 bar = 0;
     if (hybrid_bar_cell(column, row_up, bar)) {
         const u32 active = track_pattern_value(frame.track);
@@ -2707,22 +2824,6 @@ bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state
         state = 1u | kLedClear;
         if (clear_hold_pad == pad_index(column, row_up) && clear_hold_armed)
             state |= 4u;
-        return true;
-    }
-    if (hybrid_arp_toggle_cell(column, row_up)) {
-        state = 1u | kLedArpToggle;
-        if (arp_on(frame.track)) state |= 2u;
-        return true;
-    }
-    if (hybrid_arp_hold_cell(column, row_up)) {
-        state = 1u | kLedArpToggle;
-        if (arp_on(frame.track) && arp_hold_on(frame.track)) state |= 2u;
-        return true;
-    }
-    ArpControl control = kArpRateDown;
-    if (hybrid_arp_control_cell(column, row_up, control)) {
-        state = 1u | kLedArpOption;
-        if (arp_on(frame.track)) state |= 2u;
         return true;
     }
     return false;
@@ -3121,14 +3222,22 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                             end_fader_modes();
                             keys_page_layout = keys_page_layout ? 0 : 1;
                             keys_column8_page = kKeysColumn8Patterns1;
+                            keys_corner_page = kKeysCornerBars;
+                            keys_filter_target = 0;
                             clear_clear_hold();
                             release_held_notes();
                             keys_bend_up = 0;
                             keys_bend_down = 0;
                         }
                     } else if (number == kArrowLeft || number == kArrowRight) {
-                        if (keys_column8_active())
-                            keys_column8_cycle(number == kArrowRight ? 1 : -1);
+                        const opxy::i32 direction = number == kArrowRight ? 1 : -1;
+                        if (shift_pad_held) {
+                            if (keys_column8_active()) keys_column8_cycle(direction);
+                        } else if (keys_column8_active()) {
+                            keys_corner_page = static_cast<opxy::u8>(
+                                keys_corner_step(keys_corner_page, direction));
+                            clear_clear_hold();
+                        }
                     } else if (number == kArrowUp || number == kArrowDown) {
                         if (current_track < kKeysTracks)
                             key_octaves[current_track] = static_cast<opxy::i8>(
@@ -3189,6 +3298,7 @@ opxy::u32 sdk_pattern_notes_mode() { return opxy::platform::pattern_notes::mode(
 void sdk_pattern_notes_set_mode(opxy::u32 value) { opxy::platform::pattern_notes::set_mode(value); }
 opxy::u32 sdk_pattern_notes_keys_loopview() { return opxy::platform::pattern_notes::keys_loopview(); }
 opxy::u32 sdk_pattern_notes_keys_column8() { return opxy::platform::pattern_notes::keys_column8(); }
+opxy::u32 sdk_pattern_notes_keys_corner() { return opxy::platform::pattern_notes::keys_corner(); }
 opxy::u32 sdk_pattern_notes_pattern_create_shift() {
     return opxy::platform::pattern_notes::pattern_create_shift();
 }

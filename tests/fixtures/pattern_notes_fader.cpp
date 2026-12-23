@@ -102,6 +102,7 @@ opxy::u32 sdk_pattern_notes_pattern_length_hold()
 opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
 void sdk_pattern_notes_set_mode(opxy::u32) __asm__("sdk_pattern_notes_set_mode");
 opxy::u32 sdk_pattern_notes_keys_loopview() __asm__("sdk_pattern_notes_keys_loopview");
+opxy::u32 sdk_pattern_notes_keys_corner() __asm__("sdk_pattern_notes_keys_corner");
 opxy::u32 sdk_pattern_notes_keys_column8() __asm__("sdk_pattern_notes_keys_column8");
 opxy::u32 sdk_pattern_notes_keys_column8_fader()
     __asm__("sdk_pattern_notes_keys_column8_fader");
@@ -266,6 +267,11 @@ void cc(u8 number, u8 value) {
     sdk_pattern_notes_control_change_hook(record);
 }
 void tap_cc(u8 number) { cc(number, 127); cc(number, 0); }
+void tap_arrow_shifted(u8 number) {
+    cc(pn::kPatternShiftPadCc, 127);
+    tap_cc(number);
+    cc(pn::kPatternShiftPadCc, 0);
+}
 u32 pad(u8 note) {
     u8 record[0x14] = {};
     record[0] = 0x90;
@@ -1074,10 +1080,9 @@ int main() {
             (1u | opxy::pattern_notes::kLedClear));
     require(sdk_pattern_notes_key_state(4, 6) ==
             (1u | opxy::pattern_notes::kLedClear));
-    require(sdk_pattern_notes_key_state(5, 7) ==
-            (1u | opxy::pattern_notes::kLedArpToggle));
-    require(sdk_pattern_notes_key_state(6, 7) ==
-            (1u | opxy::pattern_notes::kLedArpToggle));
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    require(sdk_pattern_notes_key_state(5, 7) == 0);
+    require(sdk_pattern_notes_key_state(6, 7) == 0);
     notes::Container* pattern =
         reinterpret_cast<notes::Container*>(project_bytes + 0xd7c + 0x457c);
     // Drum pad note 53 is pad 11; set its saved level to 5 dB.
@@ -1141,13 +1146,32 @@ int main() {
     require(pattern_cc::length_calls == 3 && pattern_cc::last_length_bars == 5);
     require(pad(74) == 0 && last_on_velocity == 0);  // col 3, row 2: bar 8
     require(pattern_cc::length_calls == 4 && pattern_cc::last_length_bars == 8);
-    require(pad(86) == 0 && last_on_velocity == 0);  // col 6, row 1: arp toggle on
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerArp);
+    require(pad(81) == 0 && last_on_velocity == 0);  // col 0, row 1: arp toggle on
     require(arp_on_flags[0] == 1 && arp_type_sets == 1 && last_arp_type == 2);
-    require(pad(76) == 0 && last_on_velocity == 0);  // rate down
+    require(pad(72) == 0 && last_on_velocity == 0);  // col 1, row 2: rate down
     require(last_arp_slot == 0 &&
             last_arp_param == pn::arp_option_word(1, pn::kArpSpeedChoices));
-    require(pad(86) == 0 && last_on_velocity == 0);  // arp toggle off
+    require(pad(81) == 0 && last_on_velocity == 0);  // arp toggle off
     require(arp_on_flags[0] == 0);
+    // The Filter page works on the drum page too: on/off, type right and the
+    // cutoff fader write the active drum track's stock state.
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerFilter);
+    filter_ons[0] = 0;
+    filter_types[0] = 10;
+    filter_on_sets = filter_type_sets = stored_sets = 0;
+    require(pad(81) == 0 && last_on_velocity == 0);  // col 0 row 1: on/off
+    require(filter_on_sets == 1 && filter_ons[0] == 1);
+    require(pad(83) == 0 && last_on_velocity == 0);  // col 2 row 1: type right
+    require(filter_type_sets == 1 && last_filter_type == 16);
+    require(pad(74) == 0 && last_on_velocity == 0);  // col 3 row 6: fader step 3
+    require(stored_sets == 1 && last_stored_index == pn::kFilterCutoffParam &&
+            stored_word[0][pn::kFilterCutoffParam] ==
+                pn::filter_fader_level_word(3));
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerFilter);
 
     // Stuck-note guard: a Launchpad Keys note keeps its mapped pitch through
     // stock's Brain map (start and per-tick remap) so its release matches;
@@ -1188,10 +1212,9 @@ int main() {
     }
 
     // Keys page layout on an instrument track: pressing Keys again in Keys
-    // mode shrinks the isomorphic grid to 6x6, puts the active pattern's bars
-    // 1 to 8 in a 2x4 box at the top-left, red Clear notes/Clear parameters
-    // pads in column 5, arpeggiator controls in columns 6 and 7 and pitch bend
-    // pads in column 7 rows 1 and 2.
+    // mode shrinks the isomorphic grid to 6x6 and puts the top-corner bar,
+    // arpeggiator and filter pages in rows 1 and 2, with pitch bend pads in
+    // column 7 rows 1 and 2.
     reset_memory();
     std::memset(fake_player_vtable, 0, sizeof fake_player_vtable);
     {
@@ -1255,26 +1278,29 @@ int main() {
     require(pattern_cc::length_calls == 5 && pattern_cc::last_length_bars == 5);
     require(pad(74) == 0 && last_on_velocity == 0);  // col 3 row 2: bar 8
     require(pattern_cc::length_calls == 6 && pattern_cc::last_length_bars == 8);
-    // Arpeggiator: toggle in column 6 row 1, hold in column 7 row 1, rate down
-    // and up in row 2 (columns 6 and 7), type pads in column 7 rows 3 and 4,
-    // octave up and down in column 7 rows 5 and 6.
-    require(sdk_pattern_notes_key_state(5, 7) ==
+    // The default top-corner page is the bar controls. Right turns the corner
+    // into the 2x4 arpeggiator page: column 0 is toggle and hold, columns 1 to
+    // 3 are up/down pairs for rate, type and range.
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerArp);
+    require(sdk_pattern_notes_key_state(0, 7) ==
             (1u | opxy::pattern_notes::kLedArpToggle));
-    require(sdk_pattern_notes_key_state(6, 7) ==
+    require(sdk_pattern_notes_key_state(0, 6) ==
             (1u | opxy::pattern_notes::kLedArpToggle));
-    require(sdk_pattern_notes_key_state(5, 6) ==
+    require(sdk_pattern_notes_key_state(1, 6) ==
             (1u | opxy::pattern_notes::kLedArpOption));
-    require(sdk_pattern_notes_key_state(6, 6) ==
+    require(sdk_pattern_notes_key_state(1, 7) ==
             (1u | opxy::pattern_notes::kLedArpOption));
-    require(sdk_pattern_notes_key_state(6, 5) ==
+    require(sdk_pattern_notes_key_state(2, 6) ==
             (1u | opxy::pattern_notes::kLedArpOption));
-    require(sdk_pattern_notes_key_state(6, 4) ==
+    require(sdk_pattern_notes_key_state(2, 7) ==
             (1u | opxy::pattern_notes::kLedArpOption));
-    require(sdk_pattern_notes_key_state(6, 3) ==
+    require(sdk_pattern_notes_key_state(3, 6) ==
             (1u | opxy::pattern_notes::kLedArpOption));
-    require(sdk_pattern_notes_key_state(6, 2) ==
+    require(sdk_pattern_notes_key_state(3, 7) ==
             (1u | opxy::pattern_notes::kLedArpOption));
-    require(pad(86) == 0 && last_on_velocity == 0);  // toggle on
+    require(pad(81) == 0 && last_on_velocity == 0);  // toggle on
     require(arp_on_flags[0] == 1);
     require(arp_type_sets == 1 && last_arp_track == 0 && last_arp_type == 2);
     require(arp_rebuild_calls == 1 && arp_on_sets == 1 && last_arp_set_on == 1);
@@ -1282,74 +1308,77 @@ int main() {
     require(arp_params[0][0] == static_cast<i32>(8000u << 16) &&
             arp_params[0][4] == static_cast<i32>(8000u << 16));
     require(arp_params[0][1] == 0 && arp_params[0][2] == 0 && arp_params[0][3] == 0);
-    require(sdk_pattern_notes_key_state(5, 7) ==
+    require(sdk_pattern_notes_key_state(0, 7) ==
             (1u | opxy::pattern_notes::kLedArpToggle | 2u));
-    require(sdk_pattern_notes_key_state(5, 6) ==
+    require(sdk_pattern_notes_key_state(1, 6) ==
             (1u | opxy::pattern_notes::kLedArpOption | 2u));
-    require(sdk_pattern_notes_key_state(6, 7) ==
+    require(sdk_pattern_notes_key_state(0, 6) ==
             (1u | opxy::pattern_notes::kLedArpToggle));
     // Hold toggles parameter word 3 between off and 0x7fffffff.
-    require(pad(87) == 0 && last_on_velocity == 0);  // hold on
+    require(pad(71) == 0 && last_on_velocity == 0);  // hold on
     require(last_arp_slot == 3 && last_arp_param == pn::kArpHoldOn &&
             arp_params[0][3] == pn::kArpHoldOn);
-    require(sdk_pattern_notes_key_state(6, 7) ==
+    require(sdk_pattern_notes_key_state(0, 6) ==
             (1u | opxy::pattern_notes::kLedArpToggle | 2u));
-    require(pad(87) == 0 && last_on_velocity == 0);  // hold off
+    require(pad(71) == 0 && last_on_velocity == 0);  // hold off
     require(last_arp_slot == 3 && last_arp_param == 0 && arp_params[0][3] == 0);
-    require(sdk_pattern_notes_key_state(6, 7) ==
+    require(sdk_pattern_notes_key_state(0, 6) ==
             (1u | opxy::pattern_notes::kLedArpToggle));
     // Rate down and up step and wrap the 9 speed choices.
-    require(pad(76) == 0 && last_on_velocity == 0);  // rate down
+    require(pad(72) == 0 && last_on_velocity == 0);  // rate down
     require(last_arp_slot == 0 &&
             last_arp_param == pn::arp_option_word(1, pn::kArpSpeedChoices));
-    require(pad(77) == 0 && last_on_velocity == 0);  // rate up
+    require(pad(82) == 0 && last_on_velocity == 0);  // rate up
     require(last_arp_slot == 0 &&
             last_arp_param == pn::arp_option_word(2, pn::kArpSpeedChoices));
-    require(pad(76) == 0 && last_on_velocity == 0);
-    require(pad(76) == 0 && last_on_velocity == 0);
+    require(pad(72) == 0 && last_on_velocity == 0);
+    require(pad(72) == 0 && last_on_velocity == 0);
     require(last_arp_param == pn::arp_option_word(0, pn::kArpSpeedChoices));
-    require(pad(76) == 0 && last_on_velocity == 0);  // wraps to the fastest
+    require(pad(72) == 0 && last_on_velocity == 0);  // wraps to the fastest
     require(last_arp_param == pn::arp_option_word(pn::kArpSpeedChoices - 1,
                                                    pn::kArpSpeedChoices));
     // Type up and down step and wrap the 6 pattern choices.
-    require(pad(67) == 0 && last_on_velocity == 0);  // type up
+    require(pad(83) == 0 && last_on_velocity == 0);  // type up
     require(last_arp_slot == 1 &&
             last_arp_param == pn::arp_option_word(1, pn::kArpPatternChoices));
-    require(pad(57) == 0 && last_on_velocity == 0);  // type down
+    require(pad(73) == 0 && last_on_velocity == 0);  // type down
     require(last_arp_param == pn::arp_option_word(0, pn::kArpPatternChoices));
-    require(pad(57) == 0 && last_on_velocity == 0);  // wraps
+    require(pad(73) == 0 && last_on_velocity == 0);  // wraps
     require(last_arp_param == pn::arp_option_word(pn::kArpPatternChoices - 1,
                                                    pn::kArpPatternChoices));
-    // Octave up and down step and wrap the 4 range choices.
-    require(pad(47) == 0 && last_on_velocity == 0);  // octave up
+    // Range up and down step and wrap the 4 choices.
+    require(pad(84) == 0 && last_on_velocity == 0);  // range up
     require(last_arp_slot == 2 &&
             last_arp_param == pn::arp_option_word(1, pn::kArpRangeChoices));
-    require(pad(37) == 0 && last_on_velocity == 0);  // octave down
+    require(pad(74) == 0 && last_on_velocity == 0);  // range down
     require(last_arp_param == pn::arp_option_word(0, pn::kArpRangeChoices));
-    require(pad(37) == 0 && last_on_velocity == 0);  // wraps
+    require(pad(74) == 0 && last_on_velocity == 0);  // wraps
     require(last_arp_param == pn::arp_option_word(pn::kArpRangeChoices - 1,
                                                    pn::kArpRangeChoices));
     const u32 option_sets = arp_param_sets;
     // Turning the arpeggiator off calls the player object's all-notes-off so a
     // note that was still held by the arpeggiator does not stick.
-    require(pad(86) == 0 && last_on_velocity == 0);  // toggle off
+    require(pad(81) == 0 && last_on_velocity == 0);  // toggle off
     require(arp_on_flags[0] == 0 && last_arp_set_on == 0);
     require(arp_rebuild_calls == 1 && arp_type_sets == 1);
     require(arp_all_off_calls == 1);
-    require(sdk_pattern_notes_key_state(5, 7) ==
+    require(sdk_pattern_notes_key_state(0, 7) ==
             (1u | opxy::pattern_notes::kLedArpToggle));
-    require(pad(76) == 0 && last_on_velocity == 0);  // controls ignored while off
+    require(pad(72) == 0 && last_on_velocity == 0);  // controls ignored while off
     require(arp_param_sets == option_sets);
-    require(pad(86) == 0 && last_on_velocity == 0);  // toggle on again, type 2
+    require(pad(81) == 0 && last_on_velocity == 0);  // toggle on again, type 2
     require(arp_on_flags[0] == 1 && arp_ensure_calls == 1);
     require(arp_rebuild_calls == 1 && arp_type_sets == 1 &&
             arp_param_sets == option_sets);
-    require(sdk_pattern_notes_key_state(5, 6) ==
+    require(sdk_pattern_notes_key_state(1, 6) ==
             (1u | opxy::pattern_notes::kLedArpOption | 2u));
-    require(pad(86) == 0 && last_on_velocity == 0);  // off again: all-notes-off too
+    require(pad(81) == 0 && last_on_velocity == 0);  // off again: all-notes-off too
     require(arp_all_off_calls == 2 && arp_on_flags[0] == 0);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
 
-    // The arpeggiator controls follow the XY's active track in Keys view.
+    // The arpeggiator controls follow the XY's active track in Keys view. A
+    // track change resets the top-corner page to the default bar controls.
     reset_memory();
     tap_cc(pn::kKeys);
     tap_cc(pn::kKeys);  // hybrid keys page
@@ -1357,30 +1386,37 @@ int main() {
     sdk_pattern_notes_settings_poll(1000);
     require(sdk_pattern_notes_keys_track() == 1);
     require(sdk_pattern_notes_selected_track() == 1);
-    require(pad(86) == 1 && last_on_velocity == 0);  // arp toggle on, track 2
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerArp);
+    require(pad(81) == 1 && last_on_velocity == 0);  // arp toggle on, track 2
     require(arp_on_flags[1] == 1 && arp_on_flags[0] == 0);
     require(last_arp_track == 1 && arp_type_sets == 1 && last_arp_type == 2);
     require(arp_params[1][0] == static_cast<i32>(8000u << 16) &&
             arp_params[0][0] == 0);
-    require(pad(87) == 1 && last_on_velocity == 0);  // hold on
+    require(pad(71) == 1 && last_on_velocity == 0);  // hold on
     require(last_arp_track == 1 && arp_params[1][3] == pn::kArpHoldOn &&
             arp_params[0][3] == 0);
-    require(pad(76) == 1 && last_on_velocity == 0);  // rate down
+    require(pad(72) == 1 && last_on_velocity == 0);  // rate down
     require(last_arp_track == 1);
-    require(sdk_pattern_notes_key_state(5, 7) ==
+    require(sdk_pattern_notes_key_state(0, 7) ==
             (1u | opxy::pattern_notes::kLedArpToggle | 2u));
-    require(pad(86) == 1 && last_on_velocity == 0);  // toggle off
+    require(pad(81) == 1 && last_on_velocity == 0);  // toggle off
     require(arp_on_flags[1] == 0 && arp_on_flags[0] == 0);
-    require(sdk_pattern_notes_key_state(5, 7) ==
+    require(sdk_pattern_notes_key_state(0, 7) ==
             (1u | opxy::pattern_notes::kLedArpToggle));
     // Following the XY back to track 1 moves the arpeggiator controls too.
     selected = 0;
     sdk_pattern_notes_settings_poll(2000);
     require(sdk_pattern_notes_keys_track() == 0);
-    require(pad(86) == 0 && last_on_velocity == 0);  // arp toggle on, track 1
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    tap_cc(pn::kArrowRight);
+    require(pad(81) == 0 && last_on_velocity == 0);  // arp toggle on, track 1
     require(arp_on_flags[0] == 1 && last_arp_track == 0 && arp_type_sets == 2);
-    require(pad(86) == 0 && last_on_velocity == 0);  // off again for Clear tests
+    require(pad(81) == 0 && last_on_velocity == 0);  // off again for Clear tests
     require(arp_on_flags[0] == 0);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
 
     // Clear notes / Clear parameters pads: column 5 rows 1 and 2, red. A long
     // press of 0.4 s arms the pad pulsing; pressing the same pad again clears
@@ -2058,9 +2094,11 @@ int main() {
     reset_memory();
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerNone);
     require(sdk_pattern_notes_keys_column8_fader() == 0xffffffffu);
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerNone);
     require((sdk_pattern_notes_key_state(7, 7) & 1u) != 0);
     require((sdk_pattern_notes_key_state(0, 7) & pn::kLedPatternBar) == 0);
     pattern_cc::pattern_count_value = 10;
@@ -2068,6 +2106,7 @@ int main() {
     pattern_cc::playing_bar_value = 2;
     tap_cc(pn::kKeys);  // hybrid: defaults to pattern launch
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
     require(sdk_pattern_notes_keys_column8_fader() == 0xffffffffu);
     require((sdk_pattern_notes_key_state(1, 7) & pn::kLedPatternBar) != 0);
     require((sdk_pattern_notes_key_state(7, 7) & 1u) == 0);
@@ -2075,7 +2114,7 @@ int main() {
     live_word[0][pn::kPatternSend1Param] = pn::pattern_send_level_word(4);
     live_word[0][pn::kPatternSend2Param] = pn::pattern_send_level_word(7);
     // Velocity is next: eight rows from 16 (bottom) to 127 (top), default top.
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
     require(sdk_pattern_notes_keys_column8_fader() == 7);
     pad(18);  // column 7, row_up 0: velocity 16
@@ -2087,7 +2126,7 @@ int main() {
     require(pad(11) == 0 && last_on_velocity == 127);
     release_pad(11);
     // Volume fader and mute pad.
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     require(sdk_pattern_notes_keys_column8_fader() == 5);
     stored_sets = 0;
@@ -2096,19 +2135,19 @@ int main() {
             stored_word[0][pn::kPatternVolumeParam] == pn::pattern_volume_level_word(3));
     pad(18);  // column 7, row_up 0: mute
     require(mute_sets == 1);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
     require(sdk_pattern_notes_keys_column8_fader() == 4);
     pad(58);  // column 7, row_up 4: FX I level 4
     require(stored_sets == 2 && last_stored_index == pn::kPatternSend1Param &&
             stored_word[0][pn::kPatternSend1Param] == pn::pattern_send_level_word(4));
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
     require(sdk_pattern_notes_keys_column8_fader() == 7);
     pad(88);  // column 7, row_up 7: FX II maximum
     require(stored_sets == 3 && last_stored_index == pn::kPatternSend2Param &&
             stored_word[0][pn::kPatternSend2Param] == pn::pattern_send_level_word(7));
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     require(sdk_pattern_notes_keys_column8_fader() == 0xffffffffu);
     pattern_cc::launches = 0;
@@ -2122,42 +2161,44 @@ int main() {
     // With patterns 9-16 available the cycle is patterns 1-8, patterns 9-16,
     // velocity, volume, send 1, send 2.
     pattern_cc::pattern_filled[9] = true;  // pattern 10 has notes
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     pad(88);  // row_up 7: pattern 9
     require(pattern_cc::launches == 3 && pattern_cc::last_launch_value == 9 &&
             sdk_pattern_notes_active_pattern() == 9);
     pad(11);  // column 0, row_up 0 is not column 8
     require(pattern_cc::launches == 3);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     require((sdk_pattern_notes_key_state(1, 7) & pn::kLedPatternBar) != 0);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
-    tap_cc(pn::kArrowLeft);
+    tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
-    tap_cc(pn::kArrowLeft);
+    tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
-    tap_cc(pn::kArrowLeft);
+    tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
-    tap_cc(pn::kArrowLeft);
+    tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
-    tap_cc(pn::kArrowLeft);
+    tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
-    tap_cc(pn::kArrowLeft);
+    tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     // Toggling to full Keys mode stops the column 8 views and resets them to
     // pattern launch.
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerNone);
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerNone);
     // Expanded view has no column 8 fader view: Send 1 and Mixer do nothing.
     tap_cc(pn::kPatternSend1Cc);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
@@ -2166,7 +2207,7 @@ int main() {
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     // Changing the XY active track resets the column 8 view to pattern launch.
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     selected = 1;  // XY selects track 2
     sdk_pattern_notes_settings_poll(2000);
@@ -2179,18 +2220,142 @@ int main() {
     tap_cc(pn::kKeys);
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
-    tap_cc(pn::kArrowRight);  // patterns 9-16 skipped: velocity
+    tap_arrow_shifted(pn::kArrowRight);  // patterns 9-16 skipped: velocity
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
-    tap_cc(pn::kArrowRight);  // volume
+    tap_arrow_shifted(pn::kArrowRight);  // volume
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
-    tap_cc(pn::kArrowRight);  // send 1
+    tap_arrow_shifted(pn::kArrowRight);  // send 1
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
-    tap_cc(pn::kArrowRight);  // send 2
+    tap_arrow_shifted(pn::kArrowRight);  // send 2
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
-    tap_cc(pn::kArrowRight);  // wraps to patterns 1-8
+    tap_arrow_shifted(pn::kArrowRight);  // wraps to patterns 1-8
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
-    tap_cc(pn::kArrowLeft);  // send 2
+    tap_arrow_shifted(pn::kArrowLeft);  // send 2
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
+
+    // Top-corner pages: default bar controls, Right cycles to arpeggiator and
+    // filter and wraps; Left cycles back. Shift+arrow changes column 8 and
+    // leaves the corner page alone. Filter page: row 7 columns 0..6 select
+    // on/off, type left/right, and the fader target; row 6 columns 0..6 is the
+    // seven-pad horizontal fader for the selected target.
+    reset_memory();
+    engine_id = 0;
+    filter_ons[0] = 0;
+    filter_types[0] = 10;
+    filter_type_sets = filter_on_sets = filter_publish_calls = 0;
+    stored_sets = last_stored_index = 0;
+    pattern_cc::bars_value = 3;
+    tap_cc(pn::kKeys);
+    tap_cc(pn::kKeys);  // hybrid keys page
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    require((sdk_pattern_notes_key_state(0, 7) & pn::kLedPatternBar) != 0);
+    require((sdk_pattern_notes_key_state(4, 7) & pn::kLedClear) != 0);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerArp);
+    require((sdk_pattern_notes_key_state(0, 7) & pn::kLedArpToggle) != 0);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerFilter);
+    require(sdk_pattern_notes_key_state(0, 7) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleFilterOn << pn::kLoopviewRoleShift)));
+    require(sdk_pattern_notes_key_state(1, 7) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleFilterChoice << pn::kLoopviewRoleShift)));
+    require(sdk_pattern_notes_key_state(3, 7) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleCutoff << pn::kLoopviewRoleShift) |
+             pn::kLoopviewMark));
+    require(sdk_pattern_notes_key_state(4, 7) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleResonance << pn::kLoopviewRoleShift)));
+    require(sdk_pattern_notes_key_state(5, 7) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleFilterEnvelope << pn::kLoopviewRoleShift)));
+    require(sdk_pattern_notes_key_state(6, 7) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleFilterKey << pn::kLoopviewRoleShift)));
+    // Filter on/off toggles the stock filter flag and publishes type and on.
+    require(pad(81) == 0 && last_on_velocity == 0);
+    require(filter_on_sets == 1 && filter_ons[0] == 1);
+    require(filter_publish_calls == 1 && last_filter_publish_track == 0 &&
+            last_filter_publish_type == 10 && last_filter_publish_on == 1);
+    require((sdk_pattern_notes_key_state(0, 7) & pn::kLoopviewMark) != 0);
+    require(pad(81) == 0 && last_on_velocity == 0);
+    require(filter_on_sets == 2 && filter_ons[0] == 0);
+    require(filter_publish_calls == 2 && last_filter_publish_on == 0);
+    // Type left and right step through the five filters and wrap.
+    require(pad(83) == 0 && last_on_velocity == 0);  // right: 10 -> 16
+    require(filter_type_sets == 1 && last_filter_type == 16);
+    require(filter_publish_calls == 3 && last_filter_publish_type == 16 &&
+            last_filter_publish_on == 0);
+    require(pad(83) == 0 && last_on_velocity == 0);  // right: 16 -> 9
+    require(filter_type_sets == 2 && last_filter_type == 9);
+    require(pad(82) == 0 && last_on_velocity == 0);  // left: 9 -> 16
+    require(filter_type_sets == 3 && last_filter_type == 16);
+    filter_types[0] = 10;
+    require(pad(82) == 0 && last_on_velocity == 0);  // left wraps to 18
+    require(filter_type_sets == 4 && last_filter_type == 18);
+    filter_types[0] = 10;
+    // Frequency fader writes cutoff (16), one linear Q31 step per pad.
+    stored_sets = 0;
+    require(pad(71) == 0 && last_on_velocity == 0);  // col 0 row 6: fader step 0
+    require(stored_sets == 1 && last_stored_index == pn::kFilterCutoffParam &&
+            stored_word[0][pn::kFilterCutoffParam] ==
+                pn::filter_fader_level_word(0));
+    require(pad(77) == 0 && last_on_velocity == 0);  // col 6 row 6: fader step 6
+    require(stored_sets == 2 && last_stored_index == pn::kFilterCutoffParam &&
+            stored_word[0][pn::kFilterCutoffParam] ==
+                pn::filter_fader_level_word(6));
+    require(sdk_pattern_notes_key_state(6, 6) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleCutoff << pn::kLoopviewRoleShift) |
+             pn::kLoopviewMark));
+    require(sdk_pattern_notes_key_state(0, 6) ==
+            (1u | pn::kLedLoopview |
+             (pn::kLoopviewRoleCutoff << pn::kLoopviewRoleShift)));
+    require(sdk_pattern_notes_key_state(7, 6) == 0);  // column 8 fader side
+    // Selecting Resonance, Envelope and Key redirects the same row 6 fader.
+    const u32 targets[3] = {pn::kFilterResonanceParam,
+                            pn::kFilterEnvelopeParam, pn::kFilterKeyParam};
+    for (u32 t = 0; t < 3; ++t) {
+        require(pad(85 + t) == 0 && last_on_velocity == 0);  // row 7 selectors
+        const u32 target_col = 4 + t;
+        require((sdk_pattern_notes_key_state(target_col, 7) & pn::kLoopviewMark) != 0);
+        require((sdk_pattern_notes_key_state(3, 7) & pn::kLoopviewMark) == 0);
+        stored_sets = 0;
+        require(pad(74) == 0 && last_on_velocity == 0);  // row 6 col 3: step 3
+        require(stored_sets == 1 && last_stored_index == targets[t] &&
+                stored_word[0][targets[t]] == pn::filter_fader_level_word(3));
+    }
+    // Shift+Right changes column 8, not the top corner.
+    tap_arrow_shifted(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerFilter);
+    // Right wraps the corner to bars and Left wraps back to filter.
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerFilter);
+    // A track change resets the corner page and filter target to defaults.
+    selected = 1;
+    sdk_pattern_notes_settings_poll(3000);
+    require(sdk_pattern_notes_keys_track() == 1);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    tap_cc(pn::kArrowRight);
+    tap_cc(pn::kArrowRight);
+    stored_sets = 0;
+    require(pad(74) == 1 && last_on_velocity == 0);
+    require(stored_sets == 1 && last_stored_index == pn::kFilterCutoffParam);
+    // Leaving and re-entering Keys resets the corner page; the default Keys
+    // entry is expanded view, and the second Keys press returns to the keys
+    // page with the default bar controls.
+    tap_cc(pn::kScene);
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerNone);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_keys_corner() == pn::kKeysCornerBars);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
 
     // Keys view right column keeps its Session-view controls for the active XY
     // track. The top four buttons set the active track's current pattern length
@@ -2365,11 +2530,11 @@ int main() {
     pad(18);  // pattern 8
     require(pattern_cc::launches == 1 && pattern_cc::last_launch_number == 108 &&
             pattern_cc::last_launch_value == 8);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     pad(88);  // pattern 9
     require(pattern_cc::launches == 2 && pattern_cc::last_launch_value == 9);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
     require(sdk_pattern_notes_keys_column8_fader() == 7);
     stored_sets = 0;
@@ -2379,7 +2544,7 @@ int main() {
     require(pad(11) == 0 && last_on_note == 53 && last_on_velocity == 80);
     release_pad(11);
     engine_id = 3;
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     require(sdk_pattern_notes_keys_column8_fader() == 2);
     pad(68);  // column 7, row_up 5: volume level 5
@@ -2387,23 +2552,23 @@ int main() {
             stored_word[0][pn::kPatternVolumeParam] == pn::pattern_volume_level_word(5));
     pad(18);  // bottom right: mute toggle
     require(mute_sets == 1);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
     require(sdk_pattern_notes_keys_column8_fader() == 5);
     pad(68);
     require(stored_sets == 2 && last_stored_index == pn::kPatternSend1Param &&
             stored_word[0][pn::kPatternSend1Param] == pn::pattern_send_level_word(5));
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
     require(sdk_pattern_notes_keys_column8_fader() == 1);
     pad(88);
     require(stored_sets == 3 && last_stored_index == pn::kPatternSend2Param &&
             stored_word[0][pn::kPatternSend2Param] == pn::pattern_send_level_word(7));
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     require(pattern_cc::launches == 2);
     // Changing the XY active track resets the view to pattern launch.
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     selected = 1;  // XY selects track 2
     sdk_pattern_notes_settings_poll(2000);
@@ -2413,15 +2578,15 @@ int main() {
     pad(88);  // pattern launch view launches pattern 1 on track 2
     require(pattern_cc::launches == launches_before_switch + 1 &&
             stored_sets == 3);
-    tap_cc(pn::kArrowRight);
-    tap_cc(pn::kArrowRight);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     stored_sets = 3;
     pad(88);  // volume view sets volume, not launch
     require(pattern_cc::launches == launches_before_switch + 1 &&
             stored_sets == 4 && last_stored_index == pn::kPatternVolumeParam);
-    tap_cc(pn::kArrowRight);
+    tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
     tap_cc(pn::kScene);
     tap_cc(pn::kKeys);
