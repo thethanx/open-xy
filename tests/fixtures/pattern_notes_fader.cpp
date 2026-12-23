@@ -6,7 +6,7 @@
 #include "PatternNotes.hpp"
 #include "NoteContainer.hpp"
 #include "MachineRecord.hpp"
-#include <opxy/looper_mirror.hpp>
+#include <opxy/detail/LooperMirror.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

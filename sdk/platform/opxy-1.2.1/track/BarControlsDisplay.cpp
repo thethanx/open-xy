@@ -1,5 +1,5 @@
 #include "Stock.hpp"
-#include <opxy/bar_controls_view.hpp>
+#include <opxy/detail/BarControlsView.hpp>
 
 using namespace opxy;
 using namespace opxy::platform;

@@ -288,8 +288,8 @@ def includes(m=None):
     """Include path for firmware-compiler units: SDK headers, then the machine's own folders."""
     support = 'sdk/platform/blackfin/freestanding'
     if m is None:
-        return ['.', 'sdk/include', 'sdk/platform', *[str(p.relative_to(ROOT)) for p in platform_files.INCLUDES], support]
-    return MachineIncludes(m, ['sdk/include', m.source(), support, *local_platform.headers(m.root), *(m.source(extra) for extra in m.includes)])
+        return ['.', 'sdk/include', 'tooling/compat', 'sdk/platform', *[str(p.relative_to(ROOT)) for p in platform_files.INCLUDES], support]
+    return MachineIncludes(m, ['sdk/include', 'tooling/compat', m.source(), support, *local_platform.headers(m.root), *(m.source(extra) for extra in m.includes)])
 
 
 class MachineIncludes(list):
@@ -441,7 +441,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj = directory / name
         if name in modules:
             module, source, _users = modules[name]
-            compile_cxx(gcc['cxx'], tools['as'], source, obj, ['sdk/include'], module.flags)
+            compile_cxx(gcc['cxx'], tools['as'], source, obj, ['sdk/include', 'tooling/compat'], module.flags)
             machine_modules.check_object(read(obj), module.namespace)
         elif m is None:
             build_sdk_unit(gcc, tools, sdk_how[name], obj, sdk_asm)

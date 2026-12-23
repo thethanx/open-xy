@@ -1,7 +1,7 @@
 #include "Stock.hpp"
 #include "NoteContainer.hpp"
 bool bar_edit_page(unsigned,unsigned,opxy::platform::notes::Container*);
-#include <opxy/bar_controls_input.hpp>
+#include <opxy/detail/BarControlsInput.hpp>
 
 using opxy::u32;
 using opxy::u8;

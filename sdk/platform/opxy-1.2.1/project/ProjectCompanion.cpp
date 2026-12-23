@@ -37,7 +37,7 @@
 #if defined(__bfin__)
 #include "Barrier.hpp"
 #endif
-#include <opxy/looper_project.hpp>
+#include <opxy/detail/LooperProject.hpp>
 namespace master_processor = opxy::platform::master_processor;
 namespace pattern_cc = opxy::platform::pattern_cc;
 

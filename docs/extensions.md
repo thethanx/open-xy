@@ -563,7 +563,7 @@ act on the Keys track's current pattern. `selected_track()` reads stock's
 selected-track byte while it is 0 to 15, so XY track selection is visible to
 extensions; `keys_track()` returns the Keys track 0 to 7, and `keys_recording()`
 returns nonzero while stock has live recording armed or Record held.
-`<opxy/pattern_notes.hpp>` gives an extension `page()`, `set_page(page)`,
+`<opxy/extension/PatternNotes.hpp>` gives an extension `page()`, `set_page(page)`,
 `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`,
 `selected_track()`, `keys_track()`, `keys_recording()`, `active_pattern()`, `held_pattern()`
 (alias of `active_pattern()`), `send_mode()`, `send_fader(track)`,

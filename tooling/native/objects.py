@@ -79,7 +79,7 @@ def runtime_objects(directory, gcc, tools, units, definitions):
         source, symbol = runtime.LIBRARY[member]
         obj = Path(directory) / runtime.object_name(member)
         obj.parent.mkdir(exist_ok=True)
-        compile_cxx(gcc['cxx'], tools['as'], source, obj, ('sdk/include',))
+        compile_cxx(gcc['cxx'], tools['as'], source, obj, ('sdk/include', 'tooling/compat'))
         data = normalize_object(read(obj))
         require(runtime.symbols(data) == ({symbol}, set()), 'Unexpected library exports or dependencies: ' + source)
         obj.write_bytes(data)

@@ -4,7 +4,7 @@
 // On the Blackfin it is hand pipelined; elsewhere it is the plain loop.
 #include <opxy/math/Q31.hpp>
 #include <opxy/core/Types.hpp>
-#include "audio.hpp"
+#include <opxy/audio.hpp>
 
 namespace opxy {
 namespace sine_pass {

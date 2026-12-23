@@ -1447,7 +1447,7 @@ are one byte each; the capability exports `sdk_pattern_notes_enabled`, `page`, `
 `active_pattern`, `held_pattern`, `send_mode`, `send_fader`, `pattern_bars`,
 `pattern_playing_bar`, `pattern_delete_view`, `pattern_length_hold`, `keys_loopview`,
 `keys_column8`, `keys_column8_fader`, `keys_recording`, `key_state`, `key_states`,
-`settings_poll` and `reset` (declared in `<opxy/pattern_notes.hpp>`) for extensions.
+`settings_poll` and `reset` (declared in `<opxy/extension/PatternNotes.hpp>`) for extensions.
 `keys_recording()` returns nonzero while stock's live-record flags are set (`0x860c9b3b`
 recording armed or `0x860c9b3c` Record held); the extension uses it to show actively playing
 instrument Keys notes green normally and red while recording. `keys_column8()` returns the active

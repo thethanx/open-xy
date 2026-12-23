@@ -20,7 +20,7 @@
 #include "Stock.hpp"
 #include "StockSample.hpp"
 #include "MachineRecord.hpp"
-#include <opxy/looper_mirror.hpp>
+#include <opxy/detail/LooperMirror.hpp>
 
 // The hooks and helpers the assembly stubs and the Launchpad extension call
 // (pattern_notes_hooks.s, pattern_notes.cpp).

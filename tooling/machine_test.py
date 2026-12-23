@@ -41,7 +41,7 @@ def host_tests(m, host_cxx, scratch):
     for test in tests:
         binary = scratch / (m.id + '-' + test.stem + ('.exe' if os.name == 'nt' else ''))
         # The folder's include paths, as its preview and native builds use them.
-        includes = [ROOT / 'sdk/include', *local_platform.headers(m.root), *parameter_paths(m, scratch), m.root,
+        includes = [ROOT / 'sdk/include', ROOT / 'tooling/compat', *local_platform.headers(m.root), *parameter_paths(m, scratch), m.root,
                     *(m.root / extra for extra in getattr(m, 'includes', ()))]
         # Its own units' defines (native.own_unit_defines): a track instrument player's Controls.instrument.
         from . import machine_modules
@@ -93,7 +93,7 @@ int main() {{
 }}
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drum-storage' + ('.exe' if os.name == 'nt' else ''))
-    includes = [ROOT / 'sdk/include', *local_platform.headers(m.root), *parameter_paths(m, scratch), m.root,
+    includes = [ROOT / 'sdk/include', ROOT / 'tooling/compat', *local_platform.headers(m.root), *parameter_paths(m, scratch), m.root,
                 *(m.root / extra for extra in getattr(m, 'includes', ()))]
     from . import machine_modules
     from .native import own_unit_defines
@@ -188,7 +188,7 @@ int main() {{
     command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
                *own_unit_defines(m),
                *('-I' + str(path) for path in parameter_paths(m, scratch)),
-               '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root),
+               '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'tooling/compat'), '-I' + str(m.root),
                *('-I' + str(p) for p in local_platform.headers(m.root)),
                str(probe), *map(str, machine_modules.sources(m)), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
