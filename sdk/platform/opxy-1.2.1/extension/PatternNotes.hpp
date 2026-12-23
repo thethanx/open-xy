@@ -46,16 +46,15 @@
 // column 8 view: pattern launch by default, then velocity, track volume and
 // the FX I/II sends chosen with Shift+Left/Right, Send 1/Send 2/Mixer taps, or
 // a held Send/Mixer preview. In column 8 pattern views the Shift pad gates the
-// next-pattern create pad. On an instrument track Keys mode starts in the
-// saved default layout (keys page or expanded view); pressing Keys again
-// toggles the keys page layout: a 6x6 isomorphic grid, the same top-corner Arp
-// and Filter pages at the top-left, the same Clear pads, pitch bend pads in
-// column 7 rows 7 and 8 and the same column 8 views. Expanded view shows only
-// the 8x8 isomorphic grid, and expanded view and loopview ignore Left/Right.
-// User
-// (CC 98) selects settings: root, scale, Brain, custom scale, launch
-// quantization, new pattern length, scene launch quantization, scene order and
-// default Keys layout (keys page or expanded view). A mute affects the whole
+// next-pattern create pad. On an instrument track Keys mode always starts on
+// the keys page: a 6x6 isomorphic grid, the same top-corner Arp and Filter
+// pages at the top-left, the same Clear pads, pitch bend pads in column 7 rows
+// 7 and 8 and the same column 8 views. Pressing Keys again while in Keys mode
+// toggles to expanded view, which shows only the 8x8 isomorphic grid; leaving
+// Keys mode returns to the keys page. Expanded view and loopview ignore
+// Left/Right. User (CC 98) selects settings: root, scale, Brain, custom scale,
+// launch quantization, new pattern length, scene launch quantization and scene
+// order. A mute affects the whole
 // track and
 // survives pattern changes; the column shows red. With Launch XY off, controls
 // pass to stock except User can still open settings to enable Launch XY.
@@ -302,15 +301,14 @@ const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
 // The bottom three rows are four 2x3 page-setting groups. Group 0 (columns 0
 // and 1) holds the current page settings; the other three groups stay free for
 // future page settings. Group 0 holds launch quantization (row 6 column 1,
-// row_up 2 column 0), new pattern length next to it (row 6 column 2), default
-// Keys layout at row 6 column 7, scene launch quantization in row 6 column 4 and
-// scene order next to it in row 6 column 5.
+// row_up 2 column 0), new pattern length next to it (row 6 column 2), scene
+// launch quantization in row 6 column 4 and scene order next to it in row 6
+// column 5. The old default Keys layout pad at row 6 column 7 is removed.
 const u32 kSettingsGroupColumns = 2, kSettingsGroupRows = 3, kSettingsGroups = 4;
 const u32 kSettingsLaunchQuantColumn = 0, kSettingsLaunchQuantRow = 2;
 const u32 kSettingsNewPatternLengthColumn = 1, kSettingsNewPatternLengthRow = 2;
 const u32 kSettingsSceneQuantColumn = 3, kSettingsSceneQuantRow = 2;
 const u32 kSettingsSceneOrderColumn = 4, kSettingsSceneOrderRow = 2;
-const u32 kSettingsKeyModeColumn = 6, kSettingsKeyModeRow = 2;
 inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
     if (row_up == 6 && column < 7) {
         static const u8 white[7] = {0, 2, 4, 5, 7, 9, 11};
@@ -357,9 +355,6 @@ inline bool settings_scene_quant_cell(u32 column, u32 row_up) {
 }
 inline bool settings_scene_order_cell(u32 column, u32 row_up) {
     return column == kSettingsSceneOrderColumn && row_up == kSettingsSceneOrderRow;
-}
-inline bool settings_key_mode_cell(u32 column, u32 row_up) {
-    return column == kSettingsKeyModeColumn && row_up == kSettingsKeyModeRow;
 }
 inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mask, u32& mode) {
     if (parent_root >= 12 || key >= 12 || family >= 2) return false;

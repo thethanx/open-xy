@@ -381,7 +381,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `odd_meter` | | Drops unused steps of each 16-step bar in non-4/4 projects so each bar plays only its first steps: 12 in 3/4, 6/8 and 12/8; 10 in 5/4; 14 in 7/8. Notes in dropped steps do not play; playback jumps from the last played step of a bar to the next bar's step 1. 5/4 and 12/8 use stock's 1/2 track scale when the track scale is still 1/1. Playback only; project bytes stay unchanged. 4/4 and an invalid or missing project signature do nothing. A build capability: use `sdk.py build` or the builder, not `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 | `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
-| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, Keys mode on a `loopview` machine track shows send, filter and loop mute controls, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order, Keys layout and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | A Launchpad Mini MK3 pad note plays the pattern its grid cell names, or creates, copies, mutes or resizes patterns in Pattern view, and is not played by the track; Scene mode selects, saves and deletes scenes, Keys mode on a `loopview` machine track shows send, filter and loop mute controls, and the User button opens pad settings for root, scale, launch quantization, new pattern length, scene launch quantization, scene order and enable ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -627,7 +627,8 @@ the same pad confirms the length; a tap on another bar pad replaces the armed
 target. Release does not apply a length, and pressing a pattern pad while a
 length is armed still launches it normally without changing its length. The
 armed target clears when the active pattern changes, when the active track or
-mode changes, when the Keys layout changes, in the delete view and on reset. The
+mode changes, when switching between the keys page and expanded view, in the
+delete view and on reset. The
 length is the
 record's first byte in 16th steps (`bars * 16`, 16 to 128); bit 3 of byte `+0x14` is
 cleared, the project is marked changed and the track is refreshed and published.
@@ -775,8 +776,8 @@ the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
 bit 1 root pitch class, bit 2 held, bit 3 drum pad, bit 4 punch-in FX pad, bit 5
 muted drum pad, bit 6 (`kLedClear`, legacy alias `kLedDrumMute`) the red Clear
-notes and Clear parameters pads, bit 7 (`kLedKeyMode`) the Keys layout pad (bit 1
-marks keys page; clear is expanded view), bit 8 a note sounding on the Keys track (from stock's note gate map, set by
+notes and Clear parameters pads, bit 7 (`kLedKeyMode`, legacy only; no longer
+set by the capability), bit 8 a note sounding on the Keys track (from stock's note gate map, set by
 sequenced and live note starts and cleared on note-off), bit 15 a chromatic-
 mode note outside the stock Brain scale (shown off) or a User settings piano key
 outside the chosen key/scale (dimmed), bit 24
@@ -787,12 +788,13 @@ for the drum group), bit 29 (`kLedNewPatternLength`, bars - 1 in bits 1..3),
 bit 30 (`kLedArpToggle`, bit 1 on) and bit 31 (`kLedArpOption`, bit 1 on), for
 LED feedback.
 
-The User settings Keys layout sets whether Keys mode starts on an
-instrument track on the keys page (the default) or in expanded view. Pressing Keys again
-while already in Keys mode toggles between the two; pressing Keys again returns
-to the other layout. Leaving Keys mode clears the keys page flag so the next Keys
-entry uses the saved default again, and a drum track keeps its drum layout.
-Expanded view hides the extra controls and shows only the 8x8 isomorphic grid.
+Keys mode always starts on the keys page on an instrument track. Pressing Keys
+again while already in Keys mode shows expanded view; pressing Keys again
+returns to the keys page. Leaving Keys mode clears the keys page flag so the next
+Keys entry starts on the keys page again, and changing the XY active track to an
+instrument track also resets to the keys page. A drum track keeps its drum
+layout. Expanded view hides the extra controls and shows only the 8x8
+isomorphic grid.
 The keys page layout uses the same root, scale and octave: columns 0 to 5
 and rows 0 to 5 are the 6x6 isomorphic grid; the top-left 4x2 area holds the
 arpeggiator page (default) and the filter page, with no top-left pattern bar
@@ -836,7 +838,7 @@ top-corner page (`keys_corner()`): `kKeysCornerArp` (arpeggiator controls, the
 default) and `kKeysCornerFilter` (filter controls), then wrap. Expanded view,
 loopview and other modes return `kKeysCornerNone` and ignore Left/Right.
 `kKeysCornerBars` is kept for compatibility only and is never returned. Changing
-the XY active track, toggling the Keys layout or leaving Keys mode resets the
+the XY active track, switching between the keys page and expanded view or leaving Keys mode resets the
 page to `kKeysCornerArp` and the filter target to Frequency.
 
 On the filter page, row_up 7 column 0 toggles the stock filter on flag and
@@ -863,7 +865,7 @@ previous view on release. `Patterns2` is skipped when the track has eight or
 fewer patterns or no pattern index 8 to count-1 has notes; if it becomes empty,
 `keys_column8()` falls back to `Patterns1`. Expanded view, loopview and other
 modes return `kKeysColumn8None` and ignore the arrows. Changing the XY active
-track, toggling the Keys layout or leaving Keys mode resets the view to
+track, switching between the keys page and expanded view or leaving Keys mode resets the view to
 `Patterns1`.
 - Patterns 1 to 8 / 9 to 16: row_up 7 is the page's first pattern (index 0 or
   8), row_up 0 the eighth. A press on an existing pattern calls
@@ -912,7 +914,7 @@ queue a command. Loopview pads set `kLedLoopview` (bit 14), bits 1..3 hold a
 `kLoopviewRole*` role and bit 5 (`kLoopviewMark`) marks the current fader
 level, filter on state, selected filter or muted loop; unused pads return 0.
 Changing track or leaving Keys mode clears the queue and returns the normal
-grid (Keys layout toggle logic is skipped for this layout).
+grid (the keys page toggle is skipped for this layout).
 
 ### User settings mode
 
@@ -948,19 +950,13 @@ the top row down:
 - **New pattern length**: row 6, column 1 (next to launch quantization) cycles
   1 to 8 bars (default 1); new patterns created in Pattern view start at this
   length. It shows `new pattern length: N bars`.
-- **Keys layout**: row 6, column 6 (one-based column 7) toggles the default
-  instrument Keys layout between `keys page` (the default: 6x6 isomorphic grid,
-  punch-in FX, pitch bend, top-corner bar, arpeggiator and filter pages, and
-  column 8 views, green) and `expanded view` (just the 8x8 isomorphic grid,
-  light blue). It shows
-  `Keys layout: keys page` or `Keys layout: expanded view`.
 - **Scene launch quantization**: row 6, column 3 (one-based column 4) cycles
   through the same choices as launch quantization.
 - **Scene order**: row 6, column 4 (one-based column 5) toggles scene order
   between descending (purple, default) and ascending (light blue). It shows
   `scenes: descending` or `scenes: ascending`.
 - Other pads are dark and do nothing. The old bottom-left Launch XY enable key
-  is removed.
+  and the old default Keys layout pad at row 6 column 7 are removed.
 
 The selected root is green on the piano keys, the selected scale green, an
 active launch or scene launch quantization button green, and the `Brain` pad
@@ -974,8 +970,7 @@ white when off, Brain amber, and the scene order pad purple for descending or
 light blue for ascending.
 `key_state` sets bit 18 (`kLedSceneOrder`) for the scene order pad (bit 1 marks
 ascending), bit 22 (`kLedSceneQuant`) for the scene launch quantization
-button (bit 1 marks active), bit 7 (`kLedKeyMode`, bit 1 marks keys page) for the
-Keys layout pad and bit 29 (`kLedNewPatternLength`) for the new pattern
+button (bit 1 marks active) and bit 29 (`kLedNewPatternLength`) for the new pattern
 length pad (bars - 1 in bits 1..3; green 1 bar, light blue 2, purple 3, amber
 4, pink 5, bright pink 6, bright magenta 7, bright orange 8).
 
@@ -984,14 +979,14 @@ update callback calls `settings_poll(now_us)` on the controller path, which
 saves the chosen values in `user/launchpad.cfg`, advances the scene delete hold
 timer and shows a stock popup for about 2 seconds: `root note: C`, `scale:
 dorian`, `key/scale: brain`, `launch quantization: 1/8`, `scene launch
-quantize: 1/4`, `new pattern length: 2 bars`, `Keys layout: keys page`,
-`Keys layout: expanded view`, `scenes: descending` or `scenes: ascending`.
+quantize: 1/4`, `new pattern length: 2 bars`, `scenes: descending` or
+`scenes: ascending`.
 Quick presses apply in order; leaving settings mode clears queued actions.
 Launch XY is on by default. Its enable setting has no pad key now and is
 reserved for the COM menu. The settings are saved in
 `user/launchpad.cfg` (`OXLP`, version 9 with the custom mask low/high bytes
-and checksum; version 9 keeps the chosen Keys layout, and versions 8 and older
-load on the keys page). Key and scale also save per project in the project
+and checksum; the saved Keys layout byte is legacy and every config version
+loads on the keys page). Key and scale also save per project in the project
 companion section `open-xy.launchpad` version 1 (`root`, `scale`, `brain`,
 `custom_mask`), written only when `pattern_cc` is linked. Loading a project
 resets to the saved config defaults, then applies that section without changing

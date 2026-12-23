@@ -605,15 +605,11 @@ void set_new_pattern_length(u32 bars) {
     save_settings();
 }
 u32 default_key_mode() {
-    load_settings();
-    return valid_key_mode(launch_default_key_mode) ? launch_default_key_mode : kKeyModeKeysPage;
+    return kKeyModeKeysPage;
 }
-void set_default_key_mode(u32 value) {
-    load_settings();
-    if (!valid_key_mode(value)) return;
-    if (launch_default_key_mode == value) return;
-    launch_default_key_mode = static_cast<u8>(value);
-    save_settings();
+void set_default_key_mode(u32) {
+    // Legacy setter: Keys mode always starts on the keys page. Expanded view
+    // is only reached by pressing Keys again while in Keys mode.
 }
 
 u32 scene_quantization() {

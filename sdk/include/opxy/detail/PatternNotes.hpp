@@ -34,8 +34,8 @@
 // again or another mode button leaves delete view. Holding Session 0.4 s in
 // Pattern view enters the Pattern delete view; holding a pattern pad 0.4 s
 // makes that pad pulse, and releasing it deletes that pattern. In Keys mode on an instrument
-// track, Keys mode starts in the saved default key layout (keys page or
-// expanded view) and pressing Keys again toggles to the other layout: the
+// track, Keys mode always starts on the keys page and pressing Keys again
+// toggles to expanded view, which shows only the 8x8 isomorphic grid. The
 // keys page is a 6x6 isomorphic grid, pitch bend pads and red Clear pads in
 // column 7, and a top-corner page in rows 1 and 2:
 // - Arp page (default): a 2x4 arpeggiator grid at top-left. Column 1 is on/off
@@ -264,8 +264,8 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // send rows set kLedPerformanceSendLow (lower row, 40%) or
 // kLedPerformanceSendHigh (top row, 80%). User settings mode: bit 9 = white piano key, bit 10 = black piano key,
 // bit 11 = scale pad, bit 12 = quantization pad, bit 13 = Brain pad;
-// bit 7 (kLedKeyMode) = default Keys layout pad (bit 1 marks keys page; clear
-// is expanded view);
+// bit 7 (kLedKeyMode) = legacy default Keys layout role, no longer set by the
+// capability;
 // kLedCustomEdit (bits 5 and 6) with bit 3 (kLedCustomOff) marks custom-scale
 // edit keyboard notes;
 // bit 1 marks the selected or active pad; bit 18 = scene order pad (bit 1

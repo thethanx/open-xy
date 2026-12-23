@@ -1237,7 +1237,7 @@ fixed velocity `0x7f`), then reads the velocity at `[P0 + 2]`; a velocity of 0 t
 
 | Site | Stock function | SDK |
 | --- | --- | --- |
-| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; with a latched fader page a pad sets that track's send or volume (persistent), while pressing and holding a send/mixer button previews a temporary fader page at once (every track column changes its live word, restored on release unless the release comes before any value change) and the mixer bottom row toggles mute; in the Pattern delete view holding a pattern pad 0.4 s pulses that pad (`pattern_delete_hold`) and releasing it queues deleting that pattern; the Keys Clear notes/Clear parameters pads arm on a 0.4 s hold and pulse, then a second press of the same pad clears while a press of the other Clear pad cancels; the purple CC 19 is the Shift pad and with the Shift pad held the top four bar buttons set bars 5 to 8 instead of 1 to 4, on the next-pattern create pad only it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Scene mode it queues scene selection and silences the record; in the delete view a pad deletes that written scene; with Scene held an empty scene pad saves the active scene there. In Performance mode the bottom three rows trigger punch-in FX MIDI 53 to 76 on track 9; the next three rows (row_up 3 to 5) play tape keys MIDI 53 to 76 on track 13 and return track 13; the top two rows (row_up 6 lower at 40%, row_up 7 top at 80%) preview tracks 1 to 8's FX I and FX II live sends and restore the previous live words on release, playing no note. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path, writes the column 8 velocity value into `[P0 + 2]` and clears bit 0 of `[P0 + 0x11]` so stock uses it, and returns the active Keys track (stock's selected-track byte); Launchpad-held notes keep their pitch through the stock Brain map, and held notes map back on release. The arpeggiator controls always act on the active Keys track. On a drum track holding the Shift pad (CC 19) and pressing a drum pad toggles that pitch's mute: its pad level byte is saved and set to muted (-30 dB), the sample is published and the project is marked changed, the hit is suppressed, and pressing a muted pad with Shift held restores the saved level (0 dB after a project reload); holding the upper or lower green velocity pad adds or subtracts 20 from the hit velocity (clamped to 1..127, both held gives no change). The keys page and the drum page both use column 6 row_up 3 for Clear notes and column 6 row_up 2 for Clear parameters. In User settings mode it queues a root, scale, Brain, custom scale, launch quantization, new pattern length, scene launch quantization, enable, scene order, Keys layout or custom-note toggle action and silences the record. The Keys track is stock's selected-track byte `840a0534` |
+| `8d58e4b6` | note-on handler `8d58e4a4`, after `8d58e2fa`, before the flags load | `sdk_pattern_notes_note_on`: a Launchpad grid note in Pattern view silences the record; with a latched fader page a pad sets that track's send or volume (persistent), while pressing and holding a send/mixer button previews a temporary fader page at once (every track column changes its live word, restored on release unless the release comes before any value change) and the mixer bottom row toggles mute; in the Pattern delete view holding a pattern pad 0.4 s pulses that pad (`pattern_delete_hold`) and releasing it queues deleting that pattern; the Keys Clear notes/Clear parameters pads arm on a 0.4 s hold and pulse, then a second press of the same pad clears while a press of the other Clear pad cancels; the purple CC 19 is the Shift pad and with the Shift pad held the top four bar buttons set bars 5 to 8 instead of 1 to 4, on the next-pattern create pad only it creates and launches the next pattern, otherwise it queues a `pattern_cc` request on the current page. In Scene mode it queues scene selection and silences the record; in the delete view a pad deletes that written scene; with Scene held an empty scene pad saves the active scene there. In Performance mode the bottom three rows trigger punch-in FX MIDI 53 to 76 on track 9; the next three rows (row_up 3 to 5) play tape keys MIDI 53 to 76 on track 13 and return track 13; the top two rows (row_up 6 lower at 40%, row_up 7 top at 80%) preview tracks 1 to 8's FX I and FX II live sends and restore the previous live words on release, playing no note. In Keys mode it rewrites the note to its mapped key note (or drum note) for stock's live note path, writes the column 8 velocity value into `[P0 + 2]` and clears bit 0 of `[P0 + 0x11]` so stock uses it, and returns the active Keys track (stock's selected-track byte); Launchpad-held notes keep their pitch through the stock Brain map, and held notes map back on release. The arpeggiator controls always act on the active Keys track. On a drum track holding the Shift pad (CC 19) and pressing a drum pad toggles that pitch's mute: its pad level byte is saved and set to muted (-30 dB), the sample is published and the project is marked changed, the hit is suppressed, and pressing a muted pad with Shift held restores the saved level (0 dB after a project reload); holding the upper or lower green velocity pad adds or subtracts 20 from the hit velocity (clamped to 1..127, both held gives no change). The keys page and the drum page both use column 6 row_up 3 for Clear notes and column 6 row_up 2 for Clear parameters. In User settings mode it queues a root, scale, Brain, custom scale, launch quantization, new pattern length, scene launch quantization, enable, scene order or custom-note toggle action and silences the record. The Keys track is stock's selected-track byte `840a0534` |
 | `8d58e452` | note-off handler `8d58e44a`, replacing its call of the channel helper `8d58e2fa` | `sdk_pattern_notes_note_off`: maps the pad release back to the MIDI note it started and returns the active Keys track; it also ends a held custom scale edit or restores a Performance send preview. It handles both status `0x80` and the Launchpad's status `0x90` velocity 0 release |
 | `8d58ec90` | dispatcher `8d58ec3a`'s call of the control-change handler `8d58e708`, R0 holds the record | `sdk_pattern_notes_control_change_hook`: channel 1 Session (CC 95) switches mode on release (Pattern view release opens Performance mode, Performance release returns to Pattern view, other modes release to Pattern view) and holding it 0.4 s in Pattern view enters the Pattern delete view (Pattern presses and releases while in delete view leave it without switching); Scene/Drums (CC 96), Keys (CC 97) and User (CC 98) select Scene mode, Keys mode and User settings mode; Keys mode follows stock's selected track 1 to 16 and the right column does not select a track; in drum and keys page instrument Keys mode CC 93/94 switch the top-corner page in order (arpeggiator controls, the default, and filter controls) and Shift+CC 93/94 cycle column 8 views in order (patterns 1 to 8, patterns 9 to 16 when not empty, velocity, volume, send 1, send 2); clicks on column 8 set the Keys velocity, store volume/send parameters, toggle track mute or launch existing patterns and create only the next pattern while Shift is held; in Pattern view and Keys mode the top four right-column buttons (89, 79, 69, 59) arm and confirm the active pattern's length: the first tap arms bars 1 to 4, or bars 5 to 8 when the Shift pad (purple bottom, 19) is held at that tap, and the second tap on the same pad confirms; another bar pad replaces the armed target, and release or a pattern-pad press changes no length; in Pattern view the fifth (49) and sixth (39) press-preview or latch the FX I and FX II send faders, the seventh (29) is the amber mixer button and press-previews or latches volume faders (bottom row mute pads toggle that track's mute); in Keys mode the fifth and sixth switch column 8 to the active track's FX I and FX II send fader and the seventh switches it to its volume fader and mute row (tapping the same button again closes the view, another switches it, and holding the button previews live values and restores the value and previous view on release); in both views the Shift pad (19) is a generic modifier pad (a press sets shift-pad-held and its release clears it; it closes no latched fader page) and in Keys column 8 pattern views it gates the next-pattern create pad; in Pattern delete view right-column controls are inert and a pattern pad deletes on physical release after a 0.4 s hold; a tap on CC 29 changes no mute; holding Scene 0.4 s in Scene mode enters the delete view, and a Scene press again or another mode leaves it; CC 91/92 select pages in Pattern view or the selected track's Keys octave; CC 93/94 select the Pattern view track bank (tracks 1 to 8 or 9 to 16); User still changes mode while Launch XY is off; the mode buttons, arrows and right-column CCs are consumed instead of forwarded to stock (so CC 19, 29 and 39 do not reach stock's parameter path), and every other CC still calls stock's handler including pattern_cc |
 | `8d579cfe` | stock MIDI-in callback `8d579cf8` before the status filter and note handlers | `sdk_pattern_notes_midi_in_hook` (stuck-note probe): calls `sdk_pattern_notes_midi_in`, which logs the parsed MIDI message for the stuck-note probe in `user/keys_probe.txt`, then redoes `P3 = R0` and `SP += -0x10` |
@@ -1272,8 +1272,8 @@ In Keys mode a send or mixer tap switches column 8 to that fader view for the ac
 the same button again closes it to pattern launch, and another send/mixer button switches it.
 Holding a send or mixer button previews live values on column 8 pads and release restores the
 saved live value and the previous column 8 view; the mixer bottom row mute persists and marks the
-hold changed. Changing the XY active track, toggling the Keys layout, leaving Keys mode or changing
-mode ends a Keys fader hold. `send_mode()` returns 1 (FX I), 2 (FX II) or 3 (track volume). The
+hold changed. Changing the XY active track, switching between the keys page and expanded view,
+leaving Keys mode or changing mode ends a Keys fader hold. `send_mode()` returns 1 (FX I), 2 (FX II) or 3 (track volume). The
 purple CC 19 is the generic Shift pad; a press sets shift-pad-held, its release clears it, and it
 closes no latched page; in Keys mode it gates the next-pattern create pad. Holding Scene (96) and tapping an empty scene
 saves the live 33-byte scene record there; holding Scene and tapping Session copies it to the
@@ -1311,8 +1311,8 @@ in bits 0..3, bit 4 (`0x10`) for the high target) so the extension shows the tar
 up to the target lit in white or pink, only the target pad pulsing); a second tap on the same
 button queues setting the active pattern's length, another bar button replaces the armed target,
 and a release, a repeated press value or a pattern-pad press changes no length. The armed target
-clears when the active pattern, track, mode or Keys layout changes, in the delete view and on
-reset. A pattern-pad press calls the `pattern_cc` queue with CC `108 + track` and
+clears when the active pattern, track or mode changes, when switching between the keys page and
+expanded view, in the delete view and on reset. A pattern-pad press calls the `pattern_cc` queue with CC `108 + track` and
 value `pattern + 1`; the pattern_cc controller update pastes and publishes it. Holding a used
 pattern pad and pressing an empty pad in the same track queues a copy of the source record into
 an existing empty pattern or the next slot instead of launching or creating an empty pattern. On a muted track the whole grid column is red,
@@ -1382,9 +1382,9 @@ Brain scale (the Brain triple at `860bf520`), so the extension can turn those no
 notes in the Brain scale stay bright white. In User settings mode, `key_state` sets bit 15 on
 root-keyboard keys outside the chosen key/scale (dim white for white keys, dim purple for black
 keys); chromatic dims nothing, an unresolved Brain keeps only the saved root bright, and custom
-uses the saved custom mask. On an instrument track, Keys mode starts on the saved Keys layout
-(default keys page; config versions before 9 load on the keys page) and pressing
-Keys (97) again while already in Keys mode toggles the layout. Project key and
+uses the saved custom mask. On an instrument track, Keys mode always starts on the keys page and
+pressing Keys (97) again while already in Keys mode toggles to expanded view; leaving Keys mode or
+changing to another instrument track returns to the keys page. Project key and
 scale save in the companion's `open-xy.launchpad` section version 1 and apply
 on project load without changing `user/launchpad.cfg`. The keys
 page layout is: columns 0 to 5 and rows 0 to 5 are the 6x6
@@ -1422,7 +1422,9 @@ marks held or on (and while a velocity modifier is held), bit 4 marks the playin
 right column; `kLedPatternBar` is legacy and no longer set by the capability; loopview roles
 include `kLoopviewRoleFilterEnvelope` and `kLoopviewRoleFilterKey`; the keys page flag clears
 when Keys mode is left or the state resets, and a drum track keeps its drum layout. Entering Keys
-mode uses the saved Keys layout (keys page by default, or expanded view) on an instrument track.
+mode always uses the keys page on an instrument track; a second Keys press shows expanded view;
+changing to another instrument track returns to the keys page. `kLedKeyMode` and the Keys layout
+config byte are legacy only; the capability no longer sets or reads them to choose a layout.
 In drum and keys page instrument Keys mode, CC 93/94 switch the top-corner page (`keys_corner()`):
 `kKeysCornerArp` (arpeggiator controls, the default) and `kKeysCornerFilter` (filter controls),
 then wrap; `kKeysCornerBars` is kept for compatibility only and is never returned; expanded view
@@ -1446,7 +1448,7 @@ Send1/Send2 they store parameter 22/23 with `pattern_send_level_word` through `8
 `keys_column8_fader()` returns the velocity view's row 0 to 7, the active track's volume or send
 fader row 0 to 7 (the live preview row while a send or mixer button is held), else `0xffffffff`.
 `key_state` returns 0 for column 7 when a column 8 view is active. Changing the XY active track,
-Keys layout toggle or leaving Keys mode resets the column 8 view to pattern launch (`Patterns1`),
+switching between the keys page and expanded view or leaving Keys mode resets the column 8 view to pattern launch (`Patterns1`),
 the top-corner page to the arpeggiator page (`kKeysCornerArp`) and the filter target to Frequency.
 Keys page arpeggiator pads are purple when on, dim white when off; only the next pattern pad is
 red while Shift is held in pattern views (`pattern_create_shift()` returns 1 there only while
@@ -1458,7 +1460,7 @@ track. Session (95) switches on release: releasing in mode 0 opens Performance m
 releasing in mode 4 returns to mode 0, and releasing in another mode selects mode 0;
 holding Session 0.4 s in mode 0 enters the Pattern delete view (`pattern_delete_view()`),
 and Session press/release while in delete view leaves it without switching mode;
-Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; pressing Keys while already in Keys mode on an instrument track toggles between the keys page and expanded view around the saved default (leaving Keys mode or resetting clears it, entering Keys loads settings and applies the saved Keys layout, default keys page, and a drum track keeps its layout); Scene held 0.4 s in mode 2 toggles the scene delete view; User can
+Scene/Drums (96), Keys (97) and User (98) select modes 2, 1 and 3; pressing Keys while already in Keys mode on an instrument track toggles between the keys page and expanded view (Keys mode always enters on the keys page; leaving Keys mode, resetting or changing to another instrument track returns to the keys page, and a drum track keeps its layout); Scene held 0.4 s in mode 2 toggles the scene delete view; User can
 still change mode while Launch XY is off so settings mode can re-enable it. In Keys mode the right column CC 19 to 89
 keeps its Pattern view controls for the active track and selects no track. Keys mode follows
 stock's selected-track byte `840a0534` across tracks 1 to 16; selecting a track on the XY clears
@@ -1512,8 +1514,8 @@ states in one pass, resolving the track's drum or scale data once instead of onc
 `selected_track` reads stock's selected-track byte `840a0534` while it is 0 to 15 (else the last
 active Keys track); `keys_track` returns the same active track 0 to 15. `pattern_length_hold()`
 reports the armed right-column bar target (lower bar in bits 0..3, bit 4 when the first tap was
-with Shift held), else 0. The target clears on active pattern, track, mode or Keys layout change,
-in the delete view and on reset. `active_pattern` returns the last triggered pattern, or the selected track's current
+with Shift held), else 0. The target clears on active pattern, track or mode change, when switching
+between the keys page and expanded view, in the delete view and on reset. `active_pattern` returns the last triggered pattern, or the selected track's current
 pattern when no triggered pattern is valid (including after a track change), as track * 16 +
 pattern + 1 (0 when none); `held_pattern` is its compatibility alias. `send_mode` is 0 (off), 1 (FX I), 2 (FX II) or 3 (track volume
 while mute is held); `send_fader(track)` returns the live level as a fader row 0 to 7, or
@@ -1522,8 +1524,7 @@ while mute is held); `send_fader(track)` returns the live level as a fader row 0
 row 5 (third row from the top). `key_state` in Scene mode returns 0 for an unused scene unless it
 is queued, sets bit 27 (`kLedSceneQueued`) on the queued scene pad, and otherwise sets bit 0,
 bit 16 for the current scene, bit 17 for a used scene and bit 23 (`kLedSceneDelete`) in the
-delete view; in User settings mode it sets bit 7 (`kLedKeyMode`, bit 1 marks keys page) for
-the Keys layout pad, bit 18 for the scene order pad, bit 22
+delete view; in User settings mode it sets bit 18 for the scene order pad, bit 22
 (`kLedSceneQuant`) for the scene launch quantization button and bit 29 (`kLedNewPatternLength`,
 bars - 1 in bits 1..3) for the new pattern length pad; `kLedCustomEdit` (bits 5 and 6 together)
 with bit 3 (`kLedCustomOff`) marks custom-scale edit keyboard notes (root green, on notes pulsing
@@ -1557,8 +1558,8 @@ current level, filter on, selected filter or muted loop. `sdk_live_input_side` i
 
 Launch XY settings live in `pattern_cc.cpp` and are saved in `user/launchpad.cfg` (`OXLP` version 9:
 version byte, Launch XY, quantization, root, scale, Brain, scene order, scene launch quantization,
-new pattern length, Keys layout, custom mask low/high bytes and a checksum). Version 9 keeps the
-chosen Keys layout; versions 8 and older load on the keys page (versions 7 and older use the
+new pattern length, legacy Keys layout byte, custom mask low/high bytes and a checksum). The Keys
+layout byte is legacy and every config version loads on the keys page (versions 7 and older use the
 custom mask all 12 notes; version 6 adds new pattern length; version 5 adds scene launch
 quantization; versions 4 and older use `1/32`; version 3 and older use scene order descending;
 version 2 maps old Brain values to the Brain setting; version 1 uses `1/32`). Key and scale also
@@ -1586,15 +1587,13 @@ returns the queued pattern index plus 1, or 0; `extension_stock.cpp` copies it t
 are root piano keys (black keys in one group of five) with Brain at top-right, row 3 holds
 chromatic first and then the seven Brain modes. Row 6 (row_up 2) holds: column 0 launch
 quantization, column 1 new pattern length (1 to 8 bars, default 1), column 3 scene launch
-quantization, column 4 scene order and column 6 (one-based column 7) Keys layout (keys page by
-default, or expanded view); the old row 8 column 0 Launch XY enable key is gone;
-other pads are dark. A pad press queues a small settings
+quantization and column 4 scene order; the old row 8 column 0 Launch XY enable key and the old
+Keys layout pad at column 6 (one-based column 7) are gone; other pads are dark. A pad press queues a small settings
 action on the MIDI task; `sdk_pattern_notes_settings_poll(now_us)` applies it on the controller
 path, saves the setting, advances the scene delete hold timer and calls stock's popup
 `8d549168(text, 0, 0, 0x3f000000)` (line 0 centers the text) with text such as `root note: C`,
 `scale: dorian`, `key/scale: brain`, `launch quantization: 1/8`, `scene launch quantize: 1/4`,
-`new pattern length: 2 bars`,
-`Keys layout: keys page`, `Keys layout: expanded view`, `scenes: descending` or `scenes: ascending`.
+`new pattern length: 2 bars`, `scenes: descending` or `scenes: ascending`.
 Launch XY is on by default. Its enable setting has no pad key now and is
 reserved for the COM menu. If enable is off in the saved settings, held notes
 release, page, bank and per-track Keys octaves reset, and other modes blank

@@ -109,16 +109,15 @@ inline u32 pattern_length_steps(u32 bars) { return bars * kPatternStepsPerBar; }
 enum SceneOrder { kSceneDescending = 0, kSceneAscending = 1, kSceneOrderChoices = 2 };
 inline bool valid_scene_order(u32 value) { return value < kSceneOrderChoices; }
 
-// Default instrument Keys layout: keys page adds punch-in FX, pitch bend,
-// arpeggiator controls and pattern bars to a 6x6 grid; expanded view hides
-// those controls and shows only the 8x8 isomorphic grid. Saved in
-// user/launchpad.cfg.
+// Legacy instrument Keys layout values, kept for compatibility. Keys mode
+// always starts on the keys page (hybrid 6x6 grid); expanded view only appears
+// after pressing Keys a second time while in Keys mode on an instrument track.
 enum KeyMode { kKeyModeExpanded = 0, kKeyModeKeysPage = 1, kKeyModeChoices = 2 };
 inline bool valid_key_mode(u32 value) { return value < kKeyModeChoices; }
-// Config versions before 9 used 0 for the old full/expanded default. The
-// current default is the keys page, so old files load on the keys page.
-inline u8 saved_key_mode(u32 version, u8 saved) {
-    return version >= 9 && valid_key_mode(saved) ? saved : kKeyModeKeysPage;
+// The saved Keys layout value is legacy and never selects expanded view: every
+// config version loads on the keys page.
+inline u8 saved_key_mode(u32, u8) {
+    return kKeyModeKeysPage;
 }
 // A project companion's open-xy.launchpad key/scale (version 1): a root
 // 0..11, a scale without the old Brain value, Brain on/off, and a custom mask
@@ -139,6 +138,8 @@ void set_quantization(u32 value);
 // Length in bars (1..8) that a newly created pattern starts with.
 u32 new_pattern_length();
 void set_new_pattern_length(u32 bars);
+// Legacy default Keys layout API: always returns the keys page; the setter
+// does nothing.
 u32 default_key_mode();
 void set_default_key_mode(u32 value);
 u32 scene_quantization();

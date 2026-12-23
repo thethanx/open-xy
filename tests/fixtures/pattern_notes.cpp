@@ -185,24 +185,18 @@ int main() {
                 !pn::settings_scene_order_cell(3, 2) &&
                 !pn::settings_scene_order_cell(1, 1),
                 "scene order is not row 6 column 5");
-        require(pn::settings_key_mode_cell(6, 2) &&
-                !pn::settings_key_mode_cell(5, 2) &&
-                !pn::settings_key_mode_cell(6, 1) &&
-                !pn::settings_key_mode_cell(7, 2),
-                "default key mode is not row 6 column 7");
-        // The old bottom-left Launch XY enable key is gone.
+        // The old bottom-left Launch XY enable key and the old default Keys
+        // layout pad at row 6 column 7 are gone.
         for (u32 row_up = 0; row_up < pn::kSettingsGroupRows; ++row_up)
             for (u32 column = 0; column < 8; ++column) {
                 const bool known =
                     (column == 0 && row_up == 2) || (column == 1 && row_up == 2) ||
-                    (column == 3 && row_up == 2) || (column == 4 && row_up == 2) ||
-                    (column == 6 && row_up == 2);
+                    (column == 3 && row_up == 2) || (column == 4 && row_up == 2);
                 if (known) continue;
                 require(!pn::settings_quant_cell(column, row_up) &&
                         !pn::settings_new_pattern_length_cell(column, row_up) &&
                         !pn::settings_scene_quant_cell(column, row_up) &&
-                        !pn::settings_scene_order_cell(column, row_up) &&
-                        !pn::settings_key_mode_cell(column, row_up),
+                        !pn::settings_scene_order_cell(column, row_up),
                         "a page-setting cell outside the controls has a control");
             }
     }

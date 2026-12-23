@@ -10,8 +10,9 @@
 // scenes red and pulsing for deletion. Keys mode maps an isomorphic note grid,
 // with drum box, punch-in FX and column 8 controls on drum tracks. User mode sets
 // root, scale, Brain, launch quantization, new pattern length, scene launch
-// quantization, scene order and default Keys layout (keys page or expanded
-// view). Note hooks run on the MIDI task; launches queue for the
+// quantization and scene order. On an instrument track Keys mode always starts
+// on the keys page (hybrid 6x6 grid); pressing Keys again switches to expanded
+// view. Note hooks run on the MIDI task; launches queue for the
 // pattern_cc controller update and settings pad presses queue for
 // settings_poll(). Stock COM/System menus are not touched. A mute affects the
 // whole track, survives pattern changes and shows the whole grid column red.
@@ -96,8 +97,8 @@ volatile u8 current_mode;
 volatile u8 current_track;
 // Keys mode on an instrument track: 1 shows the keys page layout (6x6 grid,
 // pitch bend pads, Clear pads, and arpeggiator and filter top-corner pages); 0
-// is the expanded view (8x8 grid only). Cleared when Keys mode is left or the
-// state resets.
+// is the expanded view (8x8 grid only). Keys mode always enters with 1; a
+// second Keys press toggles it. Cleared when Keys mode is left or reset.
 volatile u8 keys_page_layout;
 // Keys column 8 view in drum/keys page Keys mode (kKeysColumn8*). Reset when
 // the layout or selected track changes and when Keys mode is left.
@@ -332,9 +333,6 @@ const char* const kLengthLabels[pattern_cc::kPatternBars] = {
     "1 bar", "2 bars", "3 bars", "4 bars",
     "5 bars", "6 bars", "7 bars", "8 bars"
 };
-const char* const kKeyModeLabels[pattern_cc::kKeyModeChoices] = {
-    "expanded view", "keys page"
-};
 // The MIDI task queues settings actions; the controller path applies them and
 // shows the popup in settings_poll().
 
@@ -424,7 +422,7 @@ void popup_text(char* out, u32 size, const char* prefix, const char* label) {
 // Each slot packs the action in the high nibble and its value in the low nibble.
 enum SettingsAction {
     kActionRoot = 1, kActionScale, kActionBrain, kActionQuant,
-    kActionSceneOrder, kActionSceneQuant, kActionNewPatternLength, kActionKeyMode,
+    kActionSceneOrder, kActionSceneQuant, kActionNewPatternLength,
     kActionToggleNote
 };
 const u32 kSettingsQueue = 16;
@@ -671,8 +669,6 @@ void settings_pad(u32 column, u32 row_up) {
         queue_action(kActionSceneQuant, 0);
     } else if (settings_scene_order_cell(column, row_up)) {
         queue_action(kActionSceneOrder, 0);
-    } else if (settings_key_mode_cell(column, row_up)) {
-        queue_action(kActionKeyMode, 0);
     }
 }
 
@@ -720,9 +716,6 @@ u32 settings_key_state(u32 column, u32 row_up) {
         return settings_state(kLedSceneQuant, pattern_cc::scene_quantization() != pattern_cc::kQuantOff);
     if (settings_scene_order_cell(column, row_up))
         return settings_state(kLedSceneOrder, pattern_cc::scene_order() != 0);
-    if (settings_key_mode_cell(column, row_up))
-        return settings_state(kLedKeyMode,
-                              pattern_cc::default_key_mode() == pattern_cc::kKeyModeKeysPage);
     return 0;
 }
 
@@ -2584,11 +2577,9 @@ void set_mode(u32 value) {
     keys_page_layout = 0;
     if (current_mode == kModeKeys) {
         sync_keys_track();
-        if (!drum_track() && !loopview_active()) {
-            pattern_cc::ensure_settings();
-            if (pattern_cc::default_key_mode() == pattern_cc::kKeyModeKeysPage)
-                keys_page_layout = 1;
-        }
+        // Instrument tracks always enter on the hybrid keys page; expanded
+        // view is reached only by pressing Keys again in Keys mode.
+        if (!drum_track() && !loopview_active()) keys_page_layout = 1;
     }
     clear_settings_queue();
 }
@@ -2644,6 +2635,9 @@ void set_selected_track(u32 value) {
         keys_filter_target = 0;
     }
     current_track = static_cast<u8>(value);
+    // A newly selected instrument track starts on the hybrid keys page, not in
+    // expanded view.
+    keys_page_layout = (!drum_track() && !loopview_active()) ? 1 : 0;
 }
 
 u32 active_pattern() { return active_pattern_value(); }
@@ -3078,14 +3072,6 @@ void settings_poll(u32 now_us) {
                 popup_text(text, sizeof(text), "new pattern length: ",
                            next >= 1u && next <= pattern_cc::kPatternBars
                                ? kLengthLabels[next - 1u] : nullptr);
-                break;
-            }
-            case kActionKeyMode: {
-                const u32 next = pattern_cc::default_key_mode() == pattern_cc::kKeyModeKeysPage
-                    ? pattern_cc::kKeyModeExpanded : pattern_cc::kKeyModeKeysPage;
-                pattern_cc::set_default_key_mode(next);
-                popup_text(text, sizeof(text), "Keys layout: ",
-                           next < pattern_cc::kKeyModeChoices ? kKeyModeLabels[next] : nullptr);
                 break;
             }
             case kActionSceneOrder: {

@@ -98,20 +98,19 @@ int main() {
     require(pc::pattern_length_steps(1) == 16 && pc::pattern_length_steps(4) == 64 &&
             pc::pattern_length_steps(8) == 128,
             "pattern length steps are wrong");
-    // Default Keys layout: expanded view (0) and keys page (1) only.
+    // Legacy Keys layout values: expanded view (0) and keys page (1) stay
+    // valid for compatibility, but every config loads on the keys page.
     require(pc::kKeyModeExpanded == 0 && pc::kKeyModeKeysPage == 1 &&
             pc::valid_key_mode(pc::kKeyModeExpanded) &&
             pc::valid_key_mode(pc::kKeyModeKeysPage) &&
             !pc::valid_key_mode(pc::kKeyModeChoices),
-            "default Keys layout range is wrong");
-    // Old configs (before version 9) load on the keys page; version 9 keeps
-    // the saved choice, including expanded view.
+            "legacy Keys layout range is wrong");
     require(pc::saved_key_mode(8, pc::kKeyModeExpanded) == pc::kKeyModeKeysPage,
             "a version 8 config did not default to the keys page");
     require(pc::saved_key_mode(8, pc::kKeyModeKeysPage) == pc::kKeyModeKeysPage,
             "a version 8 config lost the keys page");
-    require(pc::saved_key_mode(9, pc::kKeyModeExpanded) == pc::kKeyModeExpanded,
-            "a version 9 config lost expanded view");
+    require(pc::saved_key_mode(9, pc::kKeyModeExpanded) == pc::kKeyModeKeysPage,
+            "a version 9 config selected expanded view as the default");
     require(pc::saved_key_mode(9, pc::kKeyModeKeysPage) == pc::kKeyModeKeysPage,
             "a version 9 config lost the keys page");
     // A project companion's key and scale must be in range.
