@@ -323,15 +323,7 @@ int main() {
     require(!pn::launchpad_cc(18) && !pn::launchpad_cc(99) &&
             !pn::launchpad_cc(108) && !pn::launchpad_cc(123),
             "a non-Launchpad CC was consumed");
-    // Right column selects tracks 1 to 8, top (89) is track 1.
-    for (u32 track = 0; track < pn::kTracksSelectable; ++track) {
-        u32 got = 99;
-        require(pn::track_for_cc(89 - 10 * track, 127, got) && got == track,
-                "a right-column CC selected the wrong track");
-        require(!pn::track_for_cc(89 - 10 * track, 0, got) && got == track,
-                "a right-column release changed the track");
-    }
-    // Pattern view track-column buttons: bars 1 to 4 are top four (89..59),
+    // Pattern and Keys view track-column buttons: bars 1 to 4 are top four (89..59),
     // send 1/2 are 49/39, mixer is 29 and the purple scene save button is 19.
     for (u32 bars = 1; bars <= pn::kPatternLengthBars; ++bars) {
         u32 got = 99;
@@ -417,11 +409,6 @@ int main() {
                 "a zero volume did not map to the -60 dB row");
         require(pn::pattern_volume_fader_row(0xffffffffu) == 7,
                 "an above-maximum volume did not clamp to the top row");
-    }
-    {
-        u32 got = 99;
-        require(!pn::track_for_cc(19 - 10, 127, got) && got == 99, "CC 9 selected a track");
-        require(!pn::track_for_cc(88, 127, got) && got == 99, "CC 88 selected a track");
     }
     // Drum samples are MIDI 53 to 76 in a 6-column by 4-row box.
     for (u32 row = 0; row < pn::kDrumRows; ++row)

@@ -524,24 +524,34 @@ Holding Session 0.4 s in Pattern view enters the Pattern delete view. The
 Drums/Scene button (CC 96, green when
 active) selects Scene mode (mode 2), Keys (CC 97) selects Keys mode (mode 1)
 and User (CC 98) selects User settings mode (mode 3).
-In Keys mode the right column, channel 1 CC 19, 29, 39, 49, 59, 69, 79 and 89,
-selects the Keys track 1 to 8: CC 89 (the top button) is track 1 and CC 19 is
-track 8. The Keys track is separate from the XY's selected track and stays the
-same across mode changes and XY track changes, so the pad can play a second
-instrument while the XY stays on another track.
-In Pattern view the right column is the track column: the top four buttons
-(CC 89, 79, 69, 59) set the active pattern's length (the top button is bar 1)
-on release: a short press sets bars 1 to 4 and holding the Shift pad (CC 19) while
-pressing a bar button adds 4 for bars 5 to 8, while the held bar pads show the
-resulting high bars 5 to 8 in pink (the held bar pulses pink and bars past the
-target are dark); the fifth
+Keys mode follows stock's selected (active) track byte `840a0534` across tracks
+1 to 16. The capability stores no separate Keys track, and the right column
+does not select a track. Changing the XY active track changes the Keys track
+and clears held notes and column 8 holds.
+In Pattern view and Keys mode the right column, channel 1 CC 19, 29, 39, 49,
+59, 69, 79 and 89, works on the active track. The top four buttons (CC 89, 79,
+69, 59) set the active pattern's length (the top button is bar 1) on release: a
+short press sets bars 1 to 4 and holding the Shift pad (CC 19) while pressing a
+bar button adds 4 for bars 5 to 8, while the held bar pads show the resulting
+high bars 5 to 8 in pink (the held bar pulses pink and bars past the target are
+dark). In Pattern view they act on each track column's pattern. In Keys mode
+they act on the active track's current pattern, and the top-left 2x4 Keys bar
+pads use the same rules with the held bar shown in the right column. The fifth
 (CC 49) and sixth (CC 39) are the green FX I and light blue FX II send buttons,
-the seventh (CC 29) is the amber mixer button and latches or previews track
-volume faders with mute pads on the bottom row, and the bottom button (CC 19)
-is purple and is the generic Shift pad.
+and the seventh (CC 29) is the amber mixer button. In Pattern view they latch
+or preview send and volume faders for all track columns with mute pads on the
+bottom row. In Keys mode they turn grid column 8 into that fader for the active
+track: a tap switches column 8 to its send or volume view, a tap of the same
+button closes it, and a tap of another switches it. Holding one previews live
+values in column 8 only; release restores the live value and the previous
+column 8 view. In Expanded view and loopview, `keys_column8()` is
+`kKeysColumn8None`, so the Send 1, Send 2 and Mixer buttons and their previews
+do nothing there; the bar buttons and Shift pad still work. The mixer bottom row
+toggles the active track's mute and stays muted after release. The bottom button (CC 19) is purple and is the generic
+Shift pad; in Keys mode it also gates the create pad in column 8 pattern views.
 The active pattern is the last pattern triggered from the pad, or
 else the current pattern of stock's selected track. Selecting another track on
-the XY or from Keys clears the last-triggered pattern cache, so the bar display
+the XY clears the last-triggered pattern cache, so the bar display
 follows the newly selected track's current pattern. The top four LEDs always
 show the active pattern's length (off when there is no active pattern): bars 1
 to 4 are white with the playing bar pulsing light blue; while a bar from 5 to 8
@@ -557,13 +567,14 @@ User still change mode. While Launch XY is on, the mode buttons, arrows and
 right-column CCs are consumed instead of reaching stock's control-change
 handler, so CC 19, 29 and 39 do not also change stock track parameters. When
 Launch XY is off, only User (CC 98) is consumed; all other CCs pass through,
-including `pattern_cc` (CC 108 to 123). The Keys track is stored in the capability and is not written
-to stock's selected-track byte `840a0534`; the XY keeps its own selected track.
-Keys notes route to the Keys track, and the column 8 bar views and keys page bars
-act on the Keys track's current pattern. `selected_track()` reads stock's
-selected-track byte while it is 0 to 15, so XY track selection is visible to
-extensions; `keys_track()` returns the Keys track 0 to 7, and `keys_recording()`
-returns nonzero while stock has live recording armed or Record held.
+including `pattern_cc` (CC 108 to 123). Keys mode writes no separate Keys track:
+stock's selected-track byte `840a0534` is the Keys track. Keys notes route to
+the active track, and the column 8 fader views, keys page bars and arpeggiator
+act on the active track and its current pattern. `selected_track()` reads
+stock's selected-track byte while it is 0 to 15, so XY track selection is
+visible to extensions; `keys_track()` returns the same active track 0 to 15, and
+`keys_recording()` returns nonzero while stock has live recording armed or
+Record held.
 `<opxy/extension/PatternNotes.hpp>` gives an extension `page()`, `set_page(page)`,
 `track_bank()`, `set_track_bank(bank)`, `mode()`, `set_mode()`,
 `selected_track()`, `keys_track()`, `keys_recording()`, `active_pattern()`, `held_pattern()`
@@ -579,8 +590,9 @@ active fader and restoring held temporary faders and performance send previews
 when the same project and generation remain loaded). `settings_poll(now_us)`
 takes the low 32 bits of motion time in microseconds for the delete-hold timer
 and refreshes held temporary faders. `pattern_length_hold()` returns 0 while no
-Pattern view bar button is held, otherwise the lower bar 1 to 4 in bits 0..3
-and bit 4 (`0x10`) when Shift is held at the press, selecting bars 5 to 8.
+pattern bar pad is held (right-column buttons in Pattern view and Keys mode, or
+the top-left Keys bar pads), otherwise the lower bar 1 to 4 in bits 0..3 and
+bit 4 (`0x10`) when Shift is held at the press, selecting bars 5 to 8.
 
 In Pattern view the note is silenced: stock's note-on handler sees velocity 0,
 takes its release path and finds no held note, so the track plays no regular
@@ -783,16 +795,16 @@ on while the arp is on); column 6 rows 0 and 1 are the pitch bend pads (row 0
 down, row 1 up), with bit 2 set while held and the corresponding role bit 24 or
 25 set. All eight pads of column 7 are the active column 8 view. The clear
 pads arm on a 0.4 s hold (`clear_hold_pad`/`clear_hold_armed`): release keeps
-the pulse, a press of the same pad clears the Keys track's active pattern notes
-(keeping locks) or parameters (keeping notes), and a press of the other Clear
-pad cancels the armed action. Playing a Keys note in Keys mode writes the
+the pulse, a press of the same pad clears the active track's current pattern
+notes (keeping locks) or parameters (keeping notes), and a press of the other
+Clear pad cancels the armed action. Playing a Keys note in Keys mode writes the
 velocity view's value into record byte `+2` and clears bit 0 of flags
 `+0x11` so stock uses it. Pitch bend follows the +/- key ramp: 600 cents a
 second to +/-200 cents (pressure -8191 for down, +8191 for up, 0 centered), at
 most one send every 20 ms, held pressure re-sent every 100 ms, and a ramp back
-to 0 on release; a changed track clears the old track at once. The arpeggiator
-controls always act on the selected Launchpad Keys track (`keys_track()`), never
-on stock's selected XY track. The toggle calls stock's player type/on setters
+to 0 on release; a changed active track clears the old track at once. The
+arpeggiator controls always act on the active XY track (`keys_track()`). The
+toggle calls stock's player type/on setters
 (`8d5861f0`, `8d5860a8`), selects type 2 and rebuilds default arpeggio
 parameters (`8d57f114`, `8d57ef3c`, `8d5863d8`, `8d586474`) when the track
 player is not already an arpeggiator, and option pads cycle the first three
@@ -803,22 +815,27 @@ record armed flag (`0x860c9b3b`) or Record held flag (`0x860c9b3c`) is set;
 the extension reads `keys_recording()`.
 
 In drum and keys page instrument Keys mode, Left and Right arrows cycle what
-column 7 does (`keys_column8()`): `kKeysColumn8Patterns1` (patterns 1 to 8,
+column 8 does (`keys_column8()`): `kKeysColumn8Patterns1` (patterns 1 to 8,
 pattern launch, the default), `kKeysColumn8Patterns2` (patterns 9 to 16,
 skipped when empty), `kKeysColumn8Velocity`, `kKeysColumn8Volume`,
-`kKeysColumn8Send1`, `kKeysColumn8Send2`, then wrap. `Patterns2` is skipped when
+`kKeysColumn8Send1`, `kKeysColumn8Send2`, then wrap. Tapping Send 1 (CC 49),
+Send 2 (CC 39) or Mixer (CC 29) selects that send or volume view for the active
+track; tapping the same button closes it to `Patterns1`, and tapping another
+switches view. Holding a send or mixer button previews live values while held
+and restores them and the previous view on release. `Patterns2` is skipped when
 the track has eight or fewer patterns or no pattern index 8 to count-1 has
 notes; if it becomes empty, `keys_column8()` falls back to `Patterns1`. Expanded
 view, loopview and other modes return `kKeysColumn8None` and ignore Left/Right.
-Changing track, toggling the Keys layout or leaving Keys mode resets the view
-to `Patterns1`.
+Changing the XY active track, toggling the Keys layout or leaving Keys mode
+resets the view to `Patterns1`.
 - Patterns 1 to 8 / 9 to 16: row_up 7 is the page's first pattern (index 0 or
   8), row_up 0 the eighth. A press on an existing pattern calls
   `pattern_cc::control_change(108 + track, pattern + 1)` and sets the active
-  pattern; only a press at the track's pattern count (1 to 15) queues creating
-  the next pattern with `pattern_cc::queue_create` and selects it. Pads beyond
-  the count do nothing. Pattern views are always create-enabled, and the
-  extension turns only the next pattern pad red.
+  pattern; only a press at the track's pattern count (1 to 15) with the Shift
+  pad held queues creating the next pattern with `pattern_cc::queue_create` and
+  selects it. Pads beyond the count do nothing. Pattern views are create-enabled
+  only while the Shift pad is held (`pattern_create_shift()`); the extension
+turns only the next pattern pad red then, and the other missing pads stay dark.
 - Velocity: rows 0 to 7 set `keys_velocity_level` with `keys_velocity_value(row_up)`
   (16, 32, 48, 64, 80, 96, 112, 127), default row 7 (127). It survives track and
   mode changes and resets on capability reset.
@@ -827,10 +844,10 @@ to `Patterns1`.
   `8d5acf28`; row_up 0 toggles the track mute with `8d5934fc`.
 - Send 1 / Send 2: all rows store track parameter 22 or 23 with
   `pattern_send_level_word(row_up)` through `8d5acf28`.
-`keys_column8_fader()` returns the Keys track's current fader row 0 to 7
+`keys_column8_fader()` returns the active track's current fader row 0 to 7
 for the velocity view, or the volume/send row for those views (volume row 0
-does not occur; it is the mute pad), or 0xffffffff for patterns and inactive
-views. `key_state` returns 0 for column 7 while a column 8 view is active, so
+does not occur; it is the mute pad), or the live target value while a held
+Send/Mixer button previews, or 0xffffffff for patterns and inactive views. `key_state` returns 0 for column 7 while a column 8 view is active, so
 the extension draws those views. The extension shows the fader rows like
 Pattern view faders and the pattern pages with the Pattern view pad colours.
 
@@ -988,16 +1005,18 @@ when on and dim white when off, pattern bar pads white/light blue for bars 1 to
 4 and pink for bars 5 to 8, and pads outside the grid or MIDI range dark. In the
 Keys column 8 views the velocity fader current row is light blue-green (33),
 the volume and send markers stay light blue/green, the pattern pages show only
-the next pattern pad red, and the Left/Right arrows use each view's colour. A note actively playing on the selected track turns its keys pad
+the next pattern pad red while Shift is held, and the Left/Right arrows use
+each view's colour. A note actively playing on the selected track turns its keys pad
 green, or red while stock has live recording armed or Record held (`keys_recording()`); on
 a drum track the sounding drum pad flashes white unless it is muted. The active
 mode button is green (including Scene mode) and the other dim white. In Pattern view the active page and bank arrows are
 green and the others dim white. In User settings mode the active mode button is
-green and the other three are dim white. In Keys mode the right column shows
-the selected track green and the other seven dim white; in Pattern view its top
-four length pads show the active pattern's bars 1 to 4 (white, with the playing
-bar pulsing light blue; dark without an active pattern), or bars 5 to 8 in pink
-while a bar from 5 to 8 plays, and the grid highlights the selected track's
+green and the other three are dim white. In Keys mode the right column shows the
+active track's pattern bars and the Send 1, Send 2, Mixer and Shift buttons, the
+same as Pattern view, with no track-selection highlight. In both Pattern view
+and Keys mode its top four length pads show the active pattern's bars 1 to 4
+(white, with the playing bar pulsing light blue; dark without an active
+pattern), or bars 5 to 8 in pink while a bar from 5 to 8 plays, and the grid highlights the selected track's
 column (playing pattern light blue-green 33, other note pads dim light
 blue-green 35); the fifth and sixth
 send buttons are green and light blue, the seventh is the amber mixer button

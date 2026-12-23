@@ -6,15 +6,22 @@
 // A pad note names one track and pattern: column c is track c + 1 in the
 // current bank, row r (top first) is pattern r + 1 on the current page.
 // Pattern view: Up/Down (CC 91/92) select pages 1..8 or 9..16; Left/Right
-// (CC 93/94) select track banks 1..8 or 9..16; top four track-column buttons
+// (CC 93/94) select track banks 1..8 or 9..16; top four right-column buttons
 // (CC 89, 79, 69, 59) set the active pattern's length on release: a short
 // press sets bars 1 to 4, and holding the Shift pad (the purple bottom button, CC 19)
 // while pressing them adds 4 (bars 5 to 8), while the held bar pads show the
 // resulting high bars in pink; fifth and sixth (CC 49/39) are FX I/II send
 // buttons; seventh (CC 29) is the amber mixer button. Pressing a send or
-// mixer button shows its temporary fader page at once; a release without a
-// fader change latches the page with persistent values, while changing a value
-// while held previews live and restores the saved live values on release. Empty
+// mixer button in Pattern view shows its temporary fader page on every track
+// column at once; a release without a fader change latches the page with
+// persistent values, while changing a value while held previews live and
+// restores the saved live values on release. In Keys mode the right column
+// keeps these controls for the active track: bars set its current pattern
+// length, and Send 1, Send 2 and Mixer switch grid column 8 to that fader for
+// the active track (tap the same button to close, another to switch; hold to
+// preview live and restore the previous value and view on release); Expanded
+// view and loopview have no column 8 fader view, so Send 1, Send 2 and Mixer do
+// nothing there while the bars and Shift pad still work. Empty
 // existing patterns are dim white; with Shift held, only the next pattern pad
 // is red, and tapping it creates and launches the next pattern. Scene mode
 // (CC 96, green) shows all 64 scenes; only used scenes are lit (a queued scene
@@ -26,14 +33,17 @@
 // view enters Pattern delete view; holding a pattern pad 0.4 s and releasing
 // it deletes that pattern. Releasing
 // Session in Pattern view opens Performance mode, and from Performance or any
-// other mode opens Pattern view. Keys mode (CC 97) maps an isomorphic grid,
-// with per-track octave; on a drum track the 6x4 sample box plays the 24 drum
+// other mode opens Pattern view. Keys mode (CC 97) follows the XY's selected
+// (active) track across tracks 1 to 16 and maps an isomorphic grid, with
+// per-track octave; on a drum track the 6x4 sample box plays the 24 drum
 // samples, the top-left holds the active pattern's 2x4 bars and the red Clear
 // notes and Clear parameters pads, column 6/7 hold the arpeggiator controls
 // and the red mute modifier at the bottom (hold it and tap a drum pad to mute
-// or restore that pad's saved level), and column 8 shows the selected column 8
+// or restore that pad's saved level), and column 8 shows the active column 8
 // view: pattern launch by default, then velocity, track volume and the FX I/II
-// sends chosen with Left/Right arrows. On an instrument track Keys mode starts
+// sends chosen with Left/Right arrows, Send 1/Send 2/Mixer taps, or a held
+// Send/Mixer preview. In column 8 pattern views the Shift pad gates the next-
+// pattern create pad. On an instrument track Keys mode starts
 // in the saved default layout (keys page or expanded view); pressing Keys again
 // toggles the keys page layout: a 6x6 isomorphic grid, the active pattern's 2x4
 // bars and red Clear pads at the top-left, pitch bend pads in column 7 with the
@@ -53,11 +63,15 @@ const u32 kPads = 64;
 // The Launchpad Mini MK3 top buttons in Programmer mode.
 const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
           kSession = 95, kScene = 96, kKeys = 97, kUser = 98;
-// The right column buttons: 89 (top) is track 1 and 19 (bottom) is track 8.
-const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10, kTracksSelectable = 8;
-// Pattern view track column: top four set length (short press bars 1 to 4,
-// with the Shift pad held bars 5 to 8), fifth/sixth send faders, seventh mixer faders,
-// bottom purple (19) generic Shift pad.
+// The right column CCs: 89 (top) to 19 (bottom), step 10.
+const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10;
+// Keys mode follows the XY's selected track across all 16 tracks.
+const u32 kKeysTracks = pattern_cc::kTracks;
+// Right column in Pattern view and Keys mode: top four set the active track's
+// pattern length (short press bars 1 to 4, with the Shift pad held bars 5 to
+// 8), fifth/sixth send faders, seventh mixer faders, bottom purple (19)
+// generic Shift pad. In Keys mode Send 1/Send 2/Mixer turn column 8 into the
+// active track's fader instead of showing all track columns.
 const u32 kPatternShiftPadCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
           kPatternSend2Cc = 39, kPatternLengthBars = 4;
 const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
@@ -260,11 +274,6 @@ inline bool right_column_cc(u32 number) {
 }
 inline bool launchpad_cc(u32 number) {
     return right_column_cc(number) || (number >= kArrowUp && number <= kUser);
-}
-inline bool track_for_cc(u32 number, u32 value, u32& track) {
-    if (!value || !right_column_cc(number)) return false;
-    track = (kTrackTopCc - number) / kTrackStep;
-    return track < kTracksSelectable;
 }
 inline i32 octave_after(u32 number, u32 value, i32 current) {
     if (!value) return current;

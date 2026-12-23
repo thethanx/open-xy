@@ -5,16 +5,22 @@
 // the Launchpad Mini MK3 pad page (0: patterns 1 to 8, 1: patterns 9 to 16),
 // track bank (0: tracks 1 to 8, 1: tracks 9 to 16), the view mode (0 Pattern
 // view, 1 Keys mode, 2 Scene mode, 3 User pad settings, 4 Performance mode),
-// the selected track (0..7, chosen by the right column CCs 19..89 in Keys
-// mode), and the pad LED state. In Pattern view the right column is the track
-// column: the top four buttons show/set the active pattern's length on release
-// (short press bars 1 to 4; with the Shift pad held bars 5 to 8; bars 5 to 8 show
-// pink), the fifth and sixth are the FX I and FX II send buttons, the seventh
-// is the amber mixer button, and the bottom purple button (CC 19) is the
-// generic Shift pad. Pressing a send or mixer button shows its temporary fader
-// page at once; releasing it without a change latches the page with persistent
+// the active track (0..15, stock's selected track in Keys mode too), and the
+// pad LED state. In Pattern view and Keys mode the right column works on the
+// active track; Keys mode has no track selection. The top four buttons
+// show/set the active pattern's length on release (short press bars 1 to 4;
+// with the Shift pad held bars 5 to 8; bars 5 to 8 show pink). The fifth and
+// sixth are the FX I and FX II send buttons, the seventh is the amber mixer
+// button, and the bottom purple button (CC 19) is the generic Shift pad. In
+// Pattern view pressing a send or mixer button shows a fader page on every
+// track column: releasing it without a change latches the page with persistent
 // values, while changing a value while held previews live and restores the
-// previous live values on release. Empty existing patterns are dim white; with
+// previous live values on release. In Keys mode tapping Send 1, Send 2 or
+// Mixer switches column 8 to that fader view for the active track, tapping the
+// same button again closes it, and another switches it; holding one previews
+// live values in column 8 only and restores them and the previous view on
+// release. In Expanded view and loopview column 8 has no fader view, so Send
+// 1, Send 2 and Mixer do nothing there; the bar buttons and Shift pad work. Empty existing patterns are dim white; with
 // the Shift pad held, only the next pattern pad is red and tapping it creates
 // and launches the next pattern. Scene mode turns all
 // 64 pads into scenes 1 to 64; only used scenes are lit, and a queued scene
@@ -41,9 +47,10 @@
 // through the pattern launch view (patterns 1 to 8, then patterns 9 to 16 when
 // that page has notes), the velocity fader, the track volume fader, and the
 // FX I and FX II send faders. Pattern launch is the default. The velocity fader
-// sets the velocity of notes sent to the Keys track in Keys mode. In the keys
-// patterns views Shift is always on: only the next pattern pad is red and
-// tapping it creates and launches the next pattern.
+// sets the velocity of notes sent to the active track in Keys mode. In the keys
+// patterns views the Shift pad gates creating: while Shift is held only the
+// next pattern pad is red and tapping it creates and launches the next
+// pattern; without Shift it is dark and inert.
 // On a drum track the 6x4 sample box occupies the bottom-left of columns 1
 // to 6, the top-left holds the bars and Clear pads, columns 6 and 7 hold the
 // arpeggiator controls, the selected column 8 view fills column 8, and the red
@@ -70,7 +77,7 @@ const u32 kSendModeOff = 0, kSendModeFx1 = 1, kSendModeFx2 = 2, kSendModeVolume 
 const u32 kLedOutOfScale = 32768;
 // Keys column 8 views in drum and keys page instrument Keys mode, in cycle
 // order: patterns 1-8 (pattern launch, the default), patterns 9-16 when the
-// selected track has notes there, velocity, volume, send 1 and send 2.
+// active track has notes there, velocity, volume, send 1 and send 2.
 // keys_column8() returns one of these values, or kKeysColumn8None outside
 // drum/keys page Keys mode (including expanded view and loopview). The active
 // pattern's bars are in the top-left 2x4 box instead of column 8.
@@ -151,15 +158,15 @@ void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
 // the normal Keys grid and clears pending loop commands.
 u32 keys_loopview() __asm__("sdk_pattern_notes_keys_loopview");
 
-// The XY's selected track as shown by stock (0..15 while valid, else the Keys
-// track). Pattern view highlights this track's column and falls back to its
-// current pattern.
+// The XY's selected track as shown by stock (0..15 while valid, else the active
+// Keys track). Pattern view highlights this track's column and falls back to
+// its current pattern; Keys mode follows it.
 u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 
-// The Keys track 0..7 (track 1..8). The right column selects it in Keys mode.
-// It is independent of the XY's selected track and stays the same across mode
-// changes and XY track changes. Keys notes route to this track, and the column
-// 8 bar views and keys page bars act on its current pattern.
+// The Keys track 0..15 (track 1..16), the same as the XY's active track.
+// Keys mode follows the XY selected track and the right column does not select
+// a track. Keys notes route to this track, and the arpeggiator, pitch bend,
+// column 8 fader views and keys page bars act on it and its current pattern.
 u32 keys_track() __asm__("sdk_pattern_notes_keys_track");
 
 // Nonzero while stock is recording live notes (Record held, or recording
@@ -182,14 +189,17 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // kKeysColumn8None in expanded view, loopview or another mode.
 u32 keys_column8() __asm__("sdk_pattern_notes_keys_column8");
 // Nonzero when pattern create pads are active: the Shift pad is held in
-// Pattern view, or a keys column 8 patterns view is active (Shift always on
-// there). Pattern view LEDs use it: empty existing patterns are dim white, and
-// with this set only the next pattern pad (the track's pattern count) is red.
+// Pattern view or in a Keys column 8 patterns view. Pattern LEDs use it: empty
+// existing patterns are dim white, and with this set only the next pattern pad
+// (the track's pattern count) is red; without it the next pattern pad stays
+// dark and inert.
 u32 pattern_create_shift() __asm__("sdk_pattern_notes_pattern_create_shift");
 // Current fader row (0..7) for the velocity, volume or send fader column 8
-// views, or 0xffffffff when no fader view is active. Velocity results use all
-// eight rows, with row 7 (top) at velocity 127 and row 0 at 16. Volume uses
-// rows 1..7 with row 0 as the mute pad, as the Pattern view mixer does.
+// views, or 0xffffffff when no fader view is active. While a Send or Mixer
+// button is held in Keys mode it returns the live preview row for the active
+// track. Velocity results use all eight rows, with row 7 (top) at velocity 127
+// and row 0 at 16. Volume uses rows 1..7 with row 0 as the mute pad, as the
+// Pattern view mixer does.
 u32 keys_column8_fader() __asm__("sdk_pattern_notes_keys_column8_fader");
 // Pattern view fader state. send_mode is kSendModeOff, kSendModeFx1,
 // kSendModeFx2 or kSendModeVolume; a latched (tapped) page stays until closed
@@ -254,8 +264,10 @@ u32 pattern_delete_view() __asm__("sdk_pattern_notes_pattern_delete_view");
 // The extension pulses that pad until release.
 u32 pattern_delete_hold() __asm__("sdk_pattern_notes_pattern_delete_hold");
 
-// Nonzero while a Pattern view bar button is held: the lower bar 1..4 in bits
-// 0..3 and bit 4 (0x10) when the Shift pad was held (adds 4 bars).
+// Nonzero while a pattern bar pad is held for pattern length (right-column
+// buttons in Pattern view and Keys mode, or the top-left Keys bar pads): the
+// lower bar 1..4 in bits 0..3 and bit 4 (0x10) when the Shift pad was held
+// (adds 4 bars).
 u32 pattern_length_hold() __asm__("sdk_pattern_notes_pattern_length_hold");
 
 // Reset page, bank, held notes and faders (restoring a held temporary fader
