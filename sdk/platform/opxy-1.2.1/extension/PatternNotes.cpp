@@ -880,6 +880,9 @@ bool scene_live(u32 project, u32& live) {
 }
 void set_active_pattern(u32 track, u32 pattern) {
     if (track >= pattern_cc::kTracks || pattern >= pattern_cc::kPatterns) return;
+    const u32 active = track * 16u + pattern + 1u;
+    if (length_pending_bars && length_pending_active != active)
+        clear_length_pending();
     active_pattern_track = static_cast<u8>(track);
     active_pattern_index = static_cast<u8>(pattern);
     active_pattern_project = word(kProject);
@@ -2960,6 +2963,17 @@ void settings_poll(u32 now_us) {
         stock_track_seen = 0xff;
     }
     sync_keys_track();
+    // A pending length target belongs to the active pattern it was armed for.
+    // Discard it when the active pattern changes or leaves Pattern/Keys mode.
+    if (length_pending_bars) {
+        if (current_mode != kModePatterns && current_mode != kModeKeys) {
+            clear_length_pending();
+        } else {
+            const u32 active = current_mode == kModePatterns
+                ? active_pattern_value() : track_pattern_value(current_track);
+            if (!active || active != length_pending_active) clear_length_pending();
+        }
+    }
     refresh_fader_hold();
     service_loopview_commands();
 #if defined(__bfin__)
@@ -3265,6 +3279,8 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                                 length_button_down = static_cast<opxy::u8>(bars);
                                 const opxy::u32 active = current_mode == kModePatterns
                                     ? active_pattern() : track_pattern_value(current_track);
+                                if (length_pending_bars && length_pending_active != active)
+                                    clear_length_pending();
                                 if (!active) {
                                     clear_length_pending();
                                 } else if (length_pending_bars == bars &&

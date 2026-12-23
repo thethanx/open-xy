@@ -897,6 +897,33 @@ int main() {
     cc(pn::kTrackTopCc - 20, 0);
     cc(pn::kPatternShiftPadCc, 0);
 
+    // Returning to the pattern that was armed before a pattern switch must not
+    // confirm the old target on its first tap.
+    reset_memory();
+    cc(pn::kTrackTopCc - 20, 127);  // arm bar 3 for pattern 1
+    require(sdk_pattern_notes_pattern_length_hold() == 3);
+    cc(pn::kTrackTopCc - 20, 0);
+    require(pad(71) == 0 && last_on_velocity == 0);  // launches pattern 2
+    release_pad_note_on(71);  // end the held-source copy candidate
+    require(sdk_pattern_notes_active_pattern() == 2);
+    sdk_pattern_notes_settings_poll(0);
+    require(sdk_pattern_notes_active_pattern() == 2);
+    require(sdk_pattern_notes_pattern_length_hold() == 0);
+    require(pad(81) == 0 && last_on_velocity == 0);  // return to pattern 1
+    require(sdk_pattern_notes_active_pattern() == 1);
+    require(sdk_pattern_notes_pattern_length_hold() == 0);
+    cc(pn::kTrackTopCc - 20, 127);  // first tap arms again, no length change
+    require(pattern_cc::length_calls == 0);
+    require(sdk_pattern_notes_pattern_length_hold() == 3);
+    cc(pn::kTrackTopCc - 20, 0);
+    cc(pn::kTrackTopCc - 20, 127);  // second tap confirms 3 bars
+    require(pattern_cc::length_calls == 1 &&
+            pattern_cc::last_length_track == 0 &&
+            pattern_cc::last_length_pattern == 0 &&
+            pattern_cc::last_length_bars == 3);
+    require(sdk_pattern_notes_pattern_length_hold() == 0);
+    cc(pn::kTrackTopCc - 20, 0);
+
     // Pressing Session while already in Pattern view switches to Performance
     // mode on release; the bottom three rows hold the 24 punch-in FX and
     // pressing one triggers it on track 9. Releasing Session again returns to

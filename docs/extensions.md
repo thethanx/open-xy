@@ -538,8 +538,9 @@ pink for bars 5 to 8) while bars up to the target are lit and later bars are
 dark. A second tap on the same pad confirms the length; a tap on another bar
 pad replaces the armed target. Release, and a press of a pattern pad while a
 length is armed, changes no length. In Pattern view they act on the active
-track's current pattern; in Keys mode they act on the active track's current
-pattern on the right column. The fifth
+pattern (the last launched pattern, or the selected track's current pattern);
+in Keys mode they act on the active track's current pattern on the right
+column. The fifth
 (CC 49) and sixth (CC 39) are the green FX I and light blue FX II send buttons,
 and the seventh (CC 29) is the amber mixer button. The button for the active
 send or mixer page pulses in its colour: the latched or held fader page in
