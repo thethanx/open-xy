@@ -42,6 +42,8 @@ opxy::u32 sdk_pattern_notes_keys_loopview() __asm__("sdk_pattern_notes_keys_loop
 opxy::u32 sdk_pattern_notes_keys_column8() __asm__("sdk_pattern_notes_keys_column8");
 opxy::u32 sdk_pattern_notes_keys_column8_fader()
     __asm__("sdk_pattern_notes_keys_column8_fader");
+opxy::u32 sdk_pattern_notes_pattern_create_shift()
+    __asm__("sdk_pattern_notes_pattern_create_shift");
 opxy::u32 sdk_pattern_notes_selected_track() __asm__("sdk_pattern_notes_selected_track");
 opxy::u32 sdk_pattern_notes_keys_track() __asm__("sdk_pattern_notes_keys_track");
 opxy::u32 sdk_pattern_notes_keys_recording() __asm__("sdk_pattern_notes_keys_recording");
@@ -107,12 +109,16 @@ struct PerfSendHold {
 volatile PerfSendHold perf_send_hold[8];
 volatile u8 perf_send_pad[kPads];
 // Drum page red mute modifier: holding the bottom-right pad and tapping a drum
-// pad sets its live note velocity to zero and the pattern notes of that drum
-// pitch to velocity zero; tapping it again restores the saved velocities.
+// pad turns its level byte down to muted (-30 dB); tapping it again restores
+// the saved level.
 volatile u8 drum_mute_held;
-volatile u32 drum_mute_mask[kTracksSelectable];
-volatile u8 drum_mute_synced[kTracksSelectable];
+volatile i8 drum_mute_saved[kTracksSelectable][kDrumNotes];
+volatile u32 drum_mute_saved_mask[kTracksSelectable];
 volatile u32 drum_mute_project, drum_mute_generation;
+// Keys Clear notes/Clear parameters pads: the pad and action held for the 0.4 s
+// long press, and whether the press passed the hold threshold.
+volatile u8 clear_hold_pad = 0xff, clear_hold_which, clear_hold_armed;
+volatile u32 clear_hold_press_us, clear_hold_project, clear_hold_generation;
 // Per-track Keys octaves; track 3 (index 2) starts one octave down.
 volatile i8 key_octaves[kTracksSelectable] = {0, 0, -1, 0, 0, 0, 0, 0};
 // Mapped MIDI note held by each pad (index row_up * 8 + column), stored as
@@ -228,11 +234,12 @@ i32 keys_bend_cents;
 // overlapping messages cannot clear or consume another pad's suppression.
 volatile u8 suppress_pending[kPads];
 const u32 kProjectDirty = 0x8d585ee8;
+const u32 kRefreshTrack = 0x8d587668, kPublishTrack = 0x8d597730;
 // kProject points to the current project data (scenes, patterns). Stock's GUI
 // parameter object is separate and fixed at kProjectBase; its live track words
 // start at kProjectBase + 0x4080, and 8d5acea8/8d5acf28 take kProjectBase.
 const u32 kProject = 0x840a0524, kProjectGeneration = 0x840a0538;
-const u32 kProjectBase = 0x86bd027c;
+const u32 kProjectBase = 0x86bd027c, kPadLevel = 0x1d, kPublishPad = 0x8d4d5f18;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6, kFlagsOffset = 16;
 const u32 kSceneUsedOffset = 32;
 const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
@@ -441,12 +448,21 @@ void release_delete_hold() {
     }
     clear_delete_hold();
 }
+void clear_clear_hold() {
+    clear_hold_pad = kNoPad;
+    clear_hold_which = 0;
+    clear_hold_armed = 0;
+    clear_hold_press_us = 0;
+    clear_hold_project = 0;
+    clear_hold_generation = 0;
+}
 void clear_pattern_modifiers() {
     held_length_bars = 0;
     held_length_shift = 0;
     held_length_used = 0;
     shift_pad_held = 0;
     clear_delete_hold();
+    clear_clear_hold();
     pattern_copy_active = 0;
     pattern_copy_track = 0;
     pattern_copy_source = 0;
@@ -475,7 +491,7 @@ void clear_pattern_controls() {
     session_press_us = 0;
     pattern_delete_mode = 0;
     keys_page_layout = 0;
-    keys_column8_page = kKeysColumn8Bars;
+    keys_column8_page = kKeysColumn8Volume;
     keys_bend_up = 0;
     keys_bend_down = 0;
     drum_mute_held = 0;
@@ -491,6 +507,13 @@ void clear_pad_holds() {
     drum_mute_held = 0;
     clear_loopview_commands();
     clear_delete_hold();
+    clear_clear_hold();
+}
+void clear_drum_mute_saved() {
+    for (u32 track = 0; track < kTracksSelectable; ++track) {
+        drum_mute_saved_mask[track] = 0;
+        for (u32 i = 0; i < kDrumNotes; ++i) drum_mute_saved[track][i] = 0;
+    }
 }
 
 void keys_bend_ramp(u32 now) {
@@ -565,10 +588,7 @@ void reset_launchpad_state() {
     release_held_notes();
     clear_pad_holds();
     clear_pattern_controls();
-    for (u32 track = 0; track < kTracksSelectable; ++track) {
-        drum_mute_mask[track] = 0;
-        drum_mute_synced[track] = 0;
-    }
+    clear_drum_mute_saved();
     drum_mute_project = 0;
     drum_mute_generation = 0;
     scene_held = 0;
@@ -751,95 +771,60 @@ bool drum_note_has_sample(u32 track, u32 note) {
     return false;
 }
 // Pattern record layout (docs/abi-1.2.1.md): track blocks hold 16 records of
-// 0x53f4 bytes; each record's note list starts at +0x457c.
+// 0x53f4 bytes; each record's note list starts at +0x457c, its step locks at
+// +0x258 (42 halfwords a step, 0x54 bytes, 128 steps), its 64-bit step masks at
+// +0x2c58, the mask union at +0x3058 and the slide byte at +0x3060.
 const u32 kMutePatternsOffset = 0xd7c, kMuteTrackBytes = 0x53f44;
 const u32 kMutePatternBytes = 0x53f4, kMuteNotesOffset = 0x457c;
+const u32 kRecordEditedFlag = 0x14, kRecordEditedBit = 8;
+const u32 kRecordLocks = 0x258, kRecordLockStepBytes = 0x54, kRecordLockSteps = 128;
+const u32 kRecordMasks = 0x2c58, kRecordMaskBytes = 8;
+const u32 kRecordMaskUnion = 0x3058, kRecordSlide = 0x3060;
 
-void sync_drum_mute_track(u32 track) {
-    const u32 project = word(kProject);
-    const u32 generation = word(kProjectGeneration);
-    if (project != drum_mute_project || generation != drum_mute_generation) {
-        for (u32 t = 0; t < kTracksSelectable; ++t) {
-            drum_mute_mask[t] = 0;
-            drum_mute_synced[t] = 0;
-        }
-        drum_mute_project = project;
-        drum_mute_generation = generation;
-    }
-    if (track >= kTracksSelectable || drum_mute_synced[track]) return;
-    drum_mute_synced[track] = 1;
-    drum_mute_mask[track] = 0;
-    if (!project || word(kProject + 4)) return;
-    u32 patterns = pattern_cc::pattern_count(track);
-    if (patterns > pattern_cc::kPatterns) patterns = pattern_cc::kPatterns;
-    const u32 base = project + kMutePatternsOffset + track * kMuteTrackBytes;
-    for (u32 p = 0; p < patterns; ++p) {
-        const notes::Container* list =
-            at<const notes::Container>(base + p * kMutePatternBytes + kMuteNotesOffset);
-        for (u32 i = 0; i < notes::capacity; ++i) {
-            const notes::Note& note = list->slots[i].note;
-            if (!note.padding || note.pitch < kDrumFirstNote ||
-                note.pitch >= kDrumFirstNote + kDrumNotes) continue;
-            drum_mute_mask[track] |= 1u << (note.pitch - kDrumFirstNote);
-        }
-    }
+// Stock's signed per-key level byte for one drum note, or 0 dB when the key
+// has no pad record.
+i32 drum_note_level(u32 track, u32 note) {
+    const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
+    return record ? static_cast<signed char>(record[kPadLevel]) : 0;
 }
-
-bool drum_muted(u32 track, u32 note) {
-    if (track >= kTracksSelectable || note < kDrumFirstNote ||
-        note >= kDrumFirstNote + kDrumNotes) return false;
-    sync_drum_mute_track(track);
-    return (drum_mute_mask[track] & (1u << (note - kDrumFirstNote))) != 0;
+// Write one drum pad's saved level byte and publish it, mirroring stock's own
+// per-key editor (8d4d5f18) and dirty marker (8d585ee8).
+void write_drum_level(u32 track, u32 note, i32 db) {
+    unsigned char* record = static_cast<unsigned char*>(pad_region(track, note));
+    if (!record) return;
+    const i32 current = static_cast<signed char>(record[kPadLevel]);
+    if (current == db) return;
+    record[kPadLevel] = static_cast<unsigned char>(static_cast<signed char>(db));
+    stock<void()>(kProjectDirty)();
+    stock<void(u32)>(kPublishPad)(note);
 }
-
-// Set or restore the velocity of every pattern note of one drum pitch on the
-// track. The note's padding byte stores the velocity saved while muted; stock
-// leaves padding unused. The project is marked changed when a note changes.
-void apply_drum_mute(u32 track, u32 note, bool mute) {
-    const u32 project = word(kProject);
-    if (!project || word(kProject + 4)) return;
-    u32 patterns = pattern_cc::pattern_count(track);
-    if (patterns > pattern_cc::kPatterns) patterns = pattern_cc::kPatterns;
-    const u32 base = project + kMutePatternsOffset + track * kMuteTrackBytes;
-    bool changed = false;
-    for (u32 p = 0; p < patterns; ++p) {
-        notes::Container& list =
-            *at<notes::Container>(base + p * kMutePatternBytes + kMuteNotesOffset);
-        bool used[notes::capacity];
-        if (!notes::valid(list, used)) continue;
-        for (u32 i = 0; i < notes::capacity; ++i) {
-            if (!used[i]) continue;
-            notes::Note& entry = list.slots[i].note;
-            if (entry.pitch != static_cast<u8>(note)) continue;
-            if (mute) {
-                if (!entry.velocity) continue;
-                entry.padding = entry.velocity;
-                entry.velocity = 0;
-                changed = true;
-            } else if (entry.padding) {
-                entry.velocity = entry.padding;
-                entry.padding = 0;
-                changed = true;
-            }
-        }
-    }
-    if (changed) stock<void()>(kProjectDirty)();
-}
-
-// Hold the red mute pad and tap a drum pad: mute its live hits and zero its
-// pattern note velocities; tap again to restore the saved velocities.
+// Hold the red mute pad and tap a drum pad: an unmuted pad saves its level and
+// goes to off/muted; a muted pad returns to the saved level (0 dB if none).
 void toggle_drum_mute(u32 track, u32 note) {
     if (track >= kTracksSelectable || note < kDrumFirstNote ||
         note >= kDrumFirstNote + kDrumNotes) return;
-    sync_drum_mute_track(track);
-    const u32 bit = 1u << (note - kDrumFirstNote);
-    const bool muted = (drum_mute_mask[track] & bit) != 0;
-    if (muted) {
-        drum_mute_mask[track] &= ~bit;
-        apply_drum_mute(track, note, false);
+    const u32 project = word(kProject);
+    const u32 generation = word(kProjectGeneration);
+    if (project != drum_mute_project || generation != drum_mute_generation) {
+        clear_drum_mute_saved();
+        drum_mute_project = project;
+        drum_mute_generation = generation;
+    }
+    const unsigned char* record = static_cast<const unsigned char*>(pad_region(track, note));
+    if (!record) return;
+    const u32 index = note - kDrumFirstNote;
+    const u32 bit = 1u << index;
+    const i32 current = static_cast<signed char>(record[kPadLevel]);
+    if (volume_muted(current)) {
+        i32 restore = 0;
+        if (drum_mute_saved_mask[track] & bit)
+            restore = static_cast<signed char>(drum_mute_saved[track][index]);
+        write_drum_level(track, note, restore);
+        drum_mute_saved_mask[track] &= ~bit;
     } else {
-        drum_mute_mask[track] |= bit;
-        apply_drum_mute(track, note, true);
+        drum_mute_saved[track][index] = static_cast<i8>(static_cast<signed char>(current));
+        drum_mute_saved_mask[track] |= bit;
+        write_drum_level(track, note, kVolumeMutedDb);
     }
 }
 }
@@ -865,16 +850,40 @@ void set_active_pattern(u32 track, u32 pattern) {
     active_pattern_project = word(kProject);
     active_pattern_valid = 1;
 }
+// Stock's player object table: each track's player object pointer, or null;
+// the object's method table has all-notes-off at entry 10 (+0x28).
+const u32 kPlayerObjects = 0x84efc768;
 bool arp_on(u32 track) {
     return track < kTracksSelectable && stock<u32(u32)>(kPlayerOn)(track) != 0;
 }
+bool arp_hold_on(u32 track) {
+    if (track >= kTracksSelectable) return false;
+    const i32* params = stock<const i32*(u32)>(kPlayerParams)(track);
+    return params && params[3] != 0;
+}
+// Stop the track player's sounding notes through its method table's
+// all-notes-off. Turning the arpeggiator off while a held note still triggers
+// it otherwise leaves that note sounding until the arpeggiator is turned back
+// on and another note is pressed and released.
+void stop_arp_player(u32 track) {
+    if (track >= kTracksSelectable) return;
+    void* object = *at<void*>(kPlayerObjects + track * 4u);
+    if (!object) return;
+    const void* const* vtable = *reinterpret_cast<const void* const* const*>(object);
+    if (!vtable || !vtable[10]) return;
+    union { const void* raw; void (*call)(void*); } entry;
+    entry.raw = vtable[10];
+    entry.call(object);
+}
 // Hybrid Keys arpeggiator button: turn the track's player on or off. Turning
-// it on when the track player is not already an arpeggiator selects type 2,
-// rebuilds the player object and writes stock's default arpeggio parameters.
+// it off stops the player's sounding notes first. Turning it on when the track
+// player is not already an arpeggiator selects type 2, rebuilds the player
+// object and writes stock's default arpeggio parameters.
 void toggle_hybrid_arp() {
     const u32 track = current_track;
     if (track >= kTracksSelectable) return;
     if (arp_on(track)) {
+        stop_arp_player(track);
         stock<void(u32, u32)>(kSetPlayerOn)(track, 0);
         return;
     }
@@ -891,9 +900,20 @@ void toggle_hybrid_arp() {
     }
     stock<void(u32, u32)>(kSetPlayerOn)(track, 1);
 }
-// Hybrid Keys option pads: while the arpeggiator is on, cycle encoder 1 (speed,
-// 9 choices), encoder 2 (pattern, 6 choices) or encoder 3 (range, 4 choices).
-void cycle_hybrid_arp_option(u32 slot) {
+// Hold pad: toggle arpeggiator parameter word 3 between off (0) and on
+// (0x7fffffff), stock's hold toggle values, while the arpeggiator is on.
+void toggle_hybrid_arp_hold() {
+    const u32 track = current_track;
+    if (track >= kTracksSelectable || !arp_on(track)) return;
+    const i32* params = stock<const i32*(u32)>(kPlayerParams)(track);
+    if (!params) return;
+    const bool on = params[3] != 0;
+    stock<void(u32, u32, i32)>(kSetPlayerParam)(track, 3, on ? 0 : kArpHoldOn);
+}
+// Step controls: slot 0 rate (9 choices), slot 1 type (6 choices), slot 2
+// octaves (4 choices), up or down one choice with wrap, while the arpeggiator
+// is on.
+void step_hybrid_arp_option(u32 slot, bool up) {
     const u32 track = current_track;
     if (track >= kTracksSelectable || slot > 2 || !arp_on(track)) return;
     const i32* params = stock<const i32*(u32)>(kPlayerParams)(track);
@@ -901,7 +921,7 @@ void cycle_hybrid_arp_option(u32 slot) {
     const u32 choices = slot == 0 ? kArpSpeedChoices
                       : slot == 1 ? kArpPatternChoices : kArpRangeChoices;
     const u32 current = arp_option_index(params[slot], choices);
-    const u32 next = (current + 1u) % choices;
+    const u32 next = arp_step_index(current, choices, up);
     stock<void(u32, u32, i32)>(kSetPlayerParam)(track, slot, arp_option_word(next, choices));
 }
 u32 track_pattern_value(u32 track) {
@@ -930,20 +950,97 @@ void queue_active_pattern_bar(u32 bar) {
     const u32 index = active - 1u;
     pattern_cc::queue_length(index / 16u, index % 16u, bar + 1u);
 }
-void keys_column8_press(u32 column, u32 row_up);
+// Clear notes deletes the active Keys-track pattern's notes and keeps its
+// parameter locks; Clear parameters zeroes its step locks and keeps its notes.
+bool clear_active_pattern_notes() {
+    const u32 active = track_pattern_value(current_track);
+    u32 project;
+    if (!active || !loaded_project(project)) return false;
+    const u32 index = active - 1u, track = index / 16u, pattern = index % 16u;
+    const u32 record = project + kMutePatternsOffset + track * kMuteTrackBytes +
+                       pattern * kMutePatternBytes;
+    notes::Container& list = *at<notes::Container>(record + kMuteNotesOffset);
+    if (!notes::clear(list)) return false;
+    *at<u8>(record + kRecordEditedFlag) &= static_cast<u8>(~kRecordEditedBit);
+    stock<void()>(kProjectDirty)();
+    stock<void(u32)>(kRefreshTrack)(track);
+    stock<void(u32, u32)>(kPublishTrack)(kController, track);
+    return true;
+}
+bool clear_active_pattern_params() {
+    const u32 active = track_pattern_value(current_track);
+    u32 project;
+    if (!active || !loaded_project(project)) return false;
+    const u32 index = active - 1u, track = index / 16u, pattern = index % 16u;
+    const u32 record = project + kMutePatternsOffset + track * kMuteTrackBytes +
+                       pattern * kMutePatternBytes;
+    u8* values = at<u8>(record + kRecordLocks);
+    for (u32 i = 0; i < kRecordLockSteps * kRecordLockStepBytes; ++i)
+        values[i] = 0;
+    u8* masks = at<u8>(record + kRecordMasks);
+    for (u32 i = 0; i < kRecordLockSteps * kRecordMaskBytes; ++i)
+        masks[i] = 0;
+    u8* union_mask = at<u8>(record + kRecordMaskUnion);
+    for (u32 i = 0; i < kRecordMaskBytes; ++i)
+        union_mask[i] = 0;
+    *at<u8>(record + kRecordSlide) = 0;
+    stock<void()>(kProjectDirty)();
+    stock<void(u32)>(kRefreshTrack)(track);
+    stock<void(u32, u32)>(kPublishTrack)(kController, track);
+    return true;
+}
+void start_clear_hold(u32 pad, u32 which) {
+    u32 project;
+    if (!loaded_project(project)) return;
+    clear_hold_pad = static_cast<u8>(pad);
+    clear_hold_which = static_cast<u8>(which);
+    clear_hold_armed = 0;
+    clear_hold_press_us = clock_us;
+    clear_hold_project = project;
+    clear_hold_generation = word(kProjectGeneration);
+}
+void release_clear_hold() {
+    if (clear_hold_pad == kNoPad) return;
+    const bool armed = clear_hold_armed != 0;
+    const u8 which = clear_hold_which;
+    const u32 project = clear_hold_project, generation = clear_hold_generation;
+    clear_clear_hold();
+    if (!armed) return;
+    u32 current_project;
+    if (!loaded_project(current_project) || current_project != project ||
+        word(kProjectGeneration) != generation) return;
+    if (which == 1) clear_active_pattern_notes();
+    else if (which == 2) clear_active_pattern_params();
+}
 bool handle_hybrid_controls(u32 column, u32 row_up) {
     if (hybrid_arp_toggle_cell(column, row_up)) {
         toggle_hybrid_arp();
         return true;
     }
-    u32 arp_slot = 0;
-    if (hybrid_arp_option_cell(column, row_up, arp_slot)) {
-        cycle_hybrid_arp_option(arp_slot);
+    if (hybrid_arp_hold_cell(column, row_up)) {
+        toggle_hybrid_arp_hold();
+        return true;
+    }
+    ArpControl control = kArpRateDown;
+    if (hybrid_arp_control_cell(column, row_up, control)) {
+        const bool up = control == kArpRateUp || control == kArpTypeUp ||
+                        control == kArpOctaveUp;
+        const u32 slot = (control == kArpRateDown || control == kArpRateUp) ? 0u
+                       : (control == kArpTypeUp || control == kArpTypeDown) ? 1u : 2u;
+        step_hybrid_arp_option(slot, up);
+        return true;
+    }
+    if (hybrid_clear_notes_cell(column, row_up)) {
+        start_clear_hold(pad_index(column, row_up), 1);
+        return true;
+    }
+    if (hybrid_clear_params_cell(column, row_up)) {
+        start_clear_hold(pad_index(column, row_up), 2);
         return true;
     }
     u32 bar = 0;
     if (hybrid_bar_cell(column, row_up, bar)) {
-        keys_column8_press(column, row_up);
+        queue_active_pattern_bar(bar);
         return true;
     }
     return false;
@@ -1054,13 +1151,9 @@ void keys_column8_cycle(i32 direction) {
         keys_column8(), direction, keys_patterns2_available(current_track)));
 }
 void keys_column8_press(u32 column, u32 row_up) {
-    if (column != kHybridBarColumn || row_up >= kHybridBarRows) return;
+    if (column != 7 || row_up >= 8) return;
     const u32 page = keys_column8();
     if (page == kKeysColumn8None) return;
-    if (page == kKeysColumn8Bars) {
-        queue_active_pattern_bar(7u - row_up);
-        return;
-    }
     if (page == kKeysColumn8Patterns1 || page == kKeysColumn8Patterns2) {
         u32 pattern = 0;
         if (!keys_column8_pattern(page, row_up, pattern)) return;
@@ -1069,10 +1162,11 @@ void keys_column8_press(u32 column, u32 row_up) {
             set_active_pattern(current_track, pattern);
             pattern_cc::control_change(pattern_cc::kFirstCc + current_track,
                                        pattern + 1u);
-        } else if (pattern == count && count > 0 &&
-                   count < pattern_cc::kPatterns) {
+        } else if (count < pattern_cc::kPatterns) {
+            // Keys patterns views treat Shift as always on: any pad below the
+            // last existing pattern creates the next pattern.
             pattern_cc::queue_create(current_track);
-            set_active_pattern(current_track, pattern);
+            set_active_pattern(current_track, count);
         }
         return;
     }
@@ -1918,10 +2012,19 @@ void tick(u32 now_us) {
 u32 keys_column8() {
     if (!keys_column8_active()) return kKeysColumn8None;
     const u32 page = keys_column8_page <= kKeysColumn8Patterns2
-        ? keys_column8_page : kKeysColumn8Bars;
+        ? keys_column8_page : kKeysColumn8Volume;
     if (page == kKeysColumn8Patterns2 &&
-        !keys_patterns2_available(current_track)) return kKeysColumn8Bars;
+        !keys_patterns2_available(current_track)) return kKeysColumn8Volume;
     return page;
+}
+u32 pattern_create_shift() {
+    if (!pattern_cc::enabled()) return 0;
+    if (current_mode == kModePatterns) return shift_pad_held ? 1u : 0u;
+    if (current_mode == kModeKeys) {
+        const u32 page = keys_column8();
+        if (page == kKeysColumn8Patterns1 || page == kKeysColumn8Patterns2) return 1u;
+    }
+    return 0;
 }
 u32 keys_column8_fader() {
     if (!keys_column8_active() || current_track >= kTracksSelectable)
@@ -1981,6 +2084,7 @@ u32 note_on_impl(u8* record) {
             if (bend_up) keys_bend_up = 0; else keys_bend_down = 0;
         }
         if (drum_mute_cell(column, row_up)) drum_mute_held = 0;
+        if (clear_hold_pad == pad) release_clear_hold();
         if (settings_custom_cell(column, row_up)) custom_edit_held = 0;
         restore_perf_send_hold(pad);
         if (delete_hold_pad == pad) release_delete_hold();
@@ -2043,10 +2147,13 @@ u32 note_on_impl(u8* record) {
             return suppress_note_on(record, pad);
         }
         u32 mapped, track = current_track;
-        bool punch = false;
         if (drum_track()) {
             if (drum_mute_cell(column, row_up)) {
                 drum_mute_held = 1;
+                return suppress_note_on(record, pad);
+            }
+            if (column == 7) {
+                keys_column8_press(column, row_up);
                 return suppress_note_on(record, pad);
             }
             if (handle_hybrid_controls(column, row_up))
@@ -2057,16 +2164,17 @@ u32 note_on_impl(u8* record) {
                     toggle_drum_mute(track, mapped);
                 return suppress_note_on(record, pad);
             }
-            if (punch_cell(column, row_up, mapped)) {
-                punch = true;
-                track = kPunchInTrack;
-            } else if (!drum_cell(column, row_up, mapped) ||
-                       !drum_note_has_sample(track, mapped)) {
-                return suppress_note_on(record, pad);
-            } else if (drum_muted(track, mapped)) {
+            if (!drum_cell(column, row_up, mapped) ||
+                !drum_note_has_sample(track, mapped)) {
                 return suppress_note_on(record, pad);
             }
+            if (volume_muted(drum_note_level(track, mapped)))
+                return suppress_note_on(record, pad);
         } else if (keys_page_layout) {
+            if (column == 7) {
+                keys_column8_press(column, row_up);
+                return suppress_note_on(record, pad);
+            }
             if (handle_hybrid_controls(column, row_up))
                 return suppress_note_on(record, pad);
             bool bend_up = false;
@@ -2074,14 +2182,9 @@ u32 note_on_impl(u8* record) {
                 if (bend_up) keys_bend_up = 1; else keys_bend_down = 1;
                 return suppress_note_on(record, pad);
             }
-            u32 punch_note = 0;
-            if (hybrid_punch_cell(column, row_up, punch_note)) {
-                punch = true;
-                track = kPunchInTrack;
-                mapped = punch_note;
-            } else if (!hybrid_grid_cell(column, row_up)) {
+            if (!hybrid_grid_cell(column, row_up))
                 return suppress_note_on(record, pad);
-            } else {
+            {
                 u32 mask = 0;
                 const u32 root = resolved_root(mask);
                 mapped = key_note_mask(column, row_up, root, mask,
@@ -2097,9 +2200,9 @@ u32 note_on_impl(u8* record) {
         }
         if (held[pad]) return suppress_note_on(record, pad);
         held[pad] = held_code(mapped);
-        held_track[pad] = punch ? static_cast<u8>(kPunchInTrack) : kCurrentTrackPad;
+        held_track[pad] = kCurrentTrackPad;
         held_owner[pad] = 0;
-        if (!punch && pitch_owned_elsewhere(pad, track, mapped))
+        if (pitch_owned_elsewhere(pad, track, mapped))
             return suppress_note_on(record, pad);
         held_owner[pad] = 1;
         record[1] = static_cast<u8>(mapped);
@@ -2153,7 +2256,6 @@ u32 note_on_impl(u8* record) {
     if (!request_for_bank(record[1], current_page, current_bank, track, pattern))
         return current_track;
     const u32 count = pattern_cc::pattern_count(track);
-    if (pattern > count) return current_track;
     if (pattern_copy_active && pattern_copy_track == track &&
         pattern != pattern_copy_source) {
         const bool empty_target =
@@ -2164,10 +2266,12 @@ u32 note_on_impl(u8* record) {
             return current_track;
         }
     }
-    if (pattern == count) {
-        if (count < pattern_cc::kPatterns) {
+    if (pattern >= count) {
+        // With the Shift pad held, a pad below the last existing pattern
+        // creates the next pattern and makes it active.
+        if (shift_pad_held && count < pattern_cc::kPatterns) {
             pattern_cc::queue_create(track);
-            set_active_pattern(track, pattern);
+            set_active_pattern(track, count);
         }
         return current_track;
     }
@@ -2209,6 +2313,7 @@ u32 note_off_impl(u8* record) {
         suppress_release(record);
         return current_track;
     }
+    if (clear_hold_pad == pad) release_clear_hold();
     if (settings_custom_cell(column, row_up)) custom_edit_held = 0;
     if (current_mode == kModePerformance) restore_perf_send_hold(pad);
     if (current_mode == kModePatterns && pattern_copy_active &&
@@ -2340,7 +2445,7 @@ void set_selected_track(u32 value) {
     if (value != current_track) {
         release_held_notes();
         clear_pad_holds();
-        keys_column8_page = kKeysColumn8Bars;
+        keys_column8_page = kKeysColumn8Volume;
     }
     current_track = static_cast<u8>(value);
 }
@@ -2432,20 +2537,19 @@ void prepare_key_frame(KeyFrame& frame) {
         }
         return;
     }
-    if (frame.track < kTracksSelectable) sync_drum_mute_track(frame.track);
     for (u32 i = 0; i < kDrumNotes; ++i)
         if (frame.track < kTracksSelectable &&
-            (drum_mute_mask[frame.track] & (1u << i)))
+            volume_muted(drum_note_level(frame.track, kDrumFirstNote + i)))
             frame.muted_mask |= 1u << i;
 }
-// Pattern bar and arpeggiator controls shared by hybrid instrument Keys mode
-// and the drum page (column 6 rows 4..7, column 7 bars 1..8).
+// Pattern bar, Clear and arpeggiator controls shared by hybrid instrument Keys
+// mode and the drum page: top-left 2x4 bars, column 5 rows 1 and 2 Clear pads,
+// arpeggiator toggle/hold/rate/type/octave pads in columns 6 and 7.
 bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state) {
     u32 bar = 0;
     if (hybrid_bar_cell(column, row_up, bar)) {
-        if (keys_column8() != kKeysColumn8Bars) { state = 0; return true; }
         const u32 active = track_pattern_value(frame.track);
-        if (!active) return true;
+        if (!active) { state = 0; return true; }
         const u32 index = active - 1u, active_track = index / 16u, pattern = index % 16u;
         const u32 bars = pattern_cc::pattern_bars(active_track, pattern);
         if (!bars || bar >= bars) { state = 0; return true; }
@@ -2458,13 +2562,24 @@ bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state
             state |= 4u;
         return true;
     }
+    if (hybrid_clear_notes_cell(column, row_up) || hybrid_clear_params_cell(column, row_up)) {
+        state = 1u | kLedClear;
+        if (clear_hold_pad == pad_index(column, row_up) && clear_hold_armed)
+            state |= 4u;
+        return true;
+    }
     if (hybrid_arp_toggle_cell(column, row_up)) {
         state = 1u | kLedArpToggle;
         if (arp_on(frame.track)) state |= 2u;
         return true;
     }
-    u32 arp_slot = 0;
-    if (hybrid_arp_option_cell(column, row_up, arp_slot)) {
+    if (hybrid_arp_hold_cell(column, row_up)) {
+        state = 1u | kLedArpToggle;
+        if (arp_on(frame.track) && arp_hold_on(frame.track)) state |= 2u;
+        return true;
+    }
+    ArpControl control = kArpRateDown;
+    if (hybrid_arp_control_cell(column, row_up, control)) {
         state = 1u | kLedArpOption;
         if (arp_on(frame.track)) state |= 2u;
         return true;
@@ -2481,11 +2596,6 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
         if (key_control_state(frame, column, row_up, control_state))
             return control_state;
         u32 note = 0;
-        if (punch_cell(column, row_up, note)) {
-            u32 state = 1u | 16u;
-            if (held[pad]) state |= 4u;
-            return state;
-        }
         if (!drum_cell(column, row_up, note) ||
             !drum_note_has_sample(frame.track, note)) return 0;
         u32 state = 1u | 8u;
@@ -2502,12 +2612,6 @@ u32 key_state_for(const KeyFrame& frame, u32 column, u32 row_up) {
         if (hybrid_bend_cell(column, row_up, bend_up)) {
             u32 state = 1u | (bend_up ? kLedPitchBendUp : kLedPitchBendDown);
             if (bend_up ? keys_bend_up : keys_bend_down) state |= 4u;
-            return state;
-        }
-        u32 punch_note = 0;
-        if (hybrid_punch_cell(column, row_up, punch_note)) {
-            u32 state = 1u | 16u;
-            if (held[pad]) state |= 4u;
             return state;
         }
         if (!hybrid_grid_cell(column, row_up)) return 0;
@@ -2634,6 +2738,12 @@ void settings_poll(u32 now_us) {
         const u32 elapsed = now_us - delete_hold_press_us;
         if (elapsed >= kButtonHoldUs && elapsed < 0x80000000u)
             delete_hold_armed = 1;
+    }
+    if (clear_hold_pad != kNoPad && !clear_hold_armed && now_us) {
+        if (!clear_hold_press_us) clear_hold_press_us = now_us;
+        const u32 elapsed = now_us - clear_hold_press_us;
+        if (elapsed >= kButtonHoldUs && elapsed < 0x80000000u)
+            clear_hold_armed = 1;
     }
     pattern_cc::ensure_settings();
     if (current_mode != kModeSettings) {
@@ -2855,7 +2965,7 @@ void sdk_pattern_notes_control_change_hook(opxy::u8* record) {
                     if (number == kKeys) {
                         if (!drum_track() && !loopview_active()) {
                             keys_page_layout = keys_page_layout ? 0 : 1;
-                            keys_column8_page = kKeysColumn8Bars;
+                            keys_column8_page = kKeysColumn8Volume;
                             release_held_notes();
                             keys_bend_up = 0;
                             keys_bend_down = 0;
@@ -2924,6 +3034,9 @@ opxy::u32 sdk_pattern_notes_mode() { return opxy::platform::pattern_notes::mode(
 void sdk_pattern_notes_set_mode(opxy::u32 value) { opxy::platform::pattern_notes::set_mode(value); }
 opxy::u32 sdk_pattern_notes_keys_loopview() { return opxy::platform::pattern_notes::keys_loopview(); }
 opxy::u32 sdk_pattern_notes_keys_column8() { return opxy::platform::pattern_notes::keys_column8(); }
+opxy::u32 sdk_pattern_notes_pattern_create_shift() {
+    return opxy::platform::pattern_notes::pattern_create_shift();
+}
 opxy::u32 sdk_pattern_notes_keys_column8_fader() {
     return opxy::platform::pattern_notes::keys_column8_fader();
 }

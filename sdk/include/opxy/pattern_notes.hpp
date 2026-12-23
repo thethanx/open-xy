@@ -14,7 +14,9 @@
 // generic Shift pad. Pressing a send or mixer button shows its temporary fader
 // page at once; releasing it without a change latches the page with persistent
 // values, while changing a value while held previews live and restores the
-// previous live values on release. Scene mode turns all
+// previous live values on release. Empty existing patterns are dim white; with
+// the Shift pad held, the pads below the track's last pattern are red and
+// tapping one creates and launches the next pattern. Scene mode turns all
 // 64 pads into scenes 1 to 64; only used scenes are lit, and a queued scene
 // pulses until it launches. Holding Scene and
 // tapping an empty scene saves the active scene there; holding Scene and
@@ -26,19 +28,24 @@
 // releasing it deletes that pattern. In Keys mode on an instrument
 // track, Keys mode starts in the saved default key layout (keys page or
 // expanded view) and pressing Keys again toggles to the other layout: the
-// keys page is a 6x6 isomorphic grid, 12 melodic punch-in FX in a 2x6 box at
-// the top, pitch bend pads in column 7 (bottom row down, row above up), the
-// arpeggiator toggle and three option pads above them in column 7, and the
-// selected column 8 view; the expanded view hides those controls and shows
-// only the 8x8 isomorphic grid. In drum and keys page instrument Keys mode,
-// Left/Right arrows switch column 8 between the active pattern bars (default),
-// the track volume fader, the FX I and FX II send faders, patterns 1 to 8, and
-// patterns 9 to 16 (skipped when empty).
+// keys page is a 6x6 isomorphic grid, the active pattern's bars 1 to 8 in a 2x4
+// box at the top-left (bars 1 to 4 on top, 5 to 8 below), the red Clear notes
+// and Clear parameters pads in the fifth column's first two rows (long press
+// 0.4 s), pitch bend pads in column 7 (bottom row down, row above up), the
+// arpeggiator toggle in column 6 row 1 with the hold pad in column 7 row 1,
+// rate down/up in row 2 (columns 6 and 7), type pads in column 7 rows 3 and 4,
+// octave up/down in column 7 rows 5 and 6, and the selected column 8 view; the
+// expanded view hides those controls and shows only the 8x8 isomorphic grid.
+// In drum and keys page instrument Keys mode, Left/Right arrows switch column 8
+// between the track volume fader (default), the FX I and FX II send faders,
+// patterns 1 to 8, and patterns 9 to 16 (skipped when empty). In the keys
+// patterns views Shift is always on: pads below the last existing pattern are
+// red and tapping one creates the next pattern.
 // On a drum track the 6x4 sample box occupies the bottom-left of columns 1
-// to 6, the arpeggiator controls are in column 7, the selected column 8 view
-// fills column 8, and the red mute modifier pad is the bottom pad of
-// column 7 (hold it and tap a drum pad to mute or restore that pad's saved
-// volume). Performance mode opens when
+// to 6, the top-left holds the bars and Clear pads, columns 6 and 7 hold the
+// arpeggiator controls, the selected column 8 view fills column 8, and the red
+// mute modifier pad is the bottom pad of column 7 (hold it and tap a drum pad
+// to turn its level down to muted or restore its saved level). Performance mode opens when
 // Session is released in Pattern view, and shows the 24 punch-in effects in the
 // bottom three rows: 12
 // percussion effects bottom-left (red, with the role bit
@@ -59,14 +66,15 @@ const u32 kSendModeOff = 0, kSendModeFx1 = 1, kSendModeFx2 = 2, kSendModeVolume 
 // mode a piano key outside the chosen key/scale is shown dimmed.
 const u32 kLedOutOfScale = 32768;
 // Keys column 8 views in drum and keys page instrument Keys mode. Left/Right
-// switch column 8 between the active pattern's bars, the track volume fader,
-// the FX I and FX II send faders, patterns 1-8 and patterns 9-16. Patterns
-// 9-16 is skipped when the selected track has no notes in patterns 9-16.
-// keys_column8() returns one of these values, or kKeysColumn8None outside
-// drum/keys page Keys mode (including expanded view and loopview).
-const u32 kKeysColumn8Bars = 0, kKeysColumn8Volume = 1, kKeysColumn8Send1 = 2,
-          kKeysColumn8Send2 = 3, kKeysColumn8Patterns1 = 4,
-          kKeysColumn8Patterns2 = 5, kKeysColumn8None = 0xffffffff;
+// switch column 8 between the track volume fader, the FX I and FX II send
+// faders, patterns 1-8 and patterns 9-16. Patterns 9-16 is skipped when the
+// selected track has no notes in patterns 9-16. keys_column8() returns one of
+// these values, or kKeysColumn8None outside drum/keys page Keys mode (including
+// expanded view and loopview). The active pattern's bars are now in the
+// top-left 2x4 box instead of column 8.
+const u32 kKeysColumn8Volume = 0, kKeysColumn8Send1 = 1,
+          kKeysColumn8Send2 = 2, kKeysColumn8Patterns1 = 3,
+          kKeysColumn8Patterns2 = 4, kKeysColumn8None = 0xffffffff;
 // Keys mode on a track whose machine is loopview: a control layout replaces
 // the note grid. kLedLoopview marks an active loopview pad; bits 1..3 hold a
 // role (kLoopviewRole*) and bit 5 (kLoopviewMark) marks the current fader
@@ -96,9 +104,11 @@ const u32 kLedPerformanceTape = 524288,
 // bends down; bit 2 marks the pad held.
 const u32 kLedPitchBendUp = 16777216,
           kLedPitchBendDown = 33554432;
-// Keys page/drum pattern bar pads (column 8, all eight rows): bit 2 marks
-// bars 5 to 8 (pink), bit 4 marks the playing bar. Bit 6 marks the drum page's
-// red mute modifier pad (bottom of column 7).
+// Keys page/drum pattern bar pads (top-left 2x4 box, columns 0 to 3, rows 1
+// and 2): bit 2 marks bars 5 to 8 (pink), bit 4 marks the playing bar. Bit 6
+// marks the drum page's red mute modifier pad (bottom of column 7) and the red
+// Clear notes and Clear parameters pads (kLedClear, bit 2 pulses while the 0.4 s
+// hold is armed).
 // Pattern view: holding Session 0.4 s enters delete view (used patterns bright
 // red, empty patterns amber); holding a pattern pad 0.4 s and releasing it
 // deletes that pattern.
@@ -109,7 +119,8 @@ const u32 kLedPatternBar = 67108864,
           kLedNewPatternLength = 536870912,
           kLedArpToggle = 1073741824,
           kLedArpOption = 2147483648u,
-          kLedDrumMute = 64;
+          kLedDrumMute = 64,
+          kLedClear = 64;
 // Scene mode shows 64 pads: scenes 1 to 64 (stock scene indices 0 to 63).
 const u32 kSceneUiScenes = 64;
 
@@ -167,6 +178,11 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // Current column 8 view in drum or keys page instrument Keys mode, or
 // kKeysColumn8None in expanded view, loopview or another mode.
 u32 keys_column8() __asm__("sdk_pattern_notes_keys_column8");
+// Nonzero when pattern create pads are active: the Shift pad is held in
+// Pattern view, or a keys column 8 patterns view is active (Shift always on
+// there). Pattern view LEDs use it: empty existing patterns are dim white, and
+// with this set the pads below the last existing pattern are red.
+u32 pattern_create_shift() __asm__("sdk_pattern_notes_pattern_create_shift");
 // Current selected-track fader row (0..7) for the volume or send fader
 // column 8 views, or 0xffffffff when no fader view is active. Volume uses rows
 // 1..7 with row 0 as the mute pad, as the Pattern view mixer does.
@@ -187,8 +203,9 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // Pad LED state for a pad at column 0..7 and row_up 0..7 (0 bottom). Keys
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track), bit 4 = punch-in FX
-// pad (top-left 6x2 group on a drum track), bit 5 = muted drum pad, bit 6 =
-// drum mute modifier pad (bottom of column 7), bit 8 = a note is sounding on
+// pad (Performance mode only), bit 5 = muted drum pad, bit 6 =
+// drum mute modifier pad (bottom of column 7) or Clear notes/Clear parameters
+// pad (kLedClear), bit 8 = a note is sounding on
 // the selected track, bit 15 = a chromatic note outside the stock Brain scale
 // (off) or a User settings piano key outside the chosen key/scale (dimmed);
 // keys page instrument Keys mode adds kLedPitchBendUp (bit 24) and

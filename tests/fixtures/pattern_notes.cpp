@@ -498,24 +498,13 @@ int main() {
                 !pn::performance_send_cell(0, 8, send_word),
                 "a pad outside the send rows was taken as a send");
     }
-    // Punch-in FX pads are MIDI 53 to 64 in a 6-column by 2-row group at the
-    // top left, row by row from the top.
-    require(pn::kPunchColumns == 6 && pn::kPunchRows == 2, "punch-in group is not 6x2");
-    for (u32 row = 0; row < pn::kPunchRows; ++row)
-        for (u32 column = 0; column < pn::kPunchColumns; ++column) {
-            u32 note = 0;
-            require(pn::punch_cell(column, 7 - row, note) && note == 53 + row * 6 + column,
-                    "a punch-in cell named the wrong note");
-        }
-    {
-        u32 note = 0;
-        require(!pn::punch_cell(6, 7, note) && !pn::punch_cell(0, 5, note) &&
-                !pn::punch_cell(0, 8, note),
-                "a cell outside the punch-in group was taken");
-    }
-    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, 12 melodic
-    // punch-in FX MIDI 65..76 in the top 6x2 box, pitch bend pads in column 6
-    // at rows 0 (down) and 1 (up), and the track volume slider in column 7.
+    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, the active
+    // pattern's bars 1 to 8 in a 2x4 box at the top-left (bars 1 to 4 on row 1,
+    // bars 5 to 8 on row 2), red Clear notes and Clear parameters pads in
+    // column 5 rows 1 and 2, pitch bend pads in column 7 rows 1 and 2 (row_up 0
+    // down, 1 up), the arpeggiator toggle in column 6 row 1, hold in column 7
+    // row 1, rate down/up in row 2, type pads in rows 3 and 4 and octave up and
+    // down in rows 5 and 6.
     {
         require(pn::kHybridGridColumns == 6 && pn::kHybridGridRows == 6,
                 "the hybrid grid is not 6x6");
@@ -524,24 +513,6 @@ int main() {
                 require(pn::hybrid_grid_cell(column, row_up) ==
                             (column < 6 && row_up < 6),
                         "a hybrid grid cell is in the wrong place");
-        for (u32 row_up = 6; row_up < 8; ++row_up)
-            for (u32 column = 0; column < 6; ++column) {
-                u32 note = 0;
-                require(pn::hybrid_punch_cell(column, row_up, note),
-                        "a hybrid punch-in cell was not taken");
-                require(note == 65u + (7u - row_up) * 6u + column,
-                        "a hybrid punch-in cell named the wrong note");
-            }
-        u32 note = 0;
-        require(pn::hybrid_punch_cell(0, 7, note) && note == 65 &&
-                pn::hybrid_punch_cell(5, 7, note) && note == 70 &&
-                pn::hybrid_punch_cell(0, 6, note) && note == 71 &&
-                pn::hybrid_punch_cell(5, 6, note) && note == 76,
-                "hybrid punch-in corners are wrong");
-        require(!pn::hybrid_punch_cell(6, 7, note) &&
-                !pn::hybrid_punch_cell(0, 5, note) &&
-                !pn::hybrid_punch_cell(0, 8, note),
-                "a cell outside the hybrid punch-in box was taken");
         bool up = false;
         require(pn::hybrid_bend_cell(6, 0, up) && !up,
                 "the bottom hybrid pitch bend pad is not down");
@@ -550,40 +521,65 @@ int main() {
         require(!pn::hybrid_bend_cell(5, 0, up) && !pn::hybrid_bend_cell(7, 0, up) &&
                 !pn::hybrid_bend_cell(6, 2, up),
                 "a cell outside the pitch bend pads was taken");
-        // Column 7 of hybrid Keys mode holds all eight bars of the active
-        // pattern; column 6 row_up 7 toggles the arpeggiator and rows 6, 5 and
-        // 4 cycle encoder options 1, 2 and 3.
-        require(pn::hybrid_arp_toggle_cell(6, 7) &&
-                !pn::hybrid_arp_toggle_cell(7, 7) &&
-                !pn::hybrid_arp_toggle_cell(6, 0),
+        require(pn::hybrid_arp_toggle_cell(5, 7) &&
+                !pn::hybrid_arp_toggle_cell(6, 7) &&
+                !pn::hybrid_arp_toggle_cell(5, 6),
                 "the hybrid arpeggiator toggle moved");
-        for (u32 row_up = 4; row_up <= 6; ++row_up) {
-            u32 slot = 99;
-            require(pn::hybrid_arp_option_cell(6, row_up, slot) &&
-                        slot == 6u - row_up,
-                    "a hybrid arpeggiator option pad has the wrong encoder");
+        require(pn::hybrid_arp_hold_cell(6, 7) &&
+                !pn::hybrid_arp_hold_cell(5, 7) &&
+                !pn::hybrid_arp_hold_cell(6, 6),
+                "the hybrid arpeggiator hold pad moved");
+        struct ControlCell { u32 column, row_up; pn::ArpControl control; };
+        const ControlCell controls[] = {
+            {5, 6, pn::kArpRateDown}, {6, 6, pn::kArpRateUp},
+            {6, 5, pn::kArpTypeUp}, {6, 4, pn::kArpTypeDown},
+            {6, 3, pn::kArpOctaveUp}, {6, 2, pn::kArpOctaveDown}
+        };
+        for (const ControlCell& cell : controls) {
+            pn::ArpControl control = pn::kArpControlCount;
+            require(pn::hybrid_arp_control_cell(cell.column, cell.row_up, control) &&
+                        control == cell.control,
+                    "a hybrid arpeggiator step pad is in the wrong cell");
         }
         {
-            u32 slot = 99;
-            require(!pn::hybrid_arp_option_cell(5, 5, slot) &&
-                    !pn::hybrid_arp_option_cell(6, 3, slot) &&
-                    !pn::hybrid_arp_option_cell(7, 5, slot),
-                    "a cell outside the hybrid arpeggiator option pads was taken");
+            pn::ArpControl control = pn::kArpControlCount;
+            require(!pn::hybrid_arp_control_cell(5, 7, control) &&
+                    !pn::hybrid_arp_control_cell(7, 6, control) &&
+                    !pn::hybrid_arp_control_cell(6, 1, control) &&
+                    !pn::hybrid_arp_control_cell(6, 0, control),
+                    "a cell outside the hybrid arpeggiator step pads was taken");
         }
-        for (u32 row_up = 0; row_up < 8; ++row_up) {
-            u32 index = 99;
-            require(pn::hybrid_bar_cell(7, row_up, index) &&
-                        index == 7u - row_up,
-                    "a hybrid pattern bar pad has the wrong bar");
-        }
+        require(pn::hybrid_clear_notes_cell(4, 7) &&
+                pn::hybrid_clear_params_cell(4, 6) &&
+                !pn::hybrid_clear_notes_cell(4, 6) &&
+                !pn::hybrid_clear_params_cell(4, 7) &&
+                !pn::hybrid_clear_notes_cell(5, 7) &&
+                !pn::hybrid_clear_params_cell(3, 6),
+                "the Clear pads are not column 5 rows 1 and 2");
+        require(pn::kHybridBarColumns == 4 && pn::kHybridBarRows == 2,
+                "the pattern bar box is not 2x4");
+        for (u32 row_up = 6; row_up < 8; ++row_up)
+            for (u32 column = 0; column < 4; ++column) {
+                u32 index = 99;
+                const u32 expected = (row_up == 7 ? 0u : 4u) + column;
+                require(pn::hybrid_bar_cell(column, row_up, index) && index == expected,
+                        "a top-left pattern bar pad has the wrong bar");
+            }
         {
             u32 index = 99;
-            require(pn::kHybridBarRows == 8 &&
-                    !pn::hybrid_bar_cell(6, 7, index) &&
-                    !pn::hybrid_bar_cell(7, 8, index) &&
-                    !pn::hybrid_bar_cell(8, 0, index),
-                    "a cell outside the hybrid pattern bar pads was taken");
+            require(!pn::hybrid_bar_cell(4, 7, index) &&
+                    !pn::hybrid_bar_cell(4, 6, index) &&
+                    !pn::hybrid_bar_cell(5, 7, index) &&
+                    !pn::hybrid_bar_cell(0, 5, index) &&
+                    !pn::hybrid_bar_cell(7, 7, index) &&
+                    !pn::hybrid_bar_cell(0, 8, index),
+                    "a cell outside the top-left pattern bar pads was taken");
         }
+        require(pn::arp_step_index(0, pn::kArpSpeedChoices, false) == pn::kArpSpeedChoices - 1 &&
+                pn::arp_step_index(0, pn::kArpSpeedChoices, true) == 1 &&
+                pn::arp_step_index(pn::kArpSpeedChoices - 1, pn::kArpSpeedChoices, true) == 0 &&
+                pn::arp_step_index(2, pn::kArpPatternChoices, false) == 1,
+                "arpeggiator step direction or wrap is wrong");
         // Arpeggiator option words round trip for speed (9), pattern (6) and
         // range (4). The stock defaults put speed at index 2 and range at 0.
         const u32 arp_choices[3] = {pn::kArpSpeedChoices, pn::kArpPatternChoices,
@@ -602,7 +598,7 @@ int main() {
                 "the default arpeggiator pattern or range moved");
     }
     // Drum page red mute modifier: bottom pad of column 7 (column 6, row_up
-    // 0), leaving column 8 for all eight bar pads.
+    // 0).
     require(pn::drum_mute_cell(6, 0), "the red mute pad is not bottom of column 7");
     require(!pn::drum_mute_cell(7, 0) && !pn::drum_mute_cell(6, 1) &&
             !pn::drum_mute_cell(5, 0) && !pn::drum_mute_cell(8, 0),
@@ -723,19 +719,18 @@ int main() {
     // Keys column 8 view cycle: right steps through all views and wraps; left
     // steps back; Patterns 9-16 is skipped when those patterns are empty.
     {
-        require(pn::keys_column8_step(pn::kKeysColumn8Bars, 1, true) == pn::kKeysColumn8Volume &&
-                pn::keys_column8_step(pn::kKeysColumn8Volume, 1, true) == pn::kKeysColumn8Send1 &&
+        require(pn::keys_column8_step(pn::kKeysColumn8Volume, 1, true) == pn::kKeysColumn8Send1 &&
                 pn::keys_column8_step(pn::kKeysColumn8Send1, 1, true) == pn::kKeysColumn8Send2 &&
                 pn::keys_column8_step(pn::kKeysColumn8Send2, 1, true) == pn::kKeysColumn8Patterns1 &&
                 pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, true) == pn::kKeysColumn8Patterns2 &&
-                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, true) == pn::kKeysColumn8Bars,
+                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, true) == pn::kKeysColumn8Volume,
                 "right arrow does not step column 8 views");
-        require(pn::keys_column8_step(pn::kKeysColumn8Bars, -1, true) == pn::kKeysColumn8Patterns2 &&
+        require(pn::keys_column8_step(pn::kKeysColumn8Volume, -1, true) == pn::kKeysColumn8Patterns2 &&
                 pn::keys_column8_step(pn::kKeysColumn8Patterns2, -1, true) == pn::kKeysColumn8Patterns1 &&
                 pn::keys_column8_step(pn::kKeysColumn8Patterns1, -1, true) == pn::kKeysColumn8Send2,
                 "left arrow does not step column 8 views back");
-        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, false) == pn::kKeysColumn8Bars &&
-                pn::keys_column8_step(pn::kKeysColumn8Bars, -1, false) == pn::kKeysColumn8Patterns1 &&
+        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, false) == pn::kKeysColumn8Volume &&
+                pn::keys_column8_step(pn::kKeysColumn8Volume, -1, false) == pn::kKeysColumn8Patterns1 &&
                 pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, false) == pn::kKeysColumn8Volume,
                 "empty patterns 9-16 were not skipped");
         u32 pattern = 99;
@@ -744,7 +739,7 @@ int main() {
                 pn::keys_column8_pattern(pn::kKeysColumn8Patterns2, 7, pattern) && pattern == 8 &&
                 pn::keys_column8_pattern(pn::kKeysColumn8Patterns2, 0, pattern) && pattern == 15,
                 "column 8 patterns page mapping is wrong");
-        require(!pn::keys_column8_pattern(pn::kKeysColumn8Bars, 7, pattern) &&
+        require(!pn::keys_column8_pattern(pn::kKeysColumn8Volume, 7, pattern) &&
                 !pn::keys_column8_pattern(pn::kKeysColumn8Patterns1, 8, pattern),
                 "a cell outside a patterns page was taken");
     }
