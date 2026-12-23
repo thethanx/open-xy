@@ -7,9 +7,11 @@
 // view, 1 Keys mode, 2 Scene mode, 3 User pad settings, 4 Performance mode),
 // the active track (0..15, stock's selected track in Keys mode too), and the
 // pad LED state. In Pattern view and Keys mode the right column works on the
-// active track; Keys mode has no track selection. The top four buttons
-// show/set the active pattern's length on release (short press bars 1 to 4;
-// with the Shift pad held bars 5 to 8; bars 5 to 8 show pink). The fifth and
+// active track; Keys mode has no track selection. The top four buttons arm and
+// confirm the active pattern's length: the first tap starts the target pad
+// pulsing (bars 1 to 4 in white, or bars 5 to 8 in pink when the Shift pad is
+// held at that tap), and a second tap on the same pulsing button confirms the
+// change; a different bar button replaces the armed target. The fifth and
 // sixth are the FX I and FX II send buttons, the seventh is the amber mixer
 // button, and the bottom purple button (CC 19) is the generic Shift pad. In
 // Pattern view pressing a send or mixer button shows a fader page on every
@@ -34,32 +36,35 @@
 // makes that pad pulse, and releasing it deletes that pattern. In Keys mode on an instrument
 // track, Keys mode starts in the saved default key layout (keys page or
 // expanded view) and pressing Keys again toggles to the other layout: the
-// keys page is a 6x6 isomorphic grid, pitch bend pads in column 7 (bottom row
-// down, row above up), and a top-corner page in rows 1 and 2:
-// - Bars page (default): the active pattern's bars 1 to 8 in a 2x4 box at the
-//   top-left (bars 1 to 4 on top, 5 to 8 below), and the red Clear notes and
-//   Clear parameters pads in the fifth column's first two rows (long press
-//   0.4 s arms the pad pulsing; tap the same pad to clear or the other Clear
-//   pad to cancel).
-// - Arp page: a 2x4 arpeggiator grid at top-left. Column 1 is on/off (top) and
-//   hold (bottom); columns 2 to 4 are up/down pairs for rate, type and range.
+// keys page is a 6x6 isomorphic grid, pitch bend pads and red Clear pads in
+// column 7, and a top-corner page in rows 1 and 2:
+// - Arp page (default): a 2x4 arpeggiator grid at top-left. Column 1 is on/off
+//   (top) and hold (bottom); columns 2 to 4 are up/down pairs for rate, type
+//   and range.
 // - Filter page: all 7 pads of row 1 are On/off, filter type left, filter type
 //   right, then Frequency, Resonance, Envelope and Key selectors; the 7 pads of
 //   row 2 form a horizontal fader for the selected filter target.
-// Left/Right arrows switch the top-corner page; Shift+Left/Right steps column 8
-// instead. Column 8 is the selected column 8 view (pattern launch by default,
-// then velocity, volume and the FX I/II sends), changed by the right-column
-// Send 1/Send 2/Mixer buttons and Shift+Left/Right. In expanded view and
-// loopview there is no top corner or column 8 view, so arrows do nothing. The
-// velocity fader sets the velocity of notes sent to the active track in Keys
-// mode. In the keys patterns views the Shift pad gates creating: while Shift is
-// held only the next pattern pad is red and tapping it creates and launches the
-// next pattern; without Shift it is dark and inert.
+// The red Clear notes pad is column 7 row 5 and the Clear parameters pad is
+// column 7 row 6, on every top-corner page (long press 0.4 s arms the pad
+// pulsing; tap the same pad to clear or the other Clear pad to cancel).
+// Left/Right arrows switch the top-corner page between Arp and Filter;
+// Shift+Left/Right steps column 8 instead. Column 8 is the selected column 8
+// view (pattern launch by default, then velocity, volume and the FX I/II
+// sends), changed by the right-column Send 1/Send 2/Mixer buttons and
+// Shift+Left/Right. In expanded view and loopview there is no top corner or
+// column 8 view, so arrows do nothing. The velocity fader sets the velocity of
+// notes sent to the active track in Keys mode. In the keys patterns views the
+// Shift pad gates creating: while Shift is held only the next pattern pad is
+// red and tapping it creates and launches the next pattern; without Shift it
+// is dark and inert.
 // On a drum track the 6x4 sample box occupies the bottom-left of columns 1
-// to 6, the top corner holds the same Bars, Arp and Filter pages, the selected
-// column 8 view fills column 8, and the red mute modifier pad is the bottom pad
-// of column 7 (hold it and tap a drum pad to turn its level down to muted or
-// restore its saved level). Performance mode opens when
+// to 6, the top corner holds the same Arp and Filter pages, the Clear pads are
+// at column 7 rows 5 and 6, and the selected column 8 view fills column 8.
+// Column 7 rows 7 and 8 are the two green drum velocity modifiers: hold the
+// upper one while you hit a drum pad to raise the hit velocity by 20, or the
+// lower one to lower it by 20 (both held: no change). Holding the Shift pad
+// and tapping a drum pad turns its level down to muted or restores its saved
+// level. Performance mode opens when
 // Session is released in Pattern view, and shows the 24 punch-in effects in the
 // bottom three rows: 12
 // percussion effects bottom-left (red, with the role bit
@@ -83,15 +88,15 @@ const u32 kLedOutOfScale = 32768;
 // order: patterns 1-8 (pattern launch, the default), patterns 9-16 when the
 // active track has notes there, velocity, volume, send 1 and send 2.
 // keys_column8() returns one of these values, or kKeysColumn8None outside
-// drum/keys page Keys mode (including expanded view and loopview). The active
-// pattern's bars are in the top-left 2x4 box instead of column 8.
+// drum/keys page Keys mode (including expanded view and loopview).
 const u32 kKeysColumn8Patterns1 = 0, kKeysColumn8Patterns2 = 1,
           kKeysColumn8Velocity = 2, kKeysColumn8Volume = 3,
           kKeysColumn8Send1 = 4, kKeysColumn8Send2 = 5,
           kKeysColumn8None = 0xffffffff;
-// Keys view top-corner pages in drum and keys page layouts: bar controls
-// (default), arpeggiator controls, filter controls. keys_corner() returns one
-// of these, or kKeysCornerNone in expanded view, loopview or another mode.
+// Keys view top-corner pages in drum and keys page layouts: arpeggiator
+// controls (default) and filter controls. keys_corner() returns one of these,
+// or kKeysCornerNone in expanded view, loopview or another mode.
+// kKeysCornerBars is retained for compatibility only and is never returned.
 const u32 kKeysCornerBars = 0, kKeysCornerArp = 1, kKeysCornerFilter = 2,
           kKeysCornerNone = 0xffffffff;
 // Keys mode on a track whose machine is loopview: a control layout replaces
@@ -124,15 +129,18 @@ const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072,
 const u32 kLedPerformanceTape = 524288,
           kLedPerformanceSendLow = 1048576,
           kLedPerformanceSendHigh = 2097152;
-// Keys page pitch bend pad role bits in key_state(): row 1 bends up, row 0
-// bends down; bit 2 marks the pad held.
+// Column 7 green modifier pads in key_state(): on the keys page row 7 (row_up
+// 1) bends up and row 8 (row_up 0) bends down; on the drum page the same two
+// pads raise and lower the drum hit velocity by 20 while held. Bit 2 marks the
+// pad held.
 const u32 kLedPitchBendUp = 16777216,
           kLedPitchBendDown = 33554432;
-// Keys page/drum pattern bar pads (top-left 2x4 box, columns 0 to 3, rows 1
-// and 2): bit 2 marks bars 5 to 8 (pink), bit 4 marks the playing bar. Bit 6
-// marks the drum page's red mute modifier pad (bottom of column 7) and the red
-// Clear notes and Clear parameters pads (kLedClear, bit 2 pulses while the pad
-// is armed by a 0.4 s hold).
+// Bit 6 (kLedClear) marks the red Clear notes pad (column 7 row 5) and Clear
+// parameters pad (column 7 row 6) on the keys and drum pages, with bit 2 set
+// while the 0.4 s hold is armed (the pad pulses). kLedDrumMute is a legacy
+// alias of the same bit for the removed drum mute pad. kLedPatternBar is
+// retained for compatibility and is no longer set: the top-left pattern bars
+// are removed and pattern length is armed from the right column instead.
 // Pattern view: holding Session 0.4 s enters delete view (used patterns bright
 // red, empty patterns amber); holding a pattern pad 0.4 s makes that pad pulse
 // and releasing it deletes that pattern.
@@ -180,7 +188,8 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // The Keys track 0..15 (track 1..16), the same as the XY's active track.
 // Keys mode follows the XY selected track and the right column does not select
 // a track. Keys notes route to this track, and the arpeggiator, pitch bend,
-// column 8 fader views and keys page bars act on it and its current pattern.
+// Clear pads, column 8 fader views and right-column length buttons act on it
+// and its current pattern.
 u32 keys_track() __asm__("sdk_pattern_notes_keys_track");
 
 // Nonzero while stock is recording live notes (Record held, or recording
@@ -204,10 +213,10 @@ u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_ba
 // changes with the right-column Send 1/Send 2/Mixer buttons or
 // Shift+Left/Right; Left/Right alone switch the top-corner page.
 u32 keys_column8() __asm__("sdk_pattern_notes_keys_column8");
-// Current Keys top-corner page (kKeysCornerBars, kKeysCornerArp or
-// kKeysCornerFilter) in drum or keys page instrument Keys mode, or
-// kKeysCornerNone in expanded view, loopview or another mode. Left/Right
-// arrows step through the pages and wrap.
+// Current Keys top-corner page (kKeysCornerArp or kKeysCornerFilter) in drum
+// or keys page instrument Keys mode, or kKeysCornerNone in expanded view,
+// loopview or another mode. Left/Right arrows switch between the two pages and
+// wrap. kKeysCornerBars is never returned.
 u32 keys_corner() __asm__("sdk_pattern_notes_keys_corner");
 // Nonzero when pattern create pads are active: the Shift pad is held in
 // Pattern view or in a Keys column 8 patterns view. Pattern LEDs use it: empty
@@ -238,16 +247,17 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // Pad LED state for a pad at column 0..7 and row_up 0..7 (0 bottom). Keys
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
 // bit 3 = drum pad (bottom-left 6x4 box on a drum track), bit 4 = punch-in FX
-// pad (Performance mode only), bit 5 = muted drum pad, bit 6 =
-// drum mute modifier pad (bottom of column 7) or armed Clear notes/Clear
-// parameters pad (kLedClear; bit 2 also set while it pulses), bit 8 = a note is sounding on
+// pad (Performance mode only), bit 5 = muted drum pad, bit 6 = Clear notes or
+// Clear parameters pad (kLedClear, column 7 rows 5 and 6; bit 2 also set while
+// the 0.4 s hold is armed and it pulses), bit 8 = a note is sounding on
 // the selected track, bit 15 = a chromatic note outside the stock Brain scale
 // (off) or a User settings piano key outside the chosen key/scale (dimmed);
 // keys page instrument Keys mode adds kLedPitchBendUp (bit 24) and
-// kLedPitchBendDown (bit 25) on the two pitch bend pads of column 6. In drum and
-// keys page Keys mode the top-corner pages use bars/Clear, arpeggiator or
-// filter pads as described for kLedLoopview above; loopview Keys mode
-// (keys_loopview()) uses kLedLoopview roles in the same way; unused pads are 0.
+// kLedPitchBendDown (bit 25) on the two pitch bend pads of column 7; the drum
+// page sets the same two bits on its column 7 velocity up/down pads. In drum
+// and keys page Keys mode the top-corner pages use arpeggiator or filter pads
+// as described for kLedLoopview above; loopview Keys mode (keys_loopview())
+// uses kLedLoopview roles in the same way; unused pads are 0.
 // Performance mode: bit 0 = in the bottom-left 4x3 drum
 // group or bottom-right 4x3 instrument group, bit 4 = punch-in FX pad, bit 2 =
 // held; tape keys set kLedPerformanceTape (bit 8 sounding), and the top two
@@ -284,10 +294,13 @@ u32 pattern_delete_view() __asm__("sdk_pattern_notes_pattern_delete_view");
 // The extension pulses that pad until release.
 u32 pattern_delete_hold() __asm__("sdk_pattern_notes_pattern_delete_hold");
 
-// Nonzero while a pattern bar pad is held for pattern length (right-column
-// buttons in Pattern view and Keys mode, or the top-left Keys bar pads): the
-// lower bar 1..4 in bits 0..3 and bit 4 (0x10) when the Shift pad was held
-// (adds 4 bars).
+// Nonzero while a right-column pattern length target is armed by the first
+// tap in Pattern view or Keys mode: bits 0..3 hold the lower bar 1..4, and bit
+// 4 (0x10) is set when the Shift pad was held at that first tap (bars 5 to 8,
+// shown pink). The extension pulses the target bar pad in white or pink. A
+// second tap on the same button confirms the length; pressing another bar
+// button replaces the armed target; releasing a button or pressing a pattern
+// pad does not change the length.
 u32 pattern_length_hold() __asm__("sdk_pattern_notes_pattern_length_hold");
 
 // Reset page, bank, held notes and faders (restoring a held temporary fader

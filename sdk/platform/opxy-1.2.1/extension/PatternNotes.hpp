@@ -7,21 +7,21 @@
 // current bank, row r (top first) is pattern r + 1 on the current page.
 // Pattern view: Up/Down (CC 91/92) select pages 1..8 or 9..16; Left/Right
 // (CC 93/94) select track banks 1..8 or 9..16; top four right-column buttons
-// (CC 89, 79, 69, 59) set the active pattern's length on release: a short
-// press sets bars 1 to 4, and holding the Shift pad (the purple bottom button, CC 19)
-// while pressing them adds 4 (bars 5 to 8), while the held bar pads show the
-// resulting high bars in pink; fifth and sixth (CC 49/39) are FX I/II send
-// buttons; seventh (CC 29) is the amber mixer button. Pressing a send or
-// mixer button in Pattern view shows its temporary fader page on every track
-// column at once; a release without a fader change latches the page with
+// (CC 89, 79, 69, 59) arm and confirm the active pattern's length: the first
+// tap makes the target bar pulse (bars 1 to 4, or bars 5 to 8 in pink when the
+// Shift pad, the purple bottom button CC 19, is held at that tap) and a second
+// tap on the same pulsing button confirms it; fifth and sixth (CC 49/39) are FX
+// I/II send buttons; seventh (CC 29) is the amber mixer button. Pressing a
+// send or mixer button in Pattern view shows its temporary fader page on every
+// track column at once; a release without a fader change latches the page with
 // persistent values, while changing a value while held previews live and
 // restores the saved live values on release. In Keys mode the right column
-// keeps these controls for the active track: bars set its current pattern
-// length, and Send 1, Send 2 and Mixer switch grid column 8 to that fader for
-// the active track (tap the same button to close, another to switch; hold to
-// preview live and restore the previous value and view on release); Expanded
-// view and loopview have no column 8 fader view, so Send 1, Send 2 and Mixer do
-// nothing there while the bars and Shift pad still work. Empty
+// keeps these controls for the active track: bar buttons arm and confirm its
+// current pattern length, and Send 1, Send 2 and Mixer switch grid column 8 to
+// that fader for the active track (tap the same button to close, another to
+// switch; hold to preview live and restore the previous value and view on
+// release); Expanded view and loopview have no column 8 fader view, so Send 1,
+// Send 2 and Mixer do nothing there while the bars and Shift pad still work. Empty
 // existing patterns are dim white; with Shift held, only the next pattern pad
 // is red, and tapping it creates and launches the next pattern. Scene mode
 // (CC 96, green) shows all 64 scenes; only used scenes are lit (a queued scene
@@ -36,21 +36,23 @@
 // other mode opens Pattern view. Keys mode (CC 97) follows the XY's selected
 // (active) track across tracks 1 to 16 and maps an isomorphic grid, with
 // per-track octave; on a drum track the 6x4 sample box plays the 24 drum
-// samples, the top-left holds the active pattern's 2x4 bars and the red Clear
-// notes and Clear parameters pads, and the red mute modifier is at the bottom
-// of column 7 (hold it and tap a drum pad to mute or restore that pad's saved
-// level); the top corner switches with Left/Right between the bar controls
-// (default), the 2x4 arpeggiator controls and the filter page (7 selectors in
-// row 1 and a 7-pad horizontal fader in row 2 for the selected target), while
-// column 8 shows the active column 8 view: pattern launch by default, then
-// velocity, track volume and the FX I/II sends chosen with Shift+Left/Right,
-// Send 1/Send 2/Mixer taps, or a held Send/Mixer preview. In column 8 pattern
-// views the Shift pad gates the next-pattern create pad. On an instrument track
-// Keys mode starts in the saved default layout (keys page or expanded view);
-// pressing Keys again toggles the keys page layout: a 6x6 isomorphic grid,
-// the same top-corner pages at the top-left, pitch bend pads in column 7 and
-// the same column 8 views. Expanded view shows only the 8x8 isomorphic grid,
-// and expanded view and loopview ignore Left/Right. User
+// samples, the red Clear notes and Clear parameters pads sit at column 7 rows
+// 5 and 6, the two green velocity modifiers sit at column 7 rows 7 and 8 (hold
+// one while you hit a drum pad to raise or lower the hit velocity by 20), and
+// holding the Shift pad while you hit a drum pad toggles that pad's mute; the
+// top corner switches with Left/Right between the 2x4 arpeggiator controls
+// (default) and the filter page (7 selectors in row 1 and a 7-pad horizontal
+// fader in row 2 for the selected target), while column 8 shows the active
+// column 8 view: pattern launch by default, then velocity, track volume and
+// the FX I/II sends chosen with Shift+Left/Right, Send 1/Send 2/Mixer taps, or
+// a held Send/Mixer preview. In column 8 pattern views the Shift pad gates the
+// next-pattern create pad. On an instrument track Keys mode starts in the
+// saved default layout (keys page or expanded view); pressing Keys again
+// toggles the keys page layout: a 6x6 isomorphic grid, the same top-corner Arp
+// and Filter pages at the top-left, the same Clear pads, pitch bend pads in
+// column 7 rows 7 and 8 and the same column 8 views. Expanded view shows only
+// the 8x8 isomorphic grid, and expanded view and loopview ignore Left/Right.
+// User
 // (CC 98) selects settings: root, scale, Brain, custom scale, launch
 // quantization, new pattern length, scene launch quantization, scene order and
 // default Keys layout (keys page or expanded view). A mute affects the whole
@@ -69,9 +71,10 @@ const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10;
 // Keys mode follows the XY's selected track across all 16 tracks.
 const u32 kKeysTracks = pattern_cc::kTracks;
-// Right column in Pattern view and Keys mode: top four set the active track's
-// pattern length (short press bars 1 to 4, with the Shift pad held bars 5 to
-// 8), fifth/sixth send faders, seventh mixer faders, bottom purple (19)
+// Right column in Pattern view and Keys mode: top four arm and confirm the
+// active track's pattern length (first tap arms bars 1 to 4, or bars 5 to 8
+// with the Shift pad held; the second tap on the same pulsing button confirms),
+// fifth/sixth send faders, seventh mixer faders, bottom purple (19)
 // generic Shift pad. In Keys mode Send 1/Send 2/Mixer turn column 8 into the
 // active track's fader instead of showing all track columns.
 const u32 kPatternShiftPadCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
@@ -409,13 +412,14 @@ inline bool drum_cell(u32 column, u32 row_up, u32& note) {
 // The punch-in FX track (track 9, 0-based, MIDI 53 to 76).
 const u32 kPunchInTrack = 9, kPunchFirstNote = 53;
 // Keys page layout on an instrument track: a 6x6 isomorphic grid at the
-// bottom-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), and a
-// top-corner page in row_up 6..7 columns 0..6. Left/Right arrows step the page:
-// Bars (default; bars 2x4 in columns 0..3 plus red Clear notes/parameters in
-// column 4), Arp (2x4 grid: column 0 on/off and hold, column 1 rate up/down,
-// column 2 type up/down, column 3 range up/down), and Filter (top row columns
-// 0..6: On/off, type left, type right, Frequency, Resonance, Envelope, Key;
-// bottom row columns 0..6: horizontal fader for the selected target).
+// bottom-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 up), red
+// Clear notes and Clear parameters pads in column 6 (row_up 3 notes, row_up 2
+// parameters), and a top-corner page in row_up 6..7 columns 0..6. Left/Right
+// arrows step the page: Arp (default; 2x4 grid: column 0 on/off and hold,
+// column 1 rate up/down, column 2 type up/down, column 3 range up/down), and
+// Filter (top row columns 0..6: On/off, type left, type right, Frequency,
+// Resonance, Envelope, Key; bottom row columns 0..6: horizontal fader for the
+// selected target).
 const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
 inline bool hybrid_grid_cell(u32 column, u32 row_up) {
     return column < kHybridGridColumns && row_up < kHybridGridRows;
@@ -427,12 +431,12 @@ inline bool hybrid_bend_cell(u32 column, u32 row_up, bool& up) {
     if (row_up == kHybridBendDownRow) { up = false; return true; }
     return false;
 }
-// Keys top-corner pages. Left/Right step forward/back and wrap.
+// Keys top-corner pages: Arpeggiator (default) and Filter. Left/Right switch
+// between them and wrap. kKeysCornerBars is kept for compatibility only and is
+// never returned.
 inline u32 keys_corner_step(u32 current, i32 direction) {
-    if (current > kKeysCornerFilter) current = kKeysCornerBars;
-    if (direction > 0) return (current + 1u) % 3u;
-    if (direction < 0) return current ? current - 1u : 2u;
-    return current;
+    if (!direction) return current;
+    return current == kKeysCornerArp ? kKeysCornerFilter : kKeysCornerArp;
 }
 // Arp page 2x4 grid: column 0 is on/off (row 7) and hold (row 6); columns 1 to
 // 3 are up (row 7) and down (row 6) pairs for rate, type and range.
@@ -521,22 +525,15 @@ inline u32 filter_fader_row(i32 value) {
     }
     return best;
 }
-// Top-left 2x4 pattern bars: top row (row_up 7) bars 1 to 4, second row
-// (row_up 6) bars 5 to 8.
-const u32 kHybridBarColumns = 4, kHybridBarRows = 2, kHybridBarFirstRow = 6;
-inline bool hybrid_bar_cell(u32 column, u32 row_up, u32& index) {
-    if (column >= kHybridBarColumns || row_up < kHybridBarFirstRow || row_up > 7)
-        return false;
-    index = (row_up == 7 ? 0u : 4u) + column;
-    return true;
-}
-// Fifth column, first two rows: red Clear notes and Clear parameters pads.
-const u32 kHybridClearColumn = 4;
+// Column 7, rows 5 and 6 (row_up 3 and 2): red Clear notes and Clear parameters
+// pads, above the pitch bend or drum velocity pads. They work on every
+// top-corner page.
+const u32 kHybridClearColumn = 6, kHybridClearNotesRow = 3, kHybridClearParamsRow = 2;
 inline bool hybrid_clear_notes_cell(u32 column, u32 row_up) {
-    return column == kHybridClearColumn && row_up == 7;
+    return column == kHybridClearColumn && row_up == kHybridClearNotesRow;
 }
 inline bool hybrid_clear_params_cell(u32 column, u32 row_up) {
-    return column == kHybridClearColumn && row_up == 6;
+    return column == kHybridClearColumn && row_up == kHybridClearParamsRow;
 }
 // Column 8 view cycle in order: pattern launch (patterns 1-8, then patterns
 // 9-16 when that page has notes), velocity, volume, send 1, send 2. Right (+1)
@@ -649,13 +646,26 @@ inline bool performance_pad_group(u32 column, u32 row_up, bool& instrument) {
     return true;
 }
 
-// The drum page's red mute modifier is the bottom pad of column 7 (column 6,
-// row_up 0). Hold it and tap a drum pad to turn its level down to muted, or
-// restore its saved level.
-const u32 kDrumMuteColumn = 6, kDrumMuteRow = 0;
+// The drum page's two green velocity modifier pads are column 7 rows 7 and 8
+// (column 6, row_up 1 raise and row_up 0 lower), the same cells as the keys
+// page pitch bend pads. Hold one while you hit a drum pad to change the hit
+// velocity by 20; hold both for no change. Holding the Shift pad and tapping a
+// drum pad turns that pad's level down to muted or restores its saved level.
+const u32 kDrumVelocityColumn = 6, kDrumVelocityUpRow = 1,
+          kDrumVelocityDownRow = 0, kDrumVelocityStep = 20;
 const i32 kVolumeMutedDb = -30;
-inline bool drum_mute_cell(u32 column, u32 row_up) {
-    return column == kDrumMuteColumn && row_up == kDrumMuteRow;
+inline bool drum_velocity_cell(u32 column, u32 row_up, bool& up) {
+    if (column != kDrumVelocityColumn) return false;
+    if (row_up == kDrumVelocityUpRow) { up = true; return true; }
+    if (row_up == kDrumVelocityDownRow) { up = false; return true; }
+    return false;
+}
+inline u8 drum_velocity_value(u8 base, bool up, bool down) {
+    if (up == down) return base;
+    if (up)
+        return base > 127u - kDrumVelocityStep ? 127
+             : static_cast<u8>(base + kDrumVelocityStep);
+    return base > kDrumVelocityStep ? static_cast<u8>(base - kDrumVelocityStep) : 1;
 }
 inline bool volume_muted(i32 db) { return db <= kVolumeMutedDb; }
 

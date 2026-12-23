@@ -485,13 +485,13 @@ int main() {
                 !pn::performance_send_cell(0, 8, send_word),
                 "a pad outside the send rows was taken as a send");
     }
-    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, the active
-    // pattern's bars 1 to 8 in a 2x4 box at the top-left (bars 1 to 4 on row 1,
-    // bars 5 to 8 on row 2), red Clear notes and Clear parameters pads in
-    // column 5 rows 1 and 2, pitch bend pads in column 7 rows 1 and 2 (row_up 0
-    // down, 1 up), the arpeggiator toggle in column 6 row 1, hold in column 7
-    // row 1, rate down/up in row 2, type pads in rows 3 and 4 and octave up and
-    // down in rows 5 and 6.
+    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, red Clear notes
+    // and Clear parameters pads in column 7 rows 5 and 6 (row_up 3 and 2), pitch
+    // bend pads in column 7 rows 7 and 8 (row_up 1 up, 0 down), the top-left
+    // arpeggiator page (default) and filter page, with no top-left bar pads.
+    // The arpeggiator page has toggle in column 1 row 1, hold in column 1 row
+    // 2, rate down/up in column 2, type pads in column 3 and range pads in
+    // column 4.
     {
         require(pn::kHybridGridColumns == 6 && pn::kHybridGridRows == 6,
                 "the hybrid grid is not 6x6");
@@ -583,39 +583,23 @@ int main() {
                 pn::filter_fader_row(0x7fffffff) == 6 &&
                 pn::filter_fader_row(pn::filter_fader_level_word(4)) == 4,
                 "filter fader levels are wrong");
-        require(pn::keys_corner_step(pn::kKeysCornerBars, 1) == pn::kKeysCornerArp &&
-                pn::keys_corner_step(pn::kKeysCornerArp, 1) == pn::kKeysCornerFilter &&
-                pn::keys_corner_step(pn::kKeysCornerFilter, 1) == pn::kKeysCornerBars &&
-                pn::keys_corner_step(pn::kKeysCornerBars, -1) == pn::kKeysCornerFilter &&
+        require(pn::keys_corner_step(pn::kKeysCornerArp, 1) == pn::kKeysCornerFilter &&
+                pn::keys_corner_step(pn::kKeysCornerFilter, 1) == pn::kKeysCornerArp &&
+                pn::keys_corner_step(pn::kKeysCornerArp, -1) == pn::kKeysCornerFilter &&
                 pn::keys_corner_step(pn::kKeysCornerFilter, -1) == pn::kKeysCornerArp &&
-                pn::keys_corner_step(pn::kKeysCornerArp, -1) == pn::kKeysCornerBars,
+                pn::keys_corner_step(pn::kKeysCornerArp, 0) == pn::kKeysCornerArp &&
+                pn::keys_corner_step(pn::kKeysCornerBars, 1) == pn::kKeysCornerArp &&
+                pn::keys_corner_step(77, 1) == pn::kKeysCornerArp,
                 "top-corner page stepping is wrong");
-        require(pn::hybrid_clear_notes_cell(4, 7) &&
-                pn::hybrid_clear_params_cell(4, 6) &&
-                !pn::hybrid_clear_notes_cell(4, 6) &&
-                !pn::hybrid_clear_params_cell(4, 7) &&
-                !pn::hybrid_clear_notes_cell(5, 7) &&
-                !pn::hybrid_clear_params_cell(3, 6),
-                "the Clear pads are not column 5 rows 1 and 2");
-        require(pn::kHybridBarColumns == 4 && pn::kHybridBarRows == 2,
-                "the pattern bar box is not 2x4");
-        for (u32 row_up = 6; row_up < 8; ++row_up)
-            for (u32 column = 0; column < 4; ++column) {
-                u32 index = 99;
-                const u32 expected = (row_up == 7 ? 0u : 4u) + column;
-                require(pn::hybrid_bar_cell(column, row_up, index) && index == expected,
-                        "a top-left pattern bar pad has the wrong bar");
-            }
-        {
-            u32 index = 99;
-            require(!pn::hybrid_bar_cell(4, 7, index) &&
-                    !pn::hybrid_bar_cell(4, 6, index) &&
-                    !pn::hybrid_bar_cell(5, 7, index) &&
-                    !pn::hybrid_bar_cell(0, 5, index) &&
-                    !pn::hybrid_bar_cell(7, 7, index) &&
-                    !pn::hybrid_bar_cell(0, 8, index),
-                    "a cell outside the top-left pattern bar pads was taken");
-        }
+        require(pn::hybrid_clear_notes_cell(6, 3) &&
+                pn::hybrid_clear_params_cell(6, 2) &&
+                !pn::hybrid_clear_notes_cell(6, 2) &&
+                !pn::hybrid_clear_params_cell(6, 3) &&
+                !pn::hybrid_clear_notes_cell(4, 7) &&
+                !pn::hybrid_clear_params_cell(4, 6) &&
+                !pn::hybrid_clear_notes_cell(5, 3) &&
+                !pn::hybrid_clear_params_cell(7, 2),
+                "the Clear pads are not column 7 rows 5 and 6");
         require(pn::arp_step_index(0, pn::kArpSpeedChoices, false) == pn::kArpSpeedChoices - 1 &&
                 pn::arp_step_index(0, pn::kArpSpeedChoices, true) == 1 &&
                 pn::arp_step_index(pn::kArpSpeedChoices - 1, pn::kArpSpeedChoices, true) == 0 &&
@@ -638,12 +622,31 @@ int main() {
                 pn::arp_option_index(0, pn::kArpRangeChoices) == 0,
                 "the default arpeggiator pattern or range moved");
     }
-    // Drum page red mute modifier: bottom pad of column 7 (column 6, row_up
-    // 0).
-    require(pn::drum_mute_cell(6, 0), "the red mute pad is not bottom of column 7");
-    require(!pn::drum_mute_cell(7, 0) && !pn::drum_mute_cell(6, 1) &&
-            !pn::drum_mute_cell(5, 0) && !pn::drum_mute_cell(8, 0),
-            "a cell outside the red mute pad was taken");
+    // Drum page green velocity modifiers: column 7 rows 7 and 8 (column 6,
+    // row_up 1 raises and row_up 0 lowers the hit velocity by 20).
+    {
+        bool up = false;
+        require(pn::drum_velocity_cell(6, 0, up) && !up,
+                "the bottom drum velocity pad is not down");
+        require(pn::drum_velocity_cell(6, 1, up) && up,
+                "the upper drum velocity pad is not up");
+        require(!pn::drum_velocity_cell(5, 0, up) &&
+                !pn::drum_velocity_cell(7, 1, up) &&
+                !pn::drum_velocity_cell(6, 2, up) &&
+                !pn::drum_velocity_cell(6, 3, up),
+                "a cell outside the drum velocity pads was taken");
+        require(pn::drum_velocity_value(64, true, false) == 84 &&
+                pn::drum_velocity_value(64, false, true) == 44 &&
+                pn::drum_velocity_value(64, true, true) == 64 &&
+                pn::drum_velocity_value(64, false, false) == 64,
+                "drum velocity modifiers do not add or subtract 20");
+        require(pn::drum_velocity_value(127, true, false) == 127 &&
+                pn::drum_velocity_value(120, true, false) == 127 &&
+                pn::drum_velocity_value(127, false, true) == 107 &&
+                pn::drum_velocity_value(16, false, true) == 1 &&
+                pn::drum_velocity_value(1, false, true) == 1,
+                "drum velocity modifiers do not clamp to 1..127");
+    }
     for (u32 row_up = 1; row_up < 4; ++row_up) {
         u32 note = 0;
         require(!pn::drum_cell(7, row_up, note) && !pn::volume_muted(note),
