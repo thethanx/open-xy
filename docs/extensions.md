@@ -512,9 +512,10 @@ The top arrows, channel 1 CC 91 (up), CC 92 (down), CC 93 (left) and CC 94
 up and down select page 0 (patterns 1 to 8) and page 1 (patterns 9 to 16), and
 left and right select bank 0 (tracks 1 to 8) and bank 1 (tracks 9 to 16). In
 Keys mode Up and Down shift notes by one octave per press; in drum and keys page
-instrument Keys mode Left and Right cycle the column 8 views (bars, volume,
-send 1, send 2, patterns 1 to 8, patterns 9 to 16, skipping patterns 9 to 16
-when empty); in expanded view and loopview they do nothing. Value 0 is the
+instrument Keys mode Left and Right cycle the column 8 views in order: patterns
+1 to 8 (pattern launch, the default), patterns 9 to 16 (skipped when empty),
+velocity, volume, send 1 and send 2; in expanded view and loopview they do
+nothing. Value 0 is the
 button release and keeps the page or bank. The page and
 bank start at 0. Session (CC 95) switches on release: releasing it in Pattern
 view opens Performance mode (mode 4), releasing it in Performance returns to
@@ -568,8 +569,8 @@ returns nonzero while stock has live recording armed or Record held.
 `selected_track()`, `keys_track()`, `keys_recording()`, `active_pattern()`, `held_pattern()`
 (alias of `active_pattern()`), `send_mode()`, `send_fader(track)`,
 `pattern_bars(track, pattern)`, `pattern_playing_bar(track)`,
-`pattern_delete_view()`, `pattern_length_hold()`, `keys_loopview()`,
-`keys_column8()`, `keys_column8_fader()`,
+`pattern_delete_view()`, `pattern_delete_hold()`, `pattern_length_hold()`,
+`keys_loopview()`, `keys_column8()`, `keys_column8_fader()`,
 `key_state(column, row_up)`, `key_states(states)`, `settings_poll(now_us)` and
 `reset()`; the Launchpad
 extension resets the page, bank and mode to 0 at connect, reads all 64 pad
@@ -586,15 +587,16 @@ takes its release path and finds no held note, so the track plays no regular
 MIDI note. Messages that are not channel 1 note-ons in that range pass
 unchanged. A launch follows the `pattern_cc` rules: a pattern the track does not
 hold is ignored, the screen does not move and the transport does not stop. A
-pad at the track's pattern count (the dim white pad just below the last pattern)
-creates the next pattern by copying the last pattern, clearing its notes with
-`notes::clear`, setting its length to the new pattern length setting (1 to 8
-bars), clearing its edited flag bit and raising the count, marks the project
-changed with `8d585ee8`, and queues the new pattern for launch. Holding a used
-pattern pad and pressing an empty pad in the same track (an existing empty
-pattern, or the create pad for the next slot) queues a raw copy of the source
-record into that slot without launching or clearing it; a non-empty target
-launches normally. The physical release of the source pad ends the copy chord.
+pad at the track's pattern count (the only red create pad, just below the last
+pattern, while Shift is held) creates the next pattern by copying the last
+pattern, clearing its notes with `notes::clear`, setting its length to the new
+pattern length setting (1 to 8 bars), clearing its edited flag bit and raising
+the count, marks the project changed with `8d585ee8`, and queues the new pattern
+for launch. Pads after it do nothing. Holding a used pattern pad and pressing
+an empty pad in the same track (an existing empty pattern, or the create pad for
+the next slot) queues a raw copy of the source record into that slot without
+launching or clearing it; a non-empty target launches normally. The physical
+release of the source pad ends the copy chord.
 
 In Pattern view the right column sets the active pattern's length, sends, mute
 and scene save. Releasing a bar button queues setting the active pattern's
@@ -652,9 +654,10 @@ closes a latched fader page. Holding Session for 0.4 s in Pattern view enters
 the Pattern delete view (`pattern_delete_view()` returns 1): existing patterns
 with notes turn bright red, existing empty patterns amber, and missing/create
 pads dark; right-column controls do nothing. A pattern pad press starts a
-hold: after 0.4 s `settings_poll` arms the delete, and the physical release
-then queues deleting that pattern. A tap shorter than 0.4 s, or a release
-without an armed hold, deletes nothing. Stock's pattern records after it shift
+hold: after 0.4 s `settings_poll` arms the delete, `pattern_delete_hold()`
+returns that pad as track * 16 + pattern + 1 so the extension pulses it, and
+the physical release then queues deleting that pattern. A tap shorter than
+0.4 s, or a release without an armed hold, deletes nothing. Stock's pattern records after it shift
 down one slot, the track's count drops, the freed record is cleared, and scene
 pattern bytes are remapped with `pattern_cc::pattern_after_delete`; deleting
 the last remaining pattern empties it instead of leaving count 0. Deleting
@@ -728,22 +731,21 @@ root note is kept and only that root pitch class is lit; every other pad is
 marked out of scale and stays dark. On a drum track (stock's drum predicate
 `8d5b79f0` is true for the selected track's engine from `track_engine`; engine
 3 drum sampler or 4 Drumline), Keys mode replaces the grid with a bottom-left
-6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus a top-left
-6-column by 2-row group for the first 12 percussion punch-in FX (MIDI notes 53
-to 64 on the punch-in FX track, track 9). Drum sampler keys whose pad record has
+6-column by 4-row box of 24 drum pads for MIDI notes 53 to 76, plus the keys
+page's top-left 2x4 pattern bars and Clear pads (0-based columns 0 to 3 and
+column 4 row_up 7/6), the arpeggiator controls in columns 5 and 6, and the
+selected column 8 view in column 7. Drum sampler keys whose pad record has
 no sample (no record, zero frame count and an empty sample path) are dark and
 silent. Drumline (engine 4) and synthesis drum tracks always light and play all
-24 pads. The old column-8 volume slider is removed. The bottom pad of column 7
-(column 6, row_up 0) is the red mute modifier (`kLedDrumMute`): hold it and tap
-a drum pad to mute that pitch. Muting sets every pattern note of that pitch on
-the track to velocity 0, saves the old velocity in the note's padding byte,
-marks the project changed (`8d585ee8`) and blocks live hits; the sample volume
-is not changed. Tapping the muted pad again while holding the red pad restores
-the saved velocities from the padding byte. The mute mask is rebuilt from the
-padding bytes when the project changes. The drum page also carries keys page
-pattern bars (all eight pads of column 8, setting the active pattern's length)
-and arpeggiator controls (column 7 top pad toggle with rows below as options 1
-to 3). All other grid cells on a drum track are dark and play nothing. While Launch XY is on, the two stock Brain note map
+24 pads. The bottom pad of column 7 (column 6, row_up 0) is the red mute
+modifier (`kLedDrumMute`): hold it and tap a drum pad to mute that pitch.
+Muting sets every pattern note of that pitch on the track to velocity 0, saves
+the old velocity in the note's padding byte, marks the project changed
+(`8d585ee8`) and blocks live hits; the sample volume is not changed. Tapping a
+muted pad again while holding the red pad restores the saved velocities from
+the padding byte. The mute mask is rebuilt from the padding bytes when the
+project changes. All other grid cells on a drum track are dark and play nothing.
+While Launch XY is on, the two stock Brain note map
 calls (`8d595c26` on note start and `8d58c4fc` on the held-note remap) return
 the drum track's sample notes unchanged, so the 6x4 pads stay chromatic and
 are not locked to the scale. `key_state(column, row_up)` returns bit 0 in range,
@@ -768,57 +770,69 @@ to the other layout. Leaving Keys mode clears the keys page flag so the next Key
 entry uses the saved default again, and a drum track keeps its drum layout.
 Expanded view hides the extra controls and shows only the 8x8 isomorphic grid.
 The keys page layout uses the same root, scale and octave: columns 0 to 5
-and rows 0 to 5 are the 6x6 isomorphic grid; columns 0 to 5 in the top two
-rows (row_up 6 and 7) are the 12 melodic punch-in FX (MIDI 65 to 76 on the
-punch-in FX track, row by row from the top); column 6 rows 0 and 1 are the
-pitch bend pads (row 0 down, row 1 up), with bit 2 set while held and the
-corresponding role bit 24 or 25 set; column 6 row_up 7 is the arpeggiator
-toggle (`kLedArpToggle`, bit 1 on) and rows 6, 5 and 4 are its three option
-pads for encoder 1 (speed), 2 (pattern) and 3 (range) (`kLedArpOption`, bit 1
-on); all eight pads of column 7 (row_up 7 down to 0) are the active pattern's
-bars 1 to 8 (`kLedPatternBar`, bit 2 marks bars 5 to 8, bit 4 marks the playing
-bar) and pressing one queues setting the active pattern's length. The old
-hybrid volume slider is removed. Pitch bend follows the +/- key ramp: 600
-cents a second to +/-200 cents (pressure -8191 for down, +8191 for up, 0
-centered), at most one send every 20 ms, held pressure re-sent every 100 ms,
-and a ramp back to 0 on release; a changed track clears the old track at once.
-The arpeggiator toggle calls stock's player type/on setters (`8d5861f0`,
-`8d5860a8`), selects type 2 and rebuilds default arpeggio parameters
-(`8d57f114`, `8d57ef3c`, `8d5863d8`, `8d586474`) when the track player is not
-already an arpeggiator, and option pads cycle the first three parameter words
-with the stock discrete choice buckets. Keys page punch-in pads use bit 4 and the
+and rows 0 to 5 are the 6x6 isomorphic grid; columns 0 to 3 in the top two
+rows (row_up 7 and 6) are the active pattern's bars 1 to 8 (pressing one queues
+a length change; bit 2 marks bars 5 to 8 and bit 4 marks the playing bar);
+column 4 row_up 7 is Clear notes and row_up 6 is Clear parameters, both red
+Clear pads (`kLedClear`; bit 2 pulses while the 0.4 s hold is armed); column 5
+row_up 7 is the arpeggiator toggle (`kLedArpToggle`, bit 1 on), column 6 row_up
+7 is Hold (`kLedArpToggle`, bit 1 on when Hold is on with the arp on), and the
+six option pads are rate down/up at column 5/6 row_up 6, type up/down at column
+6 row_up 5/4, and octave up/down at column 6 row_up 3/2 (`kLedArpOption`, bit 1
+on while the arp is on); column 6 rows 0 and 1 are the pitch bend pads (row 0
+down, row 1 up), with bit 2 set while held and the corresponding role bit 24 or
+25 set. All eight pads of column 7 are the active column 8 view. The clear
+pads arm on a 0.4 s hold (`clear_hold_pad`/`clear_hold_armed`): release keeps
+the pulse, a press of the same pad clears the Keys track's active pattern notes
+(keeping locks) or parameters (keeping notes), and a press of the other Clear
+pad cancels the armed action. Playing a Keys note in Keys mode writes the
+velocity view's value into record byte `+2` and clears bit 0 of flags
+`+0x11` so stock uses it. Pitch bend follows the +/- key ramp: 600 cents a
+second to +/-200 cents (pressure -8191 for down, +8191 for up, 0 centered), at
+most one send every 20 ms, held pressure re-sent every 100 ms, and a ramp back
+to 0 on release; a changed track clears the old track at once. The arpeggiator
+controls always act on the selected Launchpad Keys track (`keys_track()`), never
+on stock's selected XY track. The toggle calls stock's player type/on setters
+(`8d5861f0`, `8d5860a8`), selects type 2 and rebuilds default arpeggio
+parameters (`8d57f114`, `8d57ef3c`, `8d5863d8`, `8d586474`) when the track
+player is not already an arpeggiator, and option pads cycle the first three
+parameter words with the stock discrete choice buckets. Keys page punch-in pads use bit 4 and the
 grid notes keep the root, held, active and out-of-scale bits. An actively
 playing instrument note in Keys mode is green normally and red while stock's
 record armed flag (`0x860c9b3b`) or Record held flag (`0x860c9b3c`) is set;
 the extension reads `keys_recording()`.
 
 In drum and keys page instrument Keys mode, Left and Right arrows cycle what
-column 7 does (`keys_column8()`): `kKeysColumn8Bars` (default), `Volume`,
-`Send1`, `Send2`, `Patterns1` (patterns 1 to 8), `Patterns2` (patterns 9 to
-16), then wrap. `Patterns2` is skipped when the track has eight or fewer
-patterns or no pattern index 8 to count-1 has notes; if it becomes empty,
-`keys_column8()` falls back to bars. Expanded view,
-loopview and other modes
-return `kKeysColumn8None` and ignore Left/Right. Changing track, toggling the
-Keys layout or leaving Keys mode resets the view to bars.
-- Bars: existing behavior, pressing a pad queues setting the active pattern's
-  length.
+column 7 does (`keys_column8()`): `kKeysColumn8Patterns1` (patterns 1 to 8,
+pattern launch, the default), `kKeysColumn8Patterns2` (patterns 9 to 16,
+skipped when empty), `kKeysColumn8Velocity`, `kKeysColumn8Volume`,
+`kKeysColumn8Send1`, `kKeysColumn8Send2`, then wrap. `Patterns2` is skipped when
+the track has eight or fewer patterns or no pattern index 8 to count-1 has
+notes; if it becomes empty, `keys_column8()` falls back to `Patterns1`. Expanded
+view, loopview and other modes return `kKeysColumn8None` and ignore Left/Right.
+Changing track, toggling the Keys layout or leaving Keys mode resets the view
+to `Patterns1`.
+- Patterns 1 to 8 / 9 to 16: row_up 7 is the page's first pattern (index 0 or
+  8), row_up 0 the eighth. A press on an existing pattern calls
+  `pattern_cc::control_change(108 + track, pattern + 1)` and sets the active
+  pattern; only a press at the track's pattern count (1 to 15) queues creating
+  the next pattern with `pattern_cc::queue_create` and selects it. Pads beyond
+  the count do nothing. Pattern views are always create-enabled, and the
+  extension turns only the next pattern pad red.
+- Velocity: rows 0 to 7 set `keys_velocity_level` with `keys_velocity_value(row_up)`
+  (16, 32, 48, 64, 80, 96, 112, 127), default row 7 (127). It survives track and
+  mode changes and resets on capability reset.
 - Volume: rows 1 to 7 store track parameter 41 with
   `pattern_volume_level_word(row_up)` through the persistent setter
   `8d5acf28`; row_up 0 toggles the track mute with `8d5934fc`.
 - Send 1 / Send 2: all rows store track parameter 22 or 23 with
   `pattern_send_level_word(row_up)` through `8d5acf28`.
-- Patterns 1 to 8 / 9 to 16: row_up 7 is the page's first pattern (index 0 or
-  8), row_up 0 the eighth. A press on an existing pattern calls
-  `pattern_cc::control_change(108 + track, pattern + 1)` and sets the active
-  pattern; a press at the track's pattern count (1 to 15) queues creating the
-  next pattern with `pattern_cc::queue_create` and selects it.
-`keys_column8_fader()` returns the selected track's current fader row 0 to 7
-for the volume or send views (volume row 0 does not occur; it is the mute pad),
-or 0xffffffff for bars, patterns and inactive views. `key_state` returns 0 for
-column 7 when a non-bars view is active, so the extension draws those views.
-The extension shows the fader rows like Pattern view faders and the pattern
-pages with the Pattern view pad colours.
+`keys_column8_fader()` returns the Keys track's current fader row 0 to 7
+for the velocity view, or the volume/send row for those views (volume row 0
+does not occur; it is the mute pad), or 0xffffffff for patterns and inactive
+views. `key_state` returns 0 for column 7 while a column 8 view is active, so
+the extension draws those views. The extension shows the fader rows like
+Pattern view faders and the pattern pages with the Pattern view pad colours.
 
 On a track whose machine record (`sdk_machine_records`, matched by the track's
 engine address from `track_engine` and the record name `loopview`) is
@@ -956,19 +970,25 @@ pulsing in its notes colour (`status 0x92`): light blue on tracks 1 to 8 and
 purple on tracks 9 to 16. Other patterns with notes are solid
 light blue or purple; empty patterns and patterns the track does not hold are
 dark, except an empty playing pattern which pulses dim white; on a muted track
-the whole grid column is red, including the create pad and missing pads (a
-queued or playing pad pulses red). In Scene mode the used current scene is
+the whole grid column is red, including missing pads (a
+queued or playing pad pulses red). With Shift held only the next pattern pad
+(the track's pattern count) is red and create-enabled; pads beyond it stay dark
+and inert. In Scene mode the used current scene is
 green, other used scenes purple and unused scenes dark; a queued scene pad
 pulses like a queued pattern, green when current or purple otherwise, and in
 the delete view every
 written scene is red and pulsing. In Pattern delete view existing patterns with
-notes are red, existing empty patterns amber, and missing/create pads dark.
+notes are red, existing empty patterns amber, and missing/create pads dark; the
+pad held past the 0.4 s delete hold pulses until release.
 In Keys mode root pads are light blue, other notes white, chromatic notes
 outside the stock Brain scale off, drum pads light blue (red when muted, off
 without a sample), the drum page mute modifier pad red, punch-in FX pads amber, keys page
-pitch bend pads green (pulsing while held), keys page arp pads green/light blue,
-pattern bar pads white/light blue for bars 1 to 4 and pink for bars 5 to 8, and
-pads outside the grid or MIDI range dark. A note actively playing on the selected track turns its keys pad
+pitch bend pads green (pulsing while held), keys page arpeggiator pads purple
+when on and dim white when off, pattern bar pads white/light blue for bars 1 to
+4 and pink for bars 5 to 8, and pads outside the grid or MIDI range dark. In the
+Keys column 8 views the velocity fader current row is light blue-green (33),
+the volume and send markers stay light blue/green, the pattern pages show only
+the next pattern pad red, and the Left/Right arrows use each view's colour. A note actively playing on the selected track turns its keys pad
 green, or red while stock has live recording armed or Record held (`keys_recording()`); on
 a drum track the sounding drum pad flashes white unless it is muted. The active
 mode button is green (including Scene mode) and the other dim white. In Pattern view the active page and bank arrows are

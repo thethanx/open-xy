@@ -719,20 +719,30 @@ int main() {
     // Keys column 8 view cycle: right steps through all views and wraps; left
     // steps back; Patterns 9-16 is skipped when those patterns are empty.
     {
-        require(pn::keys_column8_step(pn::kKeysColumn8Volume, 1, true) == pn::kKeysColumn8Send1 &&
+        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, true) == pn::kKeysColumn8Patterns2 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, true) == pn::kKeysColumn8Velocity &&
+                pn::keys_column8_step(pn::kKeysColumn8Velocity, 1, true) == pn::kKeysColumn8Volume &&
+                pn::keys_column8_step(pn::kKeysColumn8Volume, 1, true) == pn::kKeysColumn8Send1 &&
                 pn::keys_column8_step(pn::kKeysColumn8Send1, 1, true) == pn::kKeysColumn8Send2 &&
-                pn::keys_column8_step(pn::kKeysColumn8Send2, 1, true) == pn::kKeysColumn8Patterns1 &&
-                pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, true) == pn::kKeysColumn8Patterns2 &&
-                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, true) == pn::kKeysColumn8Volume,
+                pn::keys_column8_step(pn::kKeysColumn8Send2, 1, true) == pn::kKeysColumn8Patterns1,
                 "right arrow does not step column 8 views");
-        require(pn::keys_column8_step(pn::kKeysColumn8Volume, -1, true) == pn::kKeysColumn8Patterns2 &&
-                pn::keys_column8_step(pn::kKeysColumn8Patterns2, -1, true) == pn::kKeysColumn8Patterns1 &&
-                pn::keys_column8_step(pn::kKeysColumn8Patterns1, -1, true) == pn::kKeysColumn8Send2,
+        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, -1, true) == pn::kKeysColumn8Send2 &&
+                pn::keys_column8_step(pn::kKeysColumn8Send2, -1, true) == pn::kKeysColumn8Send1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Send1, -1, true) == pn::kKeysColumn8Volume &&
+                pn::keys_column8_step(pn::kKeysColumn8Volume, -1, true) == pn::kKeysColumn8Velocity &&
+                pn::keys_column8_step(pn::kKeysColumn8Velocity, -1, true) == pn::kKeysColumn8Patterns2 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns2, -1, true) == pn::kKeysColumn8Patterns1,
                 "left arrow does not step column 8 views back");
-        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, false) == pn::kKeysColumn8Volume &&
-                pn::keys_column8_step(pn::kKeysColumn8Volume, -1, false) == pn::kKeysColumn8Patterns1 &&
-                pn::keys_column8_step(pn::kKeysColumn8Patterns2, 1, false) == pn::kKeysColumn8Volume,
+        require(pn::keys_column8_step(pn::kKeysColumn8Patterns1, 1, false) == pn::kKeysColumn8Velocity &&
+                pn::keys_column8_step(pn::kKeysColumn8Velocity, -1, false) == pn::kKeysColumn8Patterns1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Send2, 1, false) == pn::kKeysColumn8Patterns1 &&
+                pn::keys_column8_step(pn::kKeysColumn8Patterns1, -1, false) == pn::kKeysColumn8Send2,
                 "empty patterns 9-16 were not skipped");
+        require(pn::keys_velocity_value(0) == 16 &&
+                pn::keys_velocity_value(3) == 64 &&
+                pn::keys_velocity_value(7) == 127 &&
+                pn::keys_velocity_value(9) == 127,
+                "velocity column 8 levels are wrong");
         u32 pattern = 99;
         require(pn::keys_column8_pattern(pn::kKeysColumn8Patterns1, 7, pattern) && pattern == 0 &&
                 pn::keys_column8_pattern(pn::kKeysColumn8Patterns1, 0, pattern) && pattern == 7 &&

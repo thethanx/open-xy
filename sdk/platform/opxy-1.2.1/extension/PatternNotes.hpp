@@ -15,9 +15,8 @@
 // mixer button shows its temporary fader page at once; a release without a
 // fader change latches the page with persistent values, while changing a value
 // while held previews live and restores the saved live values on release. Empty
-// existing patterns are dim white; with Shift held, the pads below the track's
-// last pattern are red, and tapping one of them creates and launches the next
-// pattern. Scene mode
+// existing patterns are dim white; with Shift held, only the next pattern pad
+// is red, and tapping it creates and launches the next pattern. Scene mode
 // (CC 96, green) shows all 64 scenes; only used scenes are lit (a queued scene
 // pulses), and holding Scene while tapping an empty scene or Session saves the
 // active scene there or to the next empty scene; releasing Scene after a save
@@ -33,8 +32,8 @@
 // notes and Clear parameters pads, column 6/7 hold the arpeggiator controls
 // and the red mute modifier at the bottom (hold it and tap a drum pad to mute
 // or restore that pad's saved level), and column 8 shows the selected column 8
-// view: the track volume by default, or the FX I/II send or pattern 1-8/9-16
-// views chosen with Left/Right arrows. On an instrument track Keys mode starts
+// view: pattern launch by default, then velocity, track volume and the FX I/II
+// sends chosen with Left/Right arrows. On an instrument track Keys mode starts
 // in the saved default layout (keys page or expanded view); pressing Keys again
 // toggles the keys page layout: a 6x6 isomorphic grid, the active pattern's 2x4
 // bars and red Clear pads at the top-left, pitch bend pads in column 7 with the
@@ -172,11 +171,12 @@ using opxy::pattern_notes::kLedPerformancePercussion;
 using opxy::pattern_notes::kLedNewPatternLength;
 using opxy::pattern_notes::kLedArpToggle;
 using opxy::pattern_notes::kLedArpOption;
+using opxy::pattern_notes::kKeysColumn8Patterns1;
+using opxy::pattern_notes::kKeysColumn8Patterns2;
+using opxy::pattern_notes::kKeysColumn8Velocity;
 using opxy::pattern_notes::kKeysColumn8Volume;
 using opxy::pattern_notes::kKeysColumn8Send1;
 using opxy::pattern_notes::kKeysColumn8Send2;
-using opxy::pattern_notes::kKeysColumn8Patterns1;
-using opxy::pattern_notes::kKeysColumn8Patterns2;
 using opxy::pattern_notes::kKeysColumn8None;
 using opxy::pattern_notes::kLedLoopview;
 using opxy::pattern_notes::kLoopviewRoleShift;
@@ -396,9 +396,9 @@ const u32 kPunchInTrack = 9, kPunchFirstNote = 53;
 // (columns 0 to 3, row_up 7 for bars 1 to 4 and row_up 6 for bars 5 to 8), the
 // red Clear notes and Clear parameters pads in column 4 (row_up 7 and 6), pitch
 // bend pads in column 6 (row_up 0 down, row_up 1 up), the arpeggiator toggle in
-// column 6 (index 5) row_up 7, the hold pad in column 7 row_up 7, the rate down
-// and up pads at row_up 6 (column 6 and 7), the type pads in column 7 rows 5
-// and 4 and the octave up and down pads in column 7 rows 3 and 2.
+// column 5 row_up 7, the hold pad in column 6 row_up 7, the rate down and up
+// pads at row_up 6 (columns 5 and 6), the type pads in column 6 rows 5 and 4
+// and the octave up and down pads in column 6 rows 3 and 2 (0-based columns).
 const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
 inline bool hybrid_grid_cell(u32 column, u32 row_up) {
     return column < kHybridGridColumns && row_up < kHybridGridRows;
@@ -418,9 +418,9 @@ const u32 kHybridArpHoldColumn = 6, kHybridArpHoldRow = 7;
 inline bool hybrid_arp_hold_cell(u32 column, u32 row_up) {
     return column == kHybridArpHoldColumn && row_up == kHybridArpHoldRow;
 }
-// Arpeggiator step controls: rate down (column 6 row 2), rate up (column 7 row
-// 2), type up and down (column 7 rows 3 and 4), octave up and down (column 7
-// rows 5 and 6).
+// Arpeggiator step controls (0-based columns): rate down (column 5, row_up 6),
+// rate up (column 6, row_up 6), type up and down (column 6, row_up 5/4),
+// octave up and down (column 6, row_up 3/2).
 enum ArpControl {
     kArpRateDown = 0, kArpRateUp, kArpTypeUp, kArpTypeDown,
     kArpOctaveUp, kArpOctaveDown, kArpControlCount
@@ -454,14 +454,36 @@ inline bool hybrid_clear_notes_cell(u32 column, u32 row_up) {
 inline bool hybrid_clear_params_cell(u32 column, u32 row_up) {
     return column == kHybridClearColumn && row_up == 6;
 }
-// Column 8 view cycle: right (+1) and left (-1) step through the views in
-// order and wrap; Patterns 9-16 is skipped when it has no notes.
+// Column 8 view cycle in order: pattern launch (patterns 1-8, then patterns
+// 9-16 when that page has notes), velocity, volume, send 1, send 2. Right (+1)
+// and left (-1) step through the views and wrap; patterns 9-16 is skipped when
+// it has no notes.
 inline u32 keys_column8_step(u32 current, i32 direction, bool patterns2_available) {
-    const u32 count = patterns2_available ? 5u : 4u;
-    if (current >= count) current = count - 1u;
-    if (direction > 0) return (current + 1u) % count;
-    if (direction < 0) return current ? current - 1u : count - 1u;
-    return current;
+    u32 views[6];
+    u32 count = 0;
+    views[count++] = kKeysColumn8Patterns1;
+    if (patterns2_available) views[count++] = kKeysColumn8Patterns2;
+    views[count++] = kKeysColumn8Velocity;
+    views[count++] = kKeysColumn8Volume;
+    views[count++] = kKeysColumn8Send1;
+    views[count++] = kKeysColumn8Send2;
+    u32 index = count;
+    for (u32 i = 0; i < count; ++i)
+        if (views[i] == current) { index = i; break; }
+    if (index >= count) index = 0;
+    if (direction > 0) return views[(index + 1u) % count];
+    if (direction < 0) return views[index ? index - 1u : count - 1u];
+    return views[index];
+}
+// Velocity column 8 view rows 0 (bottom) to 7 (top): eight levels from quiet
+// (16) to full (127). The default is row 7 (127).
+const u32 kKeysVelocityLevels = 8, kKeysVelocityDefaultRow = 7;
+inline u8 keys_velocity_value(u32 row_up) {
+    static const u8 levels[kKeysVelocityLevels] = {
+        16, 32, 48, 64, 80, 96, 112, 127
+    };
+    if (row_up >= kKeysVelocityLevels) row_up = kKeysVelocityLevels - 1u;
+    return levels[row_up];
 }
 // Column 8 patterns page cell: row_up 7 (top) is the first pattern of the page,
 // row_up 0 (bottom) is the eighth. Patterns 1-8 are indices 0..7 and patterns
@@ -636,6 +658,7 @@ u32 keys_loopview();
 u32 keys_column8();
 u32 keys_column8_fader();
 u32 pattern_create_shift();
+u32 pattern_delete_hold();
 u32 selected_track();
 u32 keys_track();
 u32 keys_recording();

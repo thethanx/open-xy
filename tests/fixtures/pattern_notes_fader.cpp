@@ -95,6 +95,8 @@ opxy::u32 sdk_pattern_notes_send_fader(opxy::u32) __asm__("sdk_pattern_notes_sen
 opxy::u32 sdk_pattern_notes_active_pattern() __asm__("sdk_pattern_notes_active_pattern");
 opxy::u32 sdk_pattern_notes_pattern_delete_view()
     __asm__("sdk_pattern_notes_pattern_delete_view");
+opxy::u32 sdk_pattern_notes_pattern_delete_hold()
+    __asm__("sdk_pattern_notes_pattern_delete_hold");
 opxy::u32 sdk_pattern_notes_pattern_length_hold()
     __asm__("sdk_pattern_notes_pattern_length_hold");
 opxy::u32 sdk_pattern_notes_mode() __asm__("sdk_pattern_notes_mode");
@@ -412,7 +414,8 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d4d5f18) return reinterpret_cast<Address>(&stock_publish_pad);
     if (address == 0x8d587668) return reinterpret_cast<Address>(&stock_refresh_track);
     if (address == 0x8d597730) return reinterpret_cast<Address>(&stock_publish_track);
-    if (address == 0x84efc768) return reinterpret_cast<Address>(player_objects);
+    if (address >= 0x84efc768 && address < 0x84efc768 + 16u * sizeof(void*))
+        return reinterpret_cast<Address>(player_objects) + (address - 0x84efc768);
     if (address == 0x8d58781c) return reinterpret_cast<Address>(&stock_engine);
     if (address == 0x8d5b79f0) return reinterpret_cast<Address>(&stock_drum);
     if (address == 0x8d5974e0) return reinterpret_cast<Address>(&stock_pitch_bend);
@@ -682,7 +685,7 @@ int main() {
     require(pad(11) == 1 && last_on_velocity == 127);  // still plays on track 2
     release_pad(11);
     tap_cc(pn::kKeys);  // keys page layout on the Keys track
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     pattern_cc::bars_value = 2;
     require((sdk_pattern_notes_key_state(1, 7) & pn::kLedPatternBar) != 0);
     pattern_cc::length_calls = 0;
@@ -718,9 +721,9 @@ int main() {
     require(pad(61) == 0 && last_on_velocity == 0);  // pattern 3 is the next slot
     require(pattern_cc::copy_calls == 1 && pattern_cc::last_copy_target == 2 &&
             pattern_cc::create_calls == 0 && pattern_cc::launches == 1);
-    // Pattern creation needs Shift: a pad below the last existing pattern does
-    // nothing without it, and with the Shift pad held any such pad creates the
-    // next pattern and makes it active.
+    // Pattern creation needs Shift: without it a pad past the last existing
+    // pattern does nothing, and with the Shift pad held only the next pattern
+    // pad creates and makes active.
     reset_memory();
     pattern_cc::pattern_count_value = 2;
     require(sdk_pattern_notes_pattern_create_shift() == 0);
@@ -734,7 +737,11 @@ int main() {
     require(sdk_pattern_notes_active_pattern() == 3);
     require(pad(51) == 0 && last_on_velocity == 0);  // pattern 4 also creates the next
     require(pattern_cc::create_calls == 2);
+    require(pad(41) == 0 && last_on_velocity == 0);  // pattern 5 is beyond the next slot
+    require(pattern_cc::create_calls == 2);
     pattern_cc::pattern_count_value = 4;
+    require(pad(31) == 0 && last_on_velocity == 0);  // pattern 6 is beyond the next slot
+    require(pattern_cc::create_calls == 2);
     require(sdk_pattern_notes_active_pattern() == 4);
     cc(pn::kPatternShiftPadCc, 0);
     require(sdk_pattern_notes_pattern_create_shift() == 0);
@@ -916,24 +923,39 @@ int main() {
     sdk_pattern_notes_settings_poll(1100000);
     require(pattern_cc::delete_calls == 0);
     sdk_pattern_notes_settings_poll(1200000);
+    require(sdk_pattern_notes_pattern_delete_hold() == 1);  // track 1 pattern 1 pulses
     require(pattern_cc::delete_calls == 0);  // still held: delete on release
     release_pad_note_on(81);
+    require(sdk_pattern_notes_pattern_delete_hold() == 0);
     require(pattern_cc::delete_calls == 1 && pattern_cc::last_delete_track == 0 &&
             pattern_cc::last_delete_pattern == 0);
     require(sdk_pattern_notes_active_pattern() == 1);  // cache cleared, falls back
     cc(pn::kSession, 0);
     require(sdk_pattern_notes_pattern_delete_view() == 1);
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
-    // Leaving delete view while a pad is held cancels the delete.
+    // A status 0x80 physical release also deletes after the armed hold.
     sdk_pattern_notes_settings_poll(1300000);
     require(pad(81) == 0 && last_on_velocity == 0);
     sdk_pattern_notes_settings_poll(1700000);
+    require(sdk_pattern_notes_pattern_delete_hold() == 1);
+    {
+        u8 record[0x14] = {};
+        record[0] = 0x80;
+        record[1] = 81;
+        sdk_pattern_notes_note_off(record);
+    }
+    require(sdk_pattern_notes_pattern_delete_hold() == 0);
+    require(pattern_cc::delete_calls == 2);
+    // Leaving delete view while a pad is held cancels the delete.
+    sdk_pattern_notes_settings_poll(1800000);
+    require(pad(81) == 0 && last_on_velocity == 0);
+    sdk_pattern_notes_settings_poll(2200000);
     cc(pn::kSession, 127);
     cc(pn::kSession, 0);
     require(sdk_pattern_notes_pattern_delete_view() == 0);
     require(sdk_pattern_notes_mode() == opxy::pattern_notes::kModePatterns);
     release_pad_note_on(81);
-    require(pattern_cc::delete_calls == 1);
+    require(pattern_cc::delete_calls == 2);
     // A short Session tap still switches to Performance on release.
     cc(pn::kSession, 127);
     cc(pn::kSession, 0);
@@ -1288,9 +1310,41 @@ int main() {
     require(pad(86) == 0 && last_on_velocity == 0);  // off again: all-notes-off too
     require(arp_all_off_calls == 2 && arp_on_flags[0] == 0);
 
+    // The arpeggiator controls follow the Launchpad Keys track, independent of
+    // the XY selected track.
+    reset_memory();
+    tap_cc(pn::kKeys);
+    tap_cc(pn::kKeys);  // hybrid keys page
+    tap_cc(79);  // Keys selects track 2
+    selected = 4;  // XY selects track 5
+    sdk_pattern_notes_settings_poll(1000);
+    require(sdk_pattern_notes_keys_track() == 1);
+    require(sdk_pattern_notes_selected_track() == 4);
+    require(pad(86) == 1 && last_on_velocity == 0);  // arp toggle on, track 2
+    require(arp_on_flags[1] == 1 && arp_on_flags[0] == 0);
+    require(last_arp_track == 1 && arp_type_sets == 1 && last_arp_type == 2);
+    require(arp_params[1][0] == static_cast<i32>(8000u << 16) &&
+            arp_params[0][0] == 0);
+    require(pad(87) == 1 && last_on_velocity == 0);  // hold on
+    require(last_arp_track == 1 && arp_params[1][3] == pn::kArpHoldOn &&
+            arp_params[0][3] == 0);
+    require(pad(76) == 1 && last_on_velocity == 0);  // rate down
+    require(last_arp_track == 1);
+    require(sdk_pattern_notes_key_state(5, 7) ==
+            (1u | opxy::pattern_notes::kLedArpToggle | 2u));
+    require(pad(86) == 1 && last_on_velocity == 0);  // toggle off
+    require(arp_on_flags[1] == 0 && arp_on_flags[0] == 0);
+    require(sdk_pattern_notes_key_state(5, 7) ==
+            (1u | opxy::pattern_notes::kLedArpToggle));
+    tap_cc(89);  // Keys selects track 1 again for the Clear tests
+    selected = 0;
+    sdk_pattern_notes_settings_poll(2000);
+    require(sdk_pattern_notes_keys_track() == 0);
+
     // Clear notes / Clear parameters pads: column 5 rows 1 and 2, red. A long
-    // press of 0.4 s and release clears the active pattern's notes (keeping
-    // locks) or its locks (keeping notes).
+    // press of 0.4 s arms the pad pulsing; pressing the same pad again clears
+    // the active pattern's notes (keeping locks) or locks (keeping notes), and
+    // pressing the other Clear pad cancels the armed action.
     require(sdk_pattern_notes_key_state(4, 7) ==
             (1u | opxy::pattern_notes::kLedClear));
     require(sdk_pattern_notes_key_state(4, 6) ==
@@ -1324,13 +1378,20 @@ int main() {
         sdk_pattern_notes_settings_poll(2100000);
         release_pad_note_on(85);
         require(pattern->count == 2 && dirty_marks == 0);
-        // Hold Clear notes 0.4 s: the pad pulses while armed, then the release
-        // clears the notes and keeps every lock byte.
+        // Hold Clear notes 0.4 s and release: the pad pulses armed and the
+        // notes stay until the same pad is pressed again.
         sdk_pattern_notes_settings_poll(2200000);
         require(pad(85) == 0 && last_on_velocity == 0);
         sdk_pattern_notes_settings_poll(2600000);
         require(sdk_pattern_notes_key_state(4, 7) ==
                 (1u | opxy::pattern_notes::kLedClear | 4u));
+        release_pad_note_on(85);
+        require(pattern->count == 2 && dirty_marks == 0);
+        require(sdk_pattern_notes_key_state(4, 7) ==
+                (1u | opxy::pattern_notes::kLedClear | 4u));
+        // Pressing the pulsing Clear notes pad again clears the notes and
+        // keeps every lock byte.
+        require(pad(85) == 0 && last_on_velocity == 0);
         release_pad_note_on(85);
         require(pattern->count == 0);
         require(record[0x258] == 0x5a && record[0x2c58] == 0x7f &&
@@ -1340,8 +1401,8 @@ int main() {
                 last_publish_track == 0);
         require(sdk_pattern_notes_key_state(4, 7) ==
                 (1u | opxy::pattern_notes::kLedClear));
-        // Restore the notes and hold Clear parameters 0.4 s: the notes stay
-        // and every lock row, mask, union and the slide byte are zeroed.
+        // Restore the notes and hold Clear parameters 0.4 s and release: the
+        // pad pulses armed, the notes and locks stay unchanged.
         std::memcpy(record + 0x457c, &list, sizeof list);
         std::memset(record + 0x258, 0x5a, 0x54 * 128);
         std::memset(record + 0x2c58, 0x7f, 8 * 128);
@@ -1353,6 +1414,31 @@ int main() {
         require(sdk_pattern_notes_key_state(4, 6) ==
                 (1u | opxy::pattern_notes::kLedClear | 4u));
         release_pad_note_on(75);
+        require(pattern->count == 2 && dirty_marks == 1 &&
+                record[0x258] == 0x5a && record[0x3060] == 7);
+        require(sdk_pattern_notes_key_state(4, 6) ==
+                (1u | opxy::pattern_notes::kLedClear | 4u));
+        // Pressing the other Clear pad cancels the armed action without
+        // clearing the notes or the locks.
+        sdk_pattern_notes_settings_poll(3200000);
+        require(pad(85) == 0 && last_on_velocity == 0);
+        require(sdk_pattern_notes_key_state(4, 6) ==
+                (1u | opxy::pattern_notes::kLedClear));
+        require(pattern->count == 2 && dirty_marks == 1 &&
+                record[0x258] == 0x5a && record[0x3060] == 7);
+        release_pad_note_on(85);
+        require(pattern->count == 2 && dirty_marks == 1);
+        // Hold Clear parameters 0.4 s, release, then press it again: the notes
+        // stay and every lock row, mask, union and the slide byte are zeroed.
+        sdk_pattern_notes_settings_poll(3300000);
+        require(pad(75) == 0 && last_on_velocity == 0);
+        sdk_pattern_notes_settings_poll(3700000);
+        require(sdk_pattern_notes_key_state(4, 6) ==
+                (1u | opxy::pattern_notes::kLedClear | 4u));
+        release_pad_note_on(75);
+        require(pattern->count == 2 && record[0x258] == 0x5a);
+        require(pad(75) == 0 && last_on_velocity == 0);
+        release_pad_note_on(75);
         require(pattern->count == 2);
         bool locks_zero = true, masks_zero = true, union_zero = true;
         for (u32 i = 0; i < 0x54 * 128; ++i)
@@ -1363,6 +1449,36 @@ int main() {
             if (record[0x3058 + i] != 0) union_zero = false;
         require(locks_zero && masks_zero && union_zero && record[0x3060] == 0);
         require(dirty_marks == 2 && refresh_calls == 2 && publish_track_calls == 2);
+        // Toggling Keys page/expanded view cancels an armed Clear.
+        sdk_pattern_notes_settings_poll(3800000);
+        require(pad(85) == 0 && last_on_velocity == 0);
+        sdk_pattern_notes_settings_poll(4200000);
+        release_pad_note_on(85);
+        require(sdk_pattern_notes_key_state(4, 7) ==
+                (1u | opxy::pattern_notes::kLedClear | 4u));
+        tap_cc(pn::kKeys);  // expanded view hides the controls
+        require((sdk_pattern_notes_key_state(4, 7) &
+                 opxy::pattern_notes::kLedClear) == 0);
+        tap_cc(pn::kKeys);  // back to keys page
+        require(sdk_pattern_notes_key_state(4, 7) ==
+                (1u | opxy::pattern_notes::kLedClear));
+        require(pad(85) == 0 && last_on_velocity == 0);
+        release_pad_note_on(85);
+        require(pattern->count == 2 && dirty_marks == 2);
+        // A project generation change cancels an armed Clear and its pulse.
+        sdk_pattern_notes_settings_poll(4300000);
+        require(pad(85) == 0 && last_on_velocity == 0);
+        sdk_pattern_notes_settings_poll(4700000);
+        release_pad_note_on(85);
+        require(sdk_pattern_notes_key_state(4, 7) ==
+                (1u | opxy::pattern_notes::kLedClear | 4u));
+        ++generation;
+        sdk_pattern_notes_settings_poll(4800000);
+        require(sdk_pattern_notes_key_state(4, 7) ==
+                (1u | opxy::pattern_notes::kLedClear));
+        require(pad(85) == 0 && last_on_velocity == 0);
+        release_pad_note_on(85);
+        require(pattern->count == 2 && dirty_marks == 2);
     }
     require(pad(11) == 0 && last_on_note == 48 && last_on_velocity == 127);
     release_pad(11);
@@ -1894,11 +2010,10 @@ int main() {
     tap_cc(pn::kScene);
     require(sdk_pattern_notes_keys_loopview() == 0);
 
-    // Keys column 8 views in hybrid instrument Keys mode: Left/Right switch
-    // between volume, FX I and FX II faders and the two pattern pages (the
-    // pattern bars moved to the top-left). Presses set the stored parameters,
-    // toggle track mute, or launch/create the pattern. Full Keys mode ignores
-    // the arrows.
+    // Keys column 8 views in hybrid instrument Keys mode, in order: pattern
+    // launch (default), velocity, volume, FX I and FX II, with patterns 9-16
+    // after patterns 1-8 when that page has notes. Presses launch or create a
+    // pattern, set the Keys velocity or stored parameters, or toggle mute.
     reset_memory();
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
@@ -1910,13 +2025,29 @@ int main() {
     pattern_cc::pattern_count_value = 10;
     pattern_cc::bars_value = 3;
     pattern_cc::playing_bar_value = 2;
-    tap_cc(pn::kKeys);  // hybrid
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    tap_cc(pn::kKeys);  // hybrid: defaults to pattern launch
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    require(sdk_pattern_notes_keys_column8_fader() == 0xffffffffu);
     require((sdk_pattern_notes_key_state(1, 7) & pn::kLedPatternBar) != 0);
     require((sdk_pattern_notes_key_state(7, 7) & 1u) == 0);
     live_word[0][pn::kPatternVolumeParam] = pn::pattern_volume_level_word(5);
     live_word[0][pn::kPatternSend1Param] = pn::pattern_send_level_word(4);
     live_word[0][pn::kPatternSend2Param] = pn::pattern_send_level_word(7);
+    // Velocity is next: eight rows from 16 (bottom) to 127 (top), default top.
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
+    require(sdk_pattern_notes_keys_column8_fader() == 7);
+    pad(18);  // column 7, row_up 0: velocity 16
+    require(sdk_pattern_notes_keys_column8_fader() == 0);
+    require(pad(11) == 0 && last_on_velocity == 16);
+    release_pad(11);
+    pad(88);  // column 7, row_up 7: velocity 127
+    require(sdk_pattern_notes_keys_column8_fader() == 7);
+    require(pad(11) == 0 && last_on_velocity == 127);
+    release_pad(11);
+    // Volume fader and mute pad.
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     require(sdk_pattern_notes_keys_column8_fader() == 5);
     stored_sets = 0;
     pad(48);  // column 7, row_up 3: volume level 3
@@ -1936,7 +2067,6 @@ int main() {
     pad(88);  // column 7, row_up 7: FX II maximum
     require(stored_sets == 3 && last_stored_index == pn::kPatternSend2Param &&
             stored_word[0][pn::kPatternSend2Param] == pn::pattern_send_level_word(7));
-    pattern_cc::pattern_filled[9] = true;  // pattern 10 has notes: patterns 9-16 shown
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     require(sdk_pattern_notes_keys_column8_fader() == 0xffffffffu);
@@ -1948,6 +2078,9 @@ int main() {
     pad(18);  // row_up 0: pattern 8
     require(pattern_cc::launches == 2 && pattern_cc::last_launch_value == 8 &&
             sdk_pattern_notes_active_pattern() == 8);
+    // With patterns 9-16 available the cycle is patterns 1-8, patterns 9-16,
+    // velocity, volume, send 1, send 2.
+    pattern_cc::pattern_filled[9] = true;  // pattern 10 has notes
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     pad(88);  // row_up 7: pattern 9
@@ -1956,49 +2089,67 @@ int main() {
     pad(11);  // column 0, row_up 0 is not column 8
     require(pattern_cc::launches == 3);
     tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
+    tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     require((sdk_pattern_notes_key_state(1, 7) & pn::kLedPatternBar) != 0);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    tap_cc(pn::kArrowLeft);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
     tap_cc(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     tap_cc(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
-    // Toggling to full Keys mode stops the column 8 views and resets them.
+    // Toggling to full Keys mode stops the column 8 views and resets them to
+    // pattern launch.
     tap_cc(pn::kKeys);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8None);
     tap_cc(pn::kKeys);
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
-    // Selecting another track resets the column 8 view.
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    // Selecting another track resets the column 8 view to pattern launch.
     tap_cc(pn::kArrowRight);
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
     tap_cc(79);  // select track 2
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     // Patterns 9-16 is skipped when those slots are empty.
     reset_memory();
     pattern_cc::pattern_count_value = 10;
     pattern_cc::pattern_filled[0] = true;
     tap_cc(pn::kKeys);
     tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    tap_cc(pn::kArrowRight);  // patterns 9-16 skipped: velocity
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
+    tap_cc(pn::kArrowRight);  // volume
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
     tap_cc(pn::kArrowRight);  // send 1
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
     tap_cc(pn::kArrowRight);  // send 2
-    tap_cc(pn::kArrowRight);  // patterns 1-8
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
+    tap_cc(pn::kArrowRight);  // wraps to patterns 1-8
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
-    tap_cc(pn::kArrowRight);  // patterns 9-16 skipped, wraps to volume
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
-    tap_cc(pn::kArrowLeft);  // back to patterns 1-8
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    tap_cc(pn::kArrowLeft);  // send 2
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send2);
 
-    // Keys patterns views treat Shift as always on: a pad below the last
-    // existing pattern creates the next pattern and makes it active.
+    // Keys patterns views treat Shift as always on: only the next pattern pad
+    // creates and launches a pattern.
     reset_memory();
     pattern_cc::pattern_count_value = 2;
     tap_cc(pn::kKeys);
     tap_cc(pn::kKeys);
-    tap_cc(pn::kArrowRight);  // send 1
-    tap_cc(pn::kArrowRight);  // send 2
-    tap_cc(pn::kArrowRight);  // patterns 1-8
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
     require(sdk_pattern_notes_pattern_create_shift() == 1);
     pattern_cc::launches = 0;
@@ -2009,17 +2160,21 @@ int main() {
     pad(78);  // pattern 2 exists: launch
     require(pattern_cc::launches == 2 && pattern_cc::last_launch_value == 2 &&
             pattern_cc::create_calls == 0);
-    pad(18);  // pattern 8 is below the last: creates the next pattern
+    pad(18);  // pattern 8 is beyond the next slot: no action
+    require(pattern_cc::create_calls == 0 && pattern_cc::launches == 2);
+    pad(68);  // pattern 3 is the next slot: creates and launches it
     require(pattern_cc::create_calls == 1 && pattern_cc::launches == 2);
     pattern_cc::pattern_count_value = 3;
     require(sdk_pattern_notes_active_pattern() == 3);
-    pad(58);  // pattern 4: also creates the next pattern
+    pad(48);  // pattern 5 is beyond the next slot: no action
+    require(pattern_cc::create_calls == 1);
+    pad(58);  // pattern 4 is the next slot: creates it
     require(pattern_cc::create_calls == 2);
     pattern_cc::pattern_count_value = 4;
     require(sdk_pattern_notes_active_pattern() == 4);
 
-    // The same column 8 views work on the drum page. A track change and
-    // leaving Keys mode reset the view.
+    // The same column 8 views work on the drum page, also defaulting to
+    // pattern launch. A track change and re-entering Keys reset the view.
     reset_memory();
     engine_id = 3;
     pattern_cc::pattern_count_value = 10;
@@ -2028,10 +2183,31 @@ int main() {
     live_word[0][pn::kPatternSend1Param] = pn::pattern_send_level_word(5);
     live_word[0][pn::kPatternSend2Param] = pn::pattern_send_level_word(1);
     tap_cc(pn::kKeys);
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    require(sdk_pattern_notes_keys_column8_fader() == 0xffffffffu);
+    require(sdk_pattern_notes_pattern_create_shift() == 1);
     require((sdk_pattern_notes_key_state(0, 7) & pn::kLedPatternBar) != 0);
-    require(sdk_pattern_notes_keys_column8_fader() == 2);
+    pattern_cc::launches = 0;
+    pad(18);  // pattern 8
+    require(pattern_cc::launches == 1 && pattern_cc::last_launch_number == 108 &&
+            pattern_cc::last_launch_value == 8);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
+    pad(88);  // pattern 9
+    require(pattern_cc::launches == 2 && pattern_cc::last_launch_value == 9);
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
+    require(sdk_pattern_notes_keys_column8_fader() == 7);
     stored_sets = 0;
+    pad(58);  // column 7, row_up 4: velocity level 4
+    require(sdk_pattern_notes_keys_column8_fader() == 4 && stored_sets == 0);
+    engine_id = 4;  // Drumline plays all 24 drum pads
+    require(pad(11) == 0 && last_on_note == 53 && last_on_velocity == 80);
+    release_pad(11);
+    engine_id = 3;
+    tap_cc(pn::kArrowRight);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    require(sdk_pattern_notes_keys_column8_fader() == 2);
     pad(68);  // column 7, row_up 5: volume level 5
     require(stored_sets == 1 && last_stored_index == pn::kPatternVolumeParam &&
             stored_word[0][pn::kPatternVolumeParam] == pn::pattern_volume_level_word(5));
@@ -2051,25 +2227,30 @@ int main() {
             stored_word[0][pn::kPatternSend2Param] == pn::pattern_send_level_word(7));
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
-    require(sdk_pattern_notes_pattern_create_shift() == 1);
-    pattern_cc::launches = 0;
-    pad(18);  // pattern 8
-    require(pattern_cc::launches == 1 && pattern_cc::last_launch_number == 108 &&
-            pattern_cc::last_launch_value == 8);
+    require(pattern_cc::launches == 2);
+    // Selecting another track resets the view to pattern launch.
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns2);
-    pattern_cc::last_launch_number = 0;
     tap_cc(79);  // select track 2
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    const u32 launches_before_switch = pattern_cc::launches;
+    pad(88);  // pattern launch view launches pattern 1 on track 2
+    require(pattern_cc::launches == launches_before_switch + 1 &&
+            stored_sets == 3);
+    tap_cc(pn::kArrowRight);
+    tap_cc(pn::kArrowRight);
+    tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
+    stored_sets = 3;
     pad(88);  // volume view sets volume, not launch
-    require(pattern_cc::launches == 1 && stored_sets == 4 &&
-            last_stored_index == pn::kPatternVolumeParam);
+    require(pattern_cc::launches == launches_before_switch + 1 &&
+            stored_sets == 4 && last_stored_index == pn::kPatternVolumeParam);
     tap_cc(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Send1);
     tap_cc(pn::kScene);
     tap_cc(pn::kKeys);
-    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Volume);
-    require(sdk_pattern_notes_pattern_create_shift() == 0);
+    require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
+    require(sdk_pattern_notes_pattern_create_shift() == 1);
 
     std::puts("ok");
     return 0;
