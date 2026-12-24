@@ -479,8 +479,9 @@ int main() {
                 !pn::performance_send_cell(0, 8, send_word),
                 "a pad outside the send rows was taken as a send");
     }
-    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, red Clear notes
-    // and Clear parameters pads in column 7 rows 5 and 6 (row_up 3 and 2), pitch
+    // Hybrid Keys layout: a 6x6 note grid at the bottom-left, dim amber Clear
+    // notes and Clear parameters pads and the red Undo pad in column 7 (row_up
+    // 3, 2 and 4), pitch
     // bend pads in column 7 rows 7 and 8 (row_up 1 up, 0 down), the top-left
     // arpeggiator page (default) and filter page, with no top-left bar pads.
     // The arpeggiator page has toggle in column 1 row 1, hold in column 1 row
@@ -587,13 +588,20 @@ int main() {
                 "top-corner page stepping is wrong");
         require(pn::hybrid_clear_notes_cell(6, 3) &&
                 pn::hybrid_clear_params_cell(6, 2) &&
+                pn::hybrid_undo_cell(6, 4) &&
+                !pn::hybrid_undo_cell(6, 3) &&
+                !pn::hybrid_undo_cell(6, 2) &&
+                !pn::hybrid_undo_cell(6, 5) &&
+                !pn::hybrid_undo_cell(5, 4) &&
                 !pn::hybrid_clear_notes_cell(6, 2) &&
                 !pn::hybrid_clear_params_cell(6, 3) &&
+                !pn::hybrid_clear_notes_cell(6, 4) &&
+                !pn::hybrid_clear_params_cell(6, 4) &&
                 !pn::hybrid_clear_notes_cell(4, 7) &&
                 !pn::hybrid_clear_params_cell(4, 6) &&
                 !pn::hybrid_clear_notes_cell(5, 3) &&
                 !pn::hybrid_clear_params_cell(7, 2),
-                "the Clear pads are not column 7 rows 5 and 6");
+                "the Clear and Undo pads are not column 7 rows 5, 6 and 4");
         require(pn::arp_step_index(0, pn::kArpSpeedChoices, false) == pn::kArpSpeedChoices - 1 &&
                 pn::arp_step_index(0, pn::kArpSpeedChoices, true) == 1 &&
                 pn::arp_step_index(pn::kArpSpeedChoices - 1, pn::kArpSpeedChoices, true) == 0 &&
@@ -617,7 +625,7 @@ int main() {
                 "the default arpeggiator pattern or range moved");
     }
     // Drum page green velocity modifiers: column 7 rows 7 and 8 (column 6,
-    // row_up 1 raises and row_up 0 lowers the hit velocity by 20).
+    // row_up 1 raises and row_up 0 lowers the hit velocity by 48).
     {
         bool up = false;
         require(pn::drum_velocity_cell(6, 0, up) && !up,
@@ -629,17 +637,24 @@ int main() {
                 !pn::drum_velocity_cell(6, 2, up) &&
                 !pn::drum_velocity_cell(6, 3, up),
                 "a cell outside the drum velocity pads was taken");
-        require(pn::drum_velocity_value(64, true, false) == 84 &&
-                pn::drum_velocity_value(64, false, true) == 44 &&
+        require(pn::drum_velocity_value(96, true, false) == 127 &&
+                pn::drum_velocity_value(96, false, true) == 48 &&
+                pn::drum_velocity_value(96, true, true) == 96 &&
+                pn::drum_velocity_value(96, false, false) == 96,
+                "drum velocity modifiers do not add or subtract 48");
+        require(pn::drum_velocity_value(64, true, false) == 112 &&
+                pn::drum_velocity_value(64, false, true) == 16 &&
                 pn::drum_velocity_value(64, true, true) == 64 &&
-                pn::drum_velocity_value(64, false, false) == 64,
-                "drum velocity modifiers do not add or subtract 20");
-        require(pn::drum_velocity_value(127, true, false) == 127 &&
+                pn::drum_velocity_value(127, true, false) == 127 &&
                 pn::drum_velocity_value(120, true, false) == 127 &&
-                pn::drum_velocity_value(127, false, true) == 107 &&
+                pn::drum_velocity_value(127, false, true) == 79 &&
+                pn::drum_velocity_value(48, false, true) == 1 &&
                 pn::drum_velocity_value(16, false, true) == 1 &&
                 pn::drum_velocity_value(1, false, true) == 1,
                 "drum velocity modifiers do not clamp to 1..127");
+        require(pn::kDrumVelocityDefaultRow == 5 &&
+                pn::keys_velocity_value(pn::kDrumVelocityDefaultRow) == 96,
+                "the default drum hit velocity is not 96");
     }
     for (u32 row_up = 1; row_up < 4; ++row_up) {
         u32 note = 0;

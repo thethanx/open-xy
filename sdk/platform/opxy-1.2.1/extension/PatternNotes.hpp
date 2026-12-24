@@ -8,8 +8,8 @@
 // Pattern view: Up/Down (CC 91/92) select pages 1..8 or 9..16; Left/Right
 // (CC 93/94) select track banks 1..8 or 9..16; top four right-column buttons
 // (CC 89, 79, 69, 59) arm and confirm the active pattern's length: the first
-// tap makes the target bar pulse (bars 1 to 4, or bars 5 to 8 in pink when the
-// Shift pad, the purple bottom button CC 19, is held at that tap) and a second
+// tap makes only the target bar pulse red (bars 1 to 4, or bars 5 to 8 when the
+// Shift pad, the red bottom button CC 19, is held at that tap) and a second
 // tap on the same pulsing button confirms it; fifth and sixth (CC 49/39) are FX
 // I/II send buttons; seventh (CC 29) is the amber mixer button. Pressing a
 // send or mixer button in Pattern view shows its temporary fader page on every
@@ -36,9 +36,11 @@
 // other mode opens Pattern view. Keys mode (CC 97) follows the XY's selected
 // (active) track across tracks 1 to 16 and maps an isomorphic grid, with
 // per-track octave; on a drum track the 6x4 sample box plays the 24 drum
-// samples, the red Clear notes and Clear parameters pads sit at column 7 rows
-// 5 and 6, the two green velocity modifiers sit at column 7 rows 7 and 8 (hold
-// one while you hit a drum pad to raise or lower the hit velocity by 20), and
+// samples, the dim amber Clear notes and Clear parameters pads sit at column 7
+// rows 5 and 6, the red Undo pad sits above them at row 4 (long press 0.4 s
+// and release to undo the last recorded playing), the two green velocity
+// modifiers sit at column 7 rows 7 and 8 (hold one while you hit a drum pad to
+// raise or lower the hit velocity by 48 from the drum velocity level), and
 // holding the Shift pad while you hit a drum pad toggles that pad's mute; the
 // top corner switches with Left/Right between the 2x4 arpeggiator controls
 // (default) and the filter page (7 selectors in row 1 and a 7-pad horizontal
@@ -72,10 +74,11 @@ const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10;
 const u32 kKeysTracks = pattern_cc::kTracks;
 // Right column in Pattern view and Keys mode: top four arm and confirm the
 // active track's pattern length (first tap arms bars 1 to 4, or bars 5 to 8
-// with the Shift pad held; the second tap on the same pulsing button confirms),
-// fifth/sixth send faders, seventh mixer faders, bottom purple (19)
-// generic Shift pad. In Keys mode Send 1/Send 2/Mixer turn column 8 into the
-// active track's fader instead of showing all track columns.
+// with the Shift pad held; only the target pad pulses red; the second tap on
+// the same pulsing button confirms), fifth/sixth send faders, seventh mixer
+// faders, bottom red (19) generic Shift pad. In Keys mode Send 1/Send 2/Mixer
+// turn column 8 into the active track's fader instead of showing all track
+// columns.
 const u32 kPatternShiftPadCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49,
           kPatternSend2Cc = 39, kPatternLengthBars = 4;
 const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
@@ -189,6 +192,7 @@ using opxy::pattern_notes::kLedPitchBendDown;
 using opxy::pattern_notes::kLedPatternBar;
 using opxy::pattern_notes::kLedDrumMute;
 using opxy::pattern_notes::kLedClear;
+using opxy::pattern_notes::kLedUndo;
 using opxy::pattern_notes::kLedPerformancePercussion;
 using opxy::pattern_notes::kLedNewPatternLength;
 using opxy::pattern_notes::kLedArpToggle;
@@ -520,10 +524,14 @@ inline u32 filter_fader_row(i32 value) {
     }
     return best;
 }
-// Column 7, rows 5 and 6 (row_up 3 and 2): red Clear notes and Clear parameters
-// pads, above the pitch bend or drum velocity pads. They work on every
-// top-corner page.
-const u32 kHybridClearColumn = 6, kHybridClearNotesRow = 3, kHybridClearParamsRow = 2;
+// Column 7, rows 5 and 6 (row_up 3 and 2): dim amber Clear notes and Clear
+// parameters pads, above the pitch bend or drum velocity pads. Row 4 (row_up 4)
+// is the red long-press Undo pad. They work on every top-corner page.
+const u32 kHybridClearColumn = 6, kHybridClearNotesRow = 3,
+          kHybridClearParamsRow = 2, kHybridUndoRow = 4;
+inline bool hybrid_undo_cell(u32 column, u32 row_up) {
+    return column == kHybridClearColumn && row_up == kHybridUndoRow;
+}
 inline bool hybrid_clear_notes_cell(u32 column, u32 row_up) {
     return column == kHybridClearColumn && row_up == kHybridClearNotesRow;
 }
@@ -552,8 +560,11 @@ inline u32 keys_column8_step(u32 current, i32 direction, bool patterns2_availabl
     return views[index];
 }
 // Velocity column 8 view rows 0 (bottom) to 7 (top): eight levels from quiet
-// (16) to full (127). The default is row 7 (127).
+// (16) to full (127). Keys notes default to row 7 (127); drum hits keep their
+// own level, defaulting to row 5 (96) so the velocity modifier pads have room
+// to raise and lower the hit.
 const u32 kKeysVelocityLevels = 8, kKeysVelocityDefaultRow = 7;
+const u32 kDrumVelocityDefaultRow = 5;
 inline u8 keys_velocity_value(u32 row_up) {
     static const u8 levels[kKeysVelocityLevels] = {
         16, 32, 48, 64, 80, 96, 112, 127
@@ -644,10 +655,10 @@ inline bool performance_pad_group(u32 column, u32 row_up, bool& instrument) {
 // The drum page's two green velocity modifier pads are column 7 rows 7 and 8
 // (column 6, row_up 1 raise and row_up 0 lower), the same cells as the keys
 // page pitch bend pads. Hold one while you hit a drum pad to change the hit
-// velocity by 20; hold both for no change. Holding the Shift pad and tapping a
+// velocity by 48; hold both for no change. Holding the Shift pad and tapping a
 // drum pad turns that pad's level down to muted or restores its saved level.
 const u32 kDrumVelocityColumn = 6, kDrumVelocityUpRow = 1,
-          kDrumVelocityDownRow = 0, kDrumVelocityStep = 20;
+          kDrumVelocityDownRow = 0, kDrumVelocityStep = 48;
 const i32 kVolumeMutedDb = -30;
 inline bool drum_velocity_cell(u32 column, u32 row_up, bool& up) {
     if (column != kDrumVelocityColumn) return false;

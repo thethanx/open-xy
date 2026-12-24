@@ -4,7 +4,7 @@
 // arrows select page (1..8, 9..16) and track bank (1..8, 9..16); the top four
 // track-column buttons arm a pattern length target and confirm it on a second
 // tap, the next two hold FX I/II send faders, the seventh holds the amber
-// mixer for volume faders and bottom-row mutes, and the purple bottom Shift
+// mixer for volume faders and bottom-row mutes, and the red bottom Shift
 // pad selects bars 5 to 8 at the arming tap. A tap on the mixer changes no mute. Scene mode
 // selects scenes; only used scenes are lit. Holding Scene 0.4 s shows used
 // scenes red and pulsing for deletion. Keys mode maps an isomorphic note grid,
@@ -110,8 +110,10 @@ volatile u8 keys_column8_page;
 volatile u8 keys_corner_page;
 volatile u8 keys_filter_target;
 // Velocity column 8 view row 0 to 7 for notes sent to the Launchpad Keys
-// track in Keys mode. Defaults to row 7 (velocity 127).
+// track in Keys mode. Defaults to row 7 (velocity 127). A drum track keeps its
+// own row so the velocity modifier pads can raise and lower the default hit.
 volatile u8 keys_velocity_level = kKeysVelocityDefaultRow;
+volatile u8 drum_velocity_level = kDrumVelocityDefaultRow;
 // Custom scale edit: holding the custom scale pad shows the 12-note settings
 // keyboard and lets note pads toggle pitch classes off and on.
 volatile u8 custom_edit_held;
@@ -127,7 +129,8 @@ volatile PerfSendHold perf_send_hold[8];
 volatile u8 perf_send_pad[kPads];
 // Drum page modifiers: holding the Shift pad and tapping a drum pad turns its
 // level byte down to muted (-30 dB), and tapping it again restores the saved
-// level. Two green velocity pads in column 7 raise or lower a drum hit by 20.
+// level. Two green velocity pads in column 7 raise or lower a drum hit by
+// kDrumVelocityStep (48) from the drum velocity level.
 volatile u8 drum_velocity_up, drum_velocity_down;
 volatile i8 drum_mute_saved[kKeysTracks][kDrumNotes];
 volatile u32 drum_mute_saved_mask[kKeysTracks];
@@ -137,6 +140,10 @@ volatile u32 drum_mute_project, drum_mute_generation;
 // of the same pad applies it or a tap of the other Clear pad cancels it).
 volatile u8 clear_hold_pad = 0xff, clear_hold_which, clear_hold_armed;
 volatile u32 clear_hold_press_us, clear_hold_project, clear_hold_generation;
+// Keys undo pad: long press 0.4 s and release to apply stock's single-track
+// undo. The pad pulses when the hold is armed.
+volatile u8 undo_hold_pad = 0xff, undo_hold_armed, undo_hold_track;
+volatile u32 undo_hold_press_us, undo_hold_project, undo_hold_generation;
 // Per-track Keys octaves; track 3 (index 2) starts one octave down.
 volatile i8 key_octaves[kKeysTracks] = {0, 0, -1, 0, 0, 0, 0, 0};
 // Mapped MIDI note held by each pad (index row_up * 8 + column), stored as
@@ -166,7 +173,7 @@ volatile u32 length_pending_active;
 // track receives a copy. The pad index lets the physical release clear it.
 volatile u8 pattern_copy_active, pattern_copy_track, pattern_copy_source,
             pattern_copy_pad = kNoPad;
-// Button holds and the generic Shift pad (the purple bottom button of the
+// Button holds and the generic Shift pad (the red bottom button of the
 // Launchpad track column, CC 19). This is not the OP-XY Shift key.
 // clock_us is the low 32 bits of motion time (microseconds).
 volatile u8 scene_held, shift_pad_held;
@@ -284,6 +291,18 @@ const u32 kFilterPublish = 0x8d4dc6dc;
 // writes the scene flag (8d585394) and publishes it to the audio side (8d4dc8d2).
 // It ignores R0; pass stock's controller object as the handler does.
 const u32 kController = 0x860c6adc, kMute = 0x8d5934fc;
+// Stock's pattern-parameter clear and single-track undo entries:
+// 8d587a68(pattern record) resets the lock-derived automation lists,
+// 8d591948(controller) clears the undo identities, and
+// 8d5929f0(controller) swaps the pattern notes and derived lists with the
+// snapshot (returns 1 for undo, 2 for redo). The undo identity fields are
+// controller + 0x4610 (track), +0x4614 (pattern) and +0x4618 (spent flag,
+// nonzero after an undo).
+const u32 kResetPatternAutomation = 0x8d587a68, kClearUndo = 0x8d591948,
+          kPatternUndo = 0x8d5929f0;
+const u32 kUndoIdentityTrack = kController + 0x4610;
+const u32 kUndoIdentityPattern = kController + 0x4614;
+const u32 kUndoSpent = kController + 0x4618;
 // Stock's strip pitch-bend entry: 8d5974e0(controller, track, pressure, source)
 // with full deflection +/-8191 and 0 centered (as bend_keys uses it).
 const u32 kPitchBendContact = 0x8d5974e0;
@@ -478,6 +497,14 @@ void clear_clear_hold() {
     clear_hold_project = 0;
     clear_hold_generation = 0;
 }
+void clear_undo_hold() {
+    undo_hold_pad = kNoPad;
+    undo_hold_armed = 0;
+    undo_hold_track = 0;
+    undo_hold_press_us = 0;
+    undo_hold_project = 0;
+    undo_hold_generation = 0;
+}
 void clear_length_pending() {
     length_pending_bars = 0;
     length_pending_high = 0;
@@ -492,6 +519,7 @@ void clear_pattern_modifiers() {
     shift_pad_held = 0;
     clear_delete_hold();
     clear_clear_hold();
+    clear_undo_hold();
     pattern_copy_active = 0;
     pattern_copy_track = 0;
     pattern_copy_source = 0;
@@ -542,6 +570,7 @@ void clear_pad_holds() {
     clear_loopview_commands();
     clear_delete_hold();
     clear_clear_hold();
+    clear_undo_hold();
 }
 void clear_drum_mute_saved() {
     for (u32 track = 0; track < kKeysTracks; ++track) {
@@ -633,6 +662,7 @@ void reset_launchpad_state() {
     current_page = 0;
     current_bank = 0;
     keys_velocity_level = kKeysVelocityDefaultRow;
+    drum_velocity_level = kDrumVelocityDefaultRow;
     for (u32 i = 0; i < kKeysTracks; ++i)
         key_octaves[i] = static_cast<i8>(default_key_octave(i));
     const u32 track = byte(0x840a0534);
@@ -990,8 +1020,28 @@ u32 active_pattern_value() {
     }
     return track_pattern_value(byte(0x840a0534));
 }
+// Stock's single-track undo is available when the active track's current
+// pattern matches the snapshot identity and the undo is not spent (redo state).
+bool undo_available(u32 track) {
+    if (track >= kKeysTracks) return false;
+    const u32 active = track_pattern_value(track);
+    if (!active) return false;
+    const u32 index = active - 1u;
+    if (index / 16u != track) return false;
+    if (word(kUndoIdentityTrack) != track) return false;
+    if (word(kUndoIdentityPattern) != index % 16u) return false;
+    return byte(kUndoSpent) == 0;
+}
+void apply_pattern_undo(u32 track) {
+    if (!undo_available(track)) return;
+    if (stock<u32(u32)>(kPatternUndo)(kController) != 1u) return;
+    stock<void()>(kProjectDirty)();
+    stock<void(u32)>(kRefreshTrack)(track);
+    stock<void(u32, u32)>(kPublishTrack)(kController, track);
+}
 // Clear notes deletes the active Keys-track pattern's notes and keeps its
-// parameter locks; Clear parameters zeroes its step locks and keeps its notes.
+// parameter locks; Clear parameters zeroes its step locks, masks, union, slide
+// and the lock-derived automation lists, and keeps its notes.
 bool clear_active_pattern_notes() {
     const u32 active = track_pattern_value(current_track);
     u32 project;
@@ -1002,6 +1052,7 @@ bool clear_active_pattern_notes() {
     notes::Container& list = *at<notes::Container>(record + kMuteNotesOffset);
     if (!notes::clear(list)) return false;
     *at<u8>(record + kRecordEditedFlag) &= static_cast<u8>(~kRecordEditedBit);
+    stock<void(u32)>(kClearUndo)(kController);
     stock<void()>(kProjectDirty)();
     stock<void(u32)>(kRefreshTrack)(track);
     stock<void(u32, u32)>(kPublishTrack)(kController, track);
@@ -1024,6 +1075,12 @@ bool clear_active_pattern_params() {
     for (u32 i = 0; i < kRecordMaskBytes; ++i)
         union_mask[i] = 0;
     *at<u8>(record + kRecordSlide) = 0;
+    // Stock's clear locks also resets the four lock-derived automation lists
+    // (their count words are at record +0x4f04, +0x5108, +0x530c and +0x5390)
+    // and clears the undo identities. Without the list reset, playback keeps
+    // applying the old parameter locks after a clear.
+    stock<void(u32)>(kResetPatternAutomation)(record);
+    stock<void(u32)>(kClearUndo)(kController);
     stock<void()>(kProjectDirty)();
     stock<void(u32)>(kRefreshTrack)(track);
     stock<void(u32, u32)>(kPublishTrack)(kController, track);
@@ -1065,6 +1122,29 @@ void release_clear_hold(u8 pad) {
     if (clear_hold_pad != pad || clear_hold_armed) return;
     clear_clear_hold();
 }
+void start_undo_hold(u32 pad) {
+    u32 project;
+    if (!loaded_project(project) || !undo_available(current_track)) return;
+    clear_undo_hold();
+    undo_hold_pad = static_cast<u8>(pad);
+    undo_hold_armed = 0;
+    undo_hold_press_us = clock_us;
+    undo_hold_project = project;
+    undo_hold_generation = word(kProjectGeneration);
+    undo_hold_track = current_track;
+}
+void release_undo_hold(u8 pad) {
+    if (undo_hold_pad != pad) return;
+    const bool armed = undo_hold_armed != 0;
+    const u32 project = undo_hold_project, generation = undo_hold_generation;
+    const u32 track = undo_hold_track;
+    clear_undo_hold();
+    if (!armed) return;
+    u32 current_project;
+    if (!loaded_project(current_project) || current_project != project ||
+        word(kProjectGeneration) != generation || track != current_track) return;
+    apply_pattern_undo(track);
+}
 void toggle_filter_on() {
     const u32 type = stock<u32(u32)>(kFilterTypeGet)(current_track);
     const u32 on = stock<u32(u32)>(kFilterOnGet)(current_track) ? 0u : 1u;
@@ -1085,6 +1165,10 @@ u32 keys_corner_page_current() {
     return keys_corner_page == kKeysCornerFilter ? kKeysCornerFilter : kKeysCornerArp;
 }
 bool handle_hybrid_controls(u32 column, u32 row_up) {
+    if (hybrid_undo_cell(column, row_up)) {
+        start_undo_hold(pad_index(column, row_up));
+        return true;
+    }
     if (hybrid_clear_notes_cell(column, row_up)) {
         start_clear_hold(pad_index(column, row_up), 1);
         return true;
@@ -1276,7 +1360,8 @@ void keys_column8_press(u32 column, u32 row_up) {
         return;
     }
     if (page == kKeysColumn8Velocity) {
-        keys_velocity_level = static_cast<u8>(row_up);
+        if (drum_track()) drum_velocity_level = static_cast<u8>(row_up);
+        else keys_velocity_level = static_cast<u8>(row_up);
         return;
     }
     u32 project;
@@ -2197,7 +2282,8 @@ u32 keys_column8_fader() {
     if (!keys_column8_active() || current_track >= kKeysTracks)
         return kKeysColumn8None;
     const u32 page = keys_column8();
-    if (page == kKeysColumn8Velocity) return keys_velocity_level;
+    if (page == kKeysColumn8Velocity)
+        return drum_track() ? drum_velocity_level : keys_velocity_level;
     u32 index;
     if (page == kKeysColumn8Volume) index = kPatternVolumeParam;
     else if (page == kKeysColumn8Send1) index = kPatternSend1Param;
@@ -2264,6 +2350,7 @@ u32 note_on_impl(u8* record) {
             }
         }
         release_clear_hold(pad);
+        release_undo_hold(pad);
         if (settings_custom_cell(column, row_up)) custom_edit_held = 0;
         restore_perf_send_hold(pad);
         if (delete_hold_pad == pad) release_delete_hold();
@@ -2389,9 +2476,11 @@ u32 note_on_impl(u8* record) {
         held_owner[pad] = 1;
         record[1] = static_cast<u8>(mapped);
         // Keys mode velocity view: send the chosen velocity and clear the
-        // fixed-velocity flag so stock uses the record velocity. Drum hits add
-        // the held velocity modifier (+20 or -20).
-        record[2] = keys_velocity_value(keys_velocity_level);
+        // fixed-velocity flag so stock uses the record velocity. Drum hits use
+        // the drum velocity level (default row 5 = 96) and apply the held
+        // velocity modifier (+48 or -48).
+        record[2] = keys_velocity_value(
+            drum ? drum_velocity_level : keys_velocity_level);
         if (drum)
             record[2] = drum_velocity_value(record[2], drum_velocity_up != 0,
                                             drum_velocity_down != 0);
@@ -2503,6 +2592,7 @@ u32 note_off_impl(u8* record) {
     }
     if (delete_hold_pad == pad) release_delete_hold();
     release_clear_hold(pad);
+    release_undo_hold(pad);
     if (settings_custom_cell(column, row_up)) custom_edit_held = 0;
     if (current_mode == kModePerformance) restore_perf_send_hold(pad);
     if (current_mode == kModePatterns && pattern_copy_active &&
@@ -2766,6 +2856,13 @@ u32 filter_target_role(u32 target) {
 // Clear, arpeggiator and filter controls shared by hybrid instrument Keys mode
 // and the drum page. The Clear pads work on every top-corner page.
 bool key_control_state(const KeyFrame& frame, u32 column, u32 row_up, u32& state) {
+    if (hybrid_undo_cell(column, row_up)) {
+        const bool pad = undo_hold_pad == pad_index(column, row_up);
+        state = 1u | kLedUndo;
+        if (undo_available(frame.track)) state |= 2u;
+        if (pad && undo_hold_armed) state |= 4u;
+        return true;
+    }
     if (hybrid_clear_notes_cell(column, row_up) || hybrid_clear_params_cell(column, row_up)) {
         state = 1u | kLedClear;
         if (clear_hold_pad == pad_index(column, row_up) && clear_hold_armed)
@@ -2957,6 +3054,10 @@ void settings_poll(u32 now_us) {
         (!loaded_project(hold_project) || hold_project != clear_hold_project ||
          word(kProjectGeneration) != clear_hold_generation))
         clear_clear_hold();
+    if (undo_hold_pad != kNoPad &&
+        (!loaded_project(hold_project) || hold_project != undo_hold_project ||
+         word(kProjectGeneration) != undo_hold_generation))
+        clear_undo_hold();
     if (delete_hold_pad != kNoPad &&
         (!loaded_project(hold_project) || hold_project != delete_hold_project ||
          word(kProjectGeneration) != delete_hold_generation))
@@ -3016,6 +3117,12 @@ void settings_poll(u32 now_us) {
         const u32 elapsed = now_us - clear_hold_press_us;
         if (elapsed >= kButtonHoldUs && elapsed < 0x80000000u)
             clear_hold_armed = 1;
+    }
+    if (undo_hold_pad != kNoPad && !undo_hold_armed && now_us) {
+        if (!undo_hold_press_us) undo_hold_press_us = now_us;
+        const u32 elapsed = now_us - undo_hold_press_us;
+        if (elapsed >= kButtonHoldUs && elapsed < 0x80000000u)
+            undo_hold_armed = 1;
     }
     pattern_cc::ensure_settings();
     if (current_mode != kModeSettings) {

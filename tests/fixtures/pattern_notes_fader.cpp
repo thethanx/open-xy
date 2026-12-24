@@ -145,7 +145,7 @@ u8 record_armed = 0, record_held = 0;
 char last_popup[48];
 u8 project_bytes[0x55000];
 u8 note_map[16 * 128];
-u8 note_controller[0x3100];
+u8 note_controller[0x4700];  // includes the stock undo identity at +0x4610
 u8 brain_resolved[0x100];
 i32 live_word[pattern_cc::kTracks][58], stored_word[pattern_cc::kTracks][58];
 u32 live_sets, stored_sets, mute_sets, passed_cc, dirty_marks, last_stored_index;
@@ -168,6 +168,7 @@ u32 filter_types[pattern_cc::kTracks], filter_ons[pattern_cc::kTracks];
 u32 filter_type_sets, filter_on_sets, filter_publish_calls;
 u32 last_filter_type, last_filter_on, last_filter_publish_track,
     last_filter_publish_type, last_filter_publish_on;
+u32 automation_resets, clear_undo_calls, undo_calls;
 u32 live_side_calls, live_side_payloads[16], live_side_count;
 bool live_side_accept = true;
 
@@ -261,6 +262,30 @@ void stock_filter_publish(u32 track, u32 type, u32 on) {
     last_filter_publish_type = type;
     last_filter_publish_on = on;
 }
+void stock_reset_automation(u32 record) {
+    require(record >= kProjectAt && record < kProjectAt + sizeof project_bytes);
+    u8* const r = project_bytes + (record - kProjectAt);
+    *reinterpret_cast<u32*>(r + 0x4f04) = 0;
+    *reinterpret_cast<u32*>(r + 0x5108) = 0;
+    *reinterpret_cast<u32*>(r + 0x530c) = 0;
+    *reinterpret_cast<u32*>(r + 0x5390) = 0;
+    ++automation_resets;
+}
+void stock_clear_undo(u32 controller) {
+    require(controller == 0x860c6adc);
+    *reinterpret_cast<u32*>(note_controller + 0x4610) = 0xffffffffu;
+    note_controller[0x4618] = 0;
+    note_controller[0x4619] = 0;
+    ++clear_undo_calls;
+}
+u32 stock_undo(u32 controller) {
+    require(controller == 0x860c6adc);
+    ++undo_calls;
+    const u32 track = *reinterpret_cast<const u32*>(note_controller + 0x4610);
+    if (track == 0xffffffffu || note_controller[0x4618] != 0) return 0;
+    note_controller[0x4618] = 1;
+    return 1;
+}
 
 void cc(u8 number, u8 value) {
     u8 record[3] = {0xb0, number, value};
@@ -323,6 +348,7 @@ void reset_memory() {
     std::memset(project_bytes, 0, sizeof project_bytes);
     std::memset(note_map, 0, sizeof note_map);
     std::memset(note_controller, 0, sizeof note_controller);
+    *reinterpret_cast<u32*>(note_controller + 0x4610) = 0xffffffffu;
     std::memset(brain_resolved, 0, sizeof brain_resolved);
     brain_resolved[0x78] = 1;  // resolved key C# is not in its C major parent
 
@@ -382,6 +408,7 @@ void reset_memory() {
     filter_type_sets = filter_on_sets = filter_publish_calls = 0;
     last_filter_type = last_filter_on = last_filter_publish_track = 0;
     last_filter_publish_type = last_filter_publish_on = 0;
+    automation_resets = clear_undo_calls = undo_calls = 0;
     live_side_calls = live_side_count = 0;
     live_side_accept = true;
     for (u32 i = 0; i < 16; ++i) live_side_payloads[i] = 0u;
@@ -440,6 +467,9 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d587970) return reinterpret_cast<Address>(&stock_filter_on_get);
     if (address == 0x8d587934) return reinterpret_cast<Address>(&stock_filter_on_set);
     if (address == 0x8d4dc6dc) return reinterpret_cast<Address>(&stock_filter_publish);
+    if (address == 0x8d587a68) return reinterpret_cast<Address>(&stock_reset_automation);
+    if (address == 0x8d591948) return reinterpret_cast<Address>(&stock_clear_undo);
+    if (address == 0x8d5929f0) return reinterpret_cast<Address>(&stock_undo);
     std::abort();
 }
 
@@ -1205,46 +1235,54 @@ int main() {
     require(static_cast<signed char>(drum_records[0][0x1d]) == 0);
     cc(pn::kPatternShiftPadCc, 0);
     // The two green velocity modifier pads: hold the upper pad (row_up 1) to
-    // add 20 and the lower pad (row_up 0) to subtract 20 from the hit velocity.
-    // The default Keys velocity is 127; holding both gives no change.
+    // add 48 and the lower pad (row_up 0) to subtract 48 from the hit velocity.
+    // A drum hit defaults to velocity 96 (drum row 5), so upper is 127, lower
+    // is 48, and holding both gives the normal 96.
     require(pad(27) == 0 && last_on_velocity == 0);  // upper velocity pad held
     require(sdk_pattern_notes_key_state(6, 1) ==
             (1u | opxy::pattern_notes::kLedPitchBendUp | 4u));
-    require(pad(11) == 0 && last_on_velocity == 127);  // 127 + 20 clamps to 127
+    require(pad(11) == 0 && last_on_velocity == 127);  // 96 + 48 clamps to 127
     release_pad(11);
     require(pad(17) == 0 && last_on_velocity == 0);  // both modifiers held
     require(sdk_pattern_notes_key_state(6, 0) ==
             (1u | opxy::pattern_notes::kLedPitchBendDown | 4u));
-    require(pad(11) == 0 && last_on_velocity == 127);  // both: no change
+    require(pad(11) == 0 && last_on_velocity == 96);  // both: normal drum velocity
     release_pad(11);
     release_pad_note_on(27);  // release upper: lower alone
     require(sdk_pattern_notes_key_state(6, 1) ==
             (1u | opxy::pattern_notes::kLedPitchBendUp));
-    require(pad(11) == 0 && last_on_velocity == 107);  // 127 - 20
+    require(pad(11) == 0 && last_on_velocity == 48);  // 96 - 48
     release_pad(11);
     release_pad_note_on(17);
     require(sdk_pattern_notes_key_state(6, 0) ==
             (1u | opxy::pattern_notes::kLedPitchBendDown));
     require(bend_calls == 0);  // drum velocity pads do not bend pitch
-    // The modifiers act on the column 8 velocity setting: at 64, upper is 84,
-    // lower is 44, and both is 64.
+    // The drum column 8 velocity view opens at the drum default row 5 (96)
+    // and sets the drum hit level separately from the Keys default 127. At
+    // 64, upper is 112, lower is 16, and both is 64. At 127, lower is 79.
     tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
-    pad(48);  // column 7, row_up 3: velocity 64
+    require(sdk_pattern_notes_keys_column8_fader() == 5);
+    pad(48);  // column 7, row_up 3: drum velocity 64
     require(sdk_pattern_notes_keys_column8_fader() == 3);
     require(pad(27) == 0 && last_on_velocity == 0);
-    require(pad(11) == 0 && last_on_velocity == 84);
+    require(pad(11) == 0 && last_on_velocity == 112);
     release_pad(11);
     release_pad_note_on(27);
     require(pad(17) == 0 && last_on_velocity == 0);
-    require(pad(11) == 0 && last_on_velocity == 44);
+    require(pad(11) == 0 && last_on_velocity == 16);
     release_pad(11);
     require(pad(27) == 0 && last_on_velocity == 0);
     require(pad(11) == 0 && last_on_velocity == 64);
     release_pad(11);
     release_pad_note_on(17);
     release_pad_note_on(27);
-    pad(88);  // column 7, row_up 7: velocity 127 again
+    pad(88);  // column 7, row_up 7: drum velocity 127
+    require(sdk_pattern_notes_keys_column8_fader() == 7);
+    require(pad(17) == 0 && last_on_velocity == 0);
+    require(pad(11) == 0 && last_on_velocity == 79);  // 127 - 48
+    release_pad(11);
+    release_pad_note_on(17);
     require(sdk_pattern_notes_keys_column8_fader() == 7);
     tap_arrow_shifted(pn::kArrowLeft);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Patterns1);
@@ -1540,6 +1578,10 @@ int main() {
         std::memset(record + 0x2c58, 0x7f, 8 * 128);
         std::memset(record + 0x3058, 3, 8);
         record[0x3060] = 7;
+        *reinterpret_cast<u32*>(record + 0x4f04) = 3;
+        *reinterpret_cast<u32*>(record + 0x5108) = 1;
+        *reinterpret_cast<u32*>(record + 0x530c) = 2;
+        *reinterpret_cast<u32*>(record + 0x5390) = 4;
         notes::Container* pattern = reinterpret_cast<notes::Container*>(record + 0x457c);
         dirty_marks = refresh_calls = publish_track_calls = 0;
         sdk_pattern_notes_settings_poll(2000000);
@@ -1565,6 +1607,8 @@ int main() {
         require(pattern->count == 0);
         require(record[0x258] == 0x5a && record[0x2c58] == 0x7f &&
                 record[0x3058] == 3 && record[0x3060] == 7);
+        require(*reinterpret_cast<u32*>(record + 0x4f04) == 3);
+        require(clear_undo_calls == 1 && automation_resets == 0);
         require(dirty_marks == 1 && refresh_calls == 1 &&
                 publish_track_calls == 1 && last_refresh_track == 0 &&
                 last_publish_track == 0);
@@ -1617,6 +1661,11 @@ int main() {
         for (u32 i = 0; i < 8; ++i)
             if (record[0x3058 + i] != 0) union_zero = false;
         require(locks_zero && masks_zero && union_zero && record[0x3060] == 0);
+        require(*reinterpret_cast<u32*>(record + 0x4f04) == 0 &&
+                *reinterpret_cast<u32*>(record + 0x5108) == 0 &&
+                *reinterpret_cast<u32*>(record + 0x530c) == 0 &&
+                *reinterpret_cast<u32*>(record + 0x5390) == 0);
+        require(automation_resets == 1 && clear_undo_calls == 2);
         require(dirty_marks == 2 && refresh_calls == 2 && publish_track_calls == 2);
         // Toggling Keys page/expanded view cancels an armed Clear.
         sdk_pattern_notes_settings_poll(3800000);
@@ -1649,6 +1698,57 @@ int main() {
         release_pad_note_on(47);
         require(pattern->count == 2 && dirty_marks == 2);
     }
+    // Undo pad: column 7 row 4 above the Clear pads. It is dim red when stock
+    // undo is not available and bright red when the active track and pattern
+    // match the stock snapshot identity. A short press does nothing; a 0.4 s
+    // long press pulses and applies stock's undo on release, then dims because
+    // the undo is spent. A project generation change cancels an armed hold.
+    reset_memory();
+    tap_cc(pn::kKeys);
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo));
+    *reinterpret_cast<u32*>(note_controller + 0x4610) = 0;  // track 1
+    *reinterpret_cast<u32*>(note_controller + 0x4614) = 0;  // pattern 1
+    note_controller[0x4618] = 0;  // undo not spent
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo | 2u));
+    sdk_pattern_notes_settings_poll(5000000);
+    require(pad(57) == 0 && last_on_velocity == 0);  // short press
+    sdk_pattern_notes_settings_poll(5100000);
+    release_pad_note_on(57);
+    require(undo_calls == 0 && dirty_marks == 0 && refresh_calls == 0);
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo | 2u));
+    // Long press 0.4 s: the pad pulses, release calls stock undo once and
+    // marks the project dirty, refreshes and publishes the track.
+    sdk_pattern_notes_settings_poll(5200000);
+    require(pad(57) == 0 && last_on_velocity == 0);
+    sdk_pattern_notes_settings_poll(5600000);
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo | 2u | 4u));
+    release_pad_note_on(57);
+    require(undo_calls == 1 && dirty_marks == 1 && refresh_calls == 1 &&
+            publish_track_calls == 1 && last_refresh_track == 0 &&
+            last_publish_track == 0);
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo));
+    // A mismatched pattern identity stays dim and cannot be undone.
+    *reinterpret_cast<u32*>(note_controller + 0x4610) = 0;
+    *reinterpret_cast<u32*>(note_controller + 0x4614) = 1;
+    note_controller[0x4618] = 0;
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo));
+    // A matching identity arms, but a project generation change cancels it.
+    *reinterpret_cast<u32*>(note_controller + 0x4614) = 0;
+    sdk_pattern_notes_settings_poll(5700000);
+    require(pad(57) == 0 && last_on_velocity == 0);
+    sdk_pattern_notes_settings_poll(6100000);
+    ++generation;
+    sdk_pattern_notes_settings_poll(6200000);
+    require(sdk_pattern_notes_key_state(6, 4) ==
+            (1u | opxy::pattern_notes::kLedUndo | 2u));
+    release_pad_note_on(57);
+    require(undo_calls == 1);
     require(pad(11) == 0 && last_on_note == 48 && last_on_velocity == 127);
     release_pad(11);
     require(pad(66) == 0 && last_on_note == 78 && last_on_velocity == 127);
@@ -1759,7 +1859,7 @@ int main() {
     std::memcpy(drum_records[0] + 0x20, "/samples/kick.wav", 18);
     tap_cc(pn::kKeys);
     require((sdk_pattern_notes_key_state(0, 0) & 8u) != 0);
-    require(pad(11) == 0 && last_on_velocity == 127);
+    require(pad(11) == 0 && last_on_velocity == 96);
     release_pad(11);
     // Drumline has no samples on its pads: all 24 drum pads light and play.
     reset_memory();
@@ -1769,7 +1869,7 @@ int main() {
     for (u32 row = 0; row < 4; ++row)
         for (u32 column = 0; column < 6; ++column)
             require((sdk_pattern_notes_key_state(column, row) & 8u) != 0);
-    require(pad(11) == 0 && last_on_velocity == 127);
+    require(pad(11) == 0 && last_on_velocity == 96);
     release_pad(11);
 
     // Brain with no resolved scale keeps the saved root and lights only the
@@ -2637,9 +2737,9 @@ int main() {
     require(pattern_cc::launches == 2 && pattern_cc::last_launch_value == 9);
     tap_arrow_shifted(pn::kArrowRight);
     require(sdk_pattern_notes_keys_column8() == pn::kKeysColumn8Velocity);
-    require(sdk_pattern_notes_keys_column8_fader() == 7);
+    require(sdk_pattern_notes_keys_column8_fader() == 5);  // drum default row 5 = 96
     stored_sets = 0;
-    pad(58);  // column 7, row_up 4: velocity level 4
+    pad(58);  // column 7, row_up 4: drum velocity level 4 = 80
     require(sdk_pattern_notes_keys_column8_fader() == 4 && stored_sets == 0);
     engine_id = 4;  // Drumline plays all 24 drum pads
     require(pad(11) == 0 && last_on_note == 53 && last_on_velocity == 80);
