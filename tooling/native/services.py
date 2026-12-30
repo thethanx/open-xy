@@ -160,7 +160,10 @@ def stock_imports(name, step, symbols, extensions=()):
     """Check each object before combining imports. A trusted reference cannot authorize another object."""
     imports = {symbol for symbol in symbols if STOCK_SYMBOL.fullmatch(symbol)}
     if imports:
-        platform = name.startswith('sdk/') and step in SDK_UNITS
+        from ..local_platform import ACTIVE
+        stage = ACTIVE.get()
+        staged = stage is not None and step in stage.units
+        platform = name.startswith('sdk/') and (step in SDK_UNITS or staged)
         adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
                            'sample_voice', 'player_object')
         # generate_processor_panel compiles the SDK display adapter into the extension's object, a build's or a file's.
