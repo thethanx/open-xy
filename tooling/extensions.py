@@ -250,11 +250,11 @@ class Extension:
     settings: dict = field(default_factory=dict)  # capability -> chosen value (capability_settings())
     live_input: bool = False
     live_input_controls: bool = False
-    live_input_panel: bool = False
     motion: bool = False
     hooks: tuple = ()
     prototype: Path = None
     note_edit_claim: str = None
+    live_input_panel: bool = False
     sdk: tuple = ()
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 

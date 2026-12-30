@@ -108,7 +108,7 @@ bool processor_active;
 namespace opxy { namespace platform {
 const LiveInput* extensions_live_input() {
     static LiveInput live;
-    live = {input_controls(), reset_input, prepare_input, process_input};
+    live = {sdk_live_input_controls(), reset_input, prepare_input, process_input};
     return processor_active ? &live : nullptr;
 }
 }}
@@ -123,7 +123,7 @@ int main() {
     CHECK(!writes && !gui_word && !reset_count && !process_count && !bad);
     processor_active = true;
     sdk_live_input_publish();
-    const auto defaults = parameters(*input_controls(), gui_word);
+    const auto defaults = parameters(*sdk_live_input_controls(), gui_word);
     CHECK(writes == 1 && defaults.brain == 0xab5u && defaults.choices[0] == 0 &&
           defaults.choices[2] == 15 && !sdk_live_input_turn(1, &up));
     sdk_live_input_publish();
@@ -171,8 +171,8 @@ int main() {
     CHECK(reset_count == 4 && process_count == 5);
     sdk_live_input_finish();
     sdk_live_input_publish();
-    CHECK(parameters(*input_controls(), gui_word).choices[0] == 1 && brain(gui_word) == 0xcd6u && writes == write_count + 1);
-    CHECK(sdk_live_input_turn(1, &down) && parameters(*input_controls(), gui_word).choices[0] == 0 && brain(gui_word) == 0xcd6u && !bad);
+    CHECK(parameters(*sdk_live_input_controls(), gui_word).choices[0] == 1 && brain(gui_word) == 0xcd6u && writes == write_count + 1);
+    CHECK(sdk_live_input_turn(1, &down) && parameters(*sdk_live_input_controls(), gui_word).choices[0] == 0 && brain(gui_word) == 0xcd6u && !bad);
     sdk_aux_shift_m1();
     CHECK(sdk_live_input_page() == 1 && tilt_menu_count == 1);
     tilt_menu_available = false;
@@ -187,7 +187,7 @@ int main() {
     for (u32 row = 1; row < 4; ++row) CHECK(sdk_live_input_turn(row, &up));
     CHECK(!std::strcmp(sdk_live_input_caption(0, true), "harmony") &&
           !std::strcmp(sdk_live_input_caption(0, false), "seven"));
-    CHECK(parameters(*input_controls(), gui_word).choices[0] == 0 && brain(gui_word) == 0xcd6u);
+    CHECK(parameters(*sdk_live_input_controls(), gui_word).choices[0] == 0 && brain(gui_word) == 0xcd6u);
     CHECK((gui_word & ~option_mask) == tag);
     audio_word = input_monitor::mark | 3u | sdk_live_input_option_bits();
     sdk_live_input_rendered(0);
@@ -199,7 +199,7 @@ int main() {
     shift = 1;
     CHECK(sdk_live_input_page() == 1 && sdk_aux_turn(0, 0, 0) && tilt_turn_count == 1);
     const u32 choices[] = {2, 1, 0, 7, 1, 1, 1};
-    const auto& controls = *input_controls();
+    const auto& controls = *sdk_live_input_controls();
     const u32 packed = option_bits(controls, choices, 24);
     const auto roundtrip = parameters(controls, packed);
     for (u32 row = 0; row < live_input::row_count; ++row) CHECK(roundtrip.choices[row] == choices[row]);
