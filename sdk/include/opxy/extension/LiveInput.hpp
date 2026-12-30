@@ -48,6 +48,9 @@ struct Controls {
     const Performance* performance = nullptr;
     /// Optional bank layout. The descriptor must outlive the controls.
     const Banks* banks = nullptr;
+    /// Optional GUI encoder for all 23 option bits. Mutually exclusive with performance.
+    /// Receive the seven borrowed choices and the current Brain code. Never block or reenter.
+    u32 (*message)(const u32*, u32) = nullptr;
 };
 /// Control values for the active external audio processing block.
 struct Parameters {
@@ -55,7 +58,7 @@ struct Parameters {
     u32 choices[row_count]; // indices in Controls row order
     /// Current pitch-class mask, or zero when unavailable.
     u32 brain;
-    /// Low 20 bits from the selected performance choice, or zero for ordinary choices.
+    /// Low 23 bits in message mode, 20 bits for a performance choice or zero otherwise.
     u32 performance;
 };
 
@@ -148,7 +151,7 @@ constexpr bool valid_controls(const Controls& controls)
     const auto* mode = controls.performance;
     return has_rows(controls, 0, first_rows) && rows_valid(controls, 0, choice_bits) &&
            valid_banks(controls) &&
-           (!mode || (mode->row < row_count && mode->choice < controls.rows[mode->row].count &&
+           (!mode || (!controls.message && mode->row < row_count && mode->choice < controls.rows[mode->row].count &&
                       mode->encode));
 }
 
@@ -166,5 +169,10 @@ u32 step_row(u32 row, i32 delta);
 /// @param row Zero-based banked control row.
 /// @param value New choice index.
 void set_banked(u32 bank, u32 row, u32 value);
+
+/// @brief Republish the active custom message after a GUI state change.
+/// Call only from the GUI thread, outside the message callback.
+void publishMessage();
+
 } // namespace live_input
 } // namespace opxy
