@@ -858,7 +858,8 @@ u32 sdk_screen_visible(u32 page) {
 // sample engine, and on a yes set the track's eight words to neutral (0x40000000),
 // which a stock sampler's page doesn't use. An owned sample engine plays from them,
 // on a screen of its own or on stock's (its live parameters: a volume at half is
-// 6 dB down), so it answers no, as a synth does.
+// 6 dB down), and a custom drum page uses them for live controls too, so it answers
+// no, as a synth does.
 /// @brief Resolve the underlying engine without machine-specific offsets.
 /// @param id Identifier used to resolve the registered entry.
 /// @return The encoded result `sample_page(id) ? 0 : stock<u32(u32)>(0x8d5b79c0)(id)`.
