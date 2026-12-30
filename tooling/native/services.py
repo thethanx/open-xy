@@ -266,7 +266,7 @@ def service_fallbacks(services, shared=False):
          'sdk_pattern_notes_project_begin', 'sdk_pattern_notes_project_byte_in',
          'sdk_pattern_notes_project_apply'), 'kit_absent'))
     if 'extensions' in services or 'aux_menu' in services or 'pattern_notes' in services:
-        fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',
+        fallbacks['live_input'] = dict.fromkeys(('sdk_live_panel', 'sdk_live_input_publish', 'sdk_live_input_option_bits',
                                                 'sdk_live_input_rendered', 'sdk_live_input_turn',
                                                 'sdk_live_input_page', 'sdk_live_input_toggle_page',
                                                 'sdk_live_input_caption', 'sdk_live_input_page_hint'), 'kit_absent')

@@ -35,7 +35,7 @@ DOMAINS = {
         'MultiLfo.hpp', 'MultiLfoInternal.hpp', 'MultiLfoDots.cpp', 'MultiLfoLocks.hpp', 'MultiLfoRecall.cpp', 'MultiLfoFrame.cpp', 'MultiLfoPresets.cpp', 'MultiLfoAudio.cpp', 'MultiLfoAudio.hpp', 'MultiLfoAudioStock.cpp', 'MultiLfoControl.cpp', 'MultiLfoSend.cpp', 'MultiLfoState.cpp', 'multi_lfo_hooks.s', 'page_layer_hooks.s',
         'DevTools.cpp', 'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
         'input_monitor_hooks.s', 'InputMonitorPopup.hpp', 'InputMonitorStock.cpp', 'InputMonitorUi.cpp',
-        'live_input_hooks.s', 'ExtensionWorker.cpp', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp',
+        'live_input_hooks.s', 'ExtensionWorker.cpp', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp', 'LivePanelStock.hpp',
         'MasterFilter.hpp', 'master_filter_hooks.s', 'MasterFilterPanel.cpp', 'MasterFilterState.cpp',
         'MasterFilterStock.cpp', 'MasterProcessor.hpp', 'MasterProcessorPanel.hpp',
         'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp', 'UsbHost.cpp',
