@@ -437,6 +437,9 @@ def validate_legacy(value, kind, *, sdk=None):
         mask = resources.get('padReleaseMask', 0)
         require(type(mask) is int and 0 <= mask <= 15, 'padReleaseMask is a four-bit integer')
         require(not mask or resources.get('drumControls', 0), 'padReleaseMask needs drumControls')
+        if resources.get('sampleRefresh'):
+            require(resources.get('drumControls') and resources.get('sampleAnalysis'),
+                    'sampleRefresh needs drumControls and sampleAnalysis')
         if 'stockShift' in resources:
             validate_stock_shift(resources)
     if kind == 'effect' and 'bufferBytes' in resources:

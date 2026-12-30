@@ -230,6 +230,8 @@ def machine_at(root, identity=None):
         require_sdk(version, (2, 0), 'Pad encoder release events (padReleaseMask)')
     if 'extraShiftPresses' in definition['resources']:
         require_sdk(version, (2, 0), 'Extra sample encoder presses (extraShiftPresses)')
+    if definition['resources'].get('sampleRefresh'):
+        require_sdk(version, (2, 0), 'Incremental sample analysis updates (sampleRefresh)')
     if definition['resources'].get('sliceTiming'):
         require_sdk(version, (1, 7), 'A sample slicing clock (sliceTiming)')
     if 'bufferBytes' in definition['resources']:
