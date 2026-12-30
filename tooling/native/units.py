@@ -440,6 +440,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'extension_worker', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks', 'odd_meter',
+             'bend_latch',
              'pattern_cc', 'pattern_cc_hooks', 'pattern_notes', 'pattern_notes_hooks',
              rom_float.UNIT, 'loadable', 'tape_host',
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
@@ -502,6 +503,10 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # steps and the default eighth-note scale for 5/4 and 12/8. Only a build with the odd_meter
 # capability links it.
 UNIT_SERVICES['odd_meter'] = 'odd_meter'
+# Bend mode (BendLatch.cpp): a Shift double-tap latch and the take of the -/+ keys while it
+# is set. Stock's own pitch contact does the bending, so no audio-side unit is needed. Only a
+# build with the bend_keys capability links it.
+UNIT_SERVICES['bend_latch'] = 'bend_keys'
 # Players' project state (SDK 1.41, PlayerProject.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'

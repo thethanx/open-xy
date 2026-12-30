@@ -21,6 +21,7 @@
     "pattern_cc": {"build": true},
     "pattern_notes": {"build": true},
     "odd_meter": {"build": true},
+    "bend_keys": {"build": true},
     "dev_tools": {"build": true, "development": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"]},
     "pitch_constants": {"build": true},

@@ -252,6 +252,11 @@ def service_fallbacks(services, shared=False):
             fallbacks['aux']['sdk_lfo_aux_publish'] = 'kit_absent'
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
+        # Bend mode's two call sites in the extensions' router (ExtensionStock.cpp): a
+        # collection without the bend_keys capability links no bend unit, so kit_absent
+        # answers them 0 (not taken, no tick).
+        fallbacks.setdefault('bend_keys', {}).update(dict.fromkeys(
+            ('sdk_bend_latch_take', 'sdk_bend_latch_tick'), 'kit_absent'))
         # The extension grid asks pattern_cc for queued launches: none without it.
         fallbacks.setdefault('pattern_cc', {})['sdk_pattern_cc_queued'] = 'kit_absent'
     # The companion writes and applies open-xy.launchpad through pattern_cc;

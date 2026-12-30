@@ -375,6 +375,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `pattern_cc` | | MIDI CC 108 to 123 launch patterns 1 to 16 on tracks 1 to 16, with launch quantization, and keep the Launchpad project and settings state ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `pattern_notes` | | The Launchpad Mini MK3 and Pro MK3 pad surface: pattern launch, Keys and Drum pages, scenes, snapshots, faders, user settings and pad LED state ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `odd_meter` | | Drops the unused steps of each 16-step bar in non-4/4 projects so every bar plays only its first steps: 12 steps in 3/4, 6/8 and 12/8, 10 in 5/4, 14 in 7/8; 4/4 keeps 16. Notes in dropped steps do not play, and the playback position jumps from the last played step of a bar to the next bar's step 1. 5/4 and 12/8 use stock's 1/2 track scale when the track still has the default 1/1 scale. Playback only; project bytes stay unchanged. A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `bend_keys` | | A Shift double tap makes `-` and `+` a momentary pitch bend of the selected track instead of stock's octave and track transpose, and the next double tap gives them back ([Bend keys](#bend-keys)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `dev_tools` | | A computer reads the screen and state, presses keys and selects patterns over USB MIDI ([developer tools](dev-tools.md)). A build capability for developers: `sdk.py build` or a personal kit, never a published one or `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
@@ -567,6 +568,36 @@ sequencer state; no LED feedback from a physical Launchpad is required. It
 uses six OS 1.2.1 hook sites (note on/off, control changes, USB MIDI duplicate
 filtering and Brain mapping) and links `pattern_cc` for the pattern queue. OS
 1.2.1 only.
+
+## Bend keys
+
+The `bend_keys` build capability gives `-` and `+` a second job: a pitch bend. Tap
+Shift twice, the second release within 200 ms, and bend mode is set; the same double
+tap clears it. A Shift press longer than 250 ms is a hold, not a tap. Each change
+shows stock's popup in the middle of the screen: `+/- pitch bend activated`, then
+`+/- pitch bend deactivated`.
+
+While bend mode is set, a press of `-` or `+` is taken before stock sees it, so it
+changes no octave and transposes no track. A press stays stock's when another control
+or Shift is held, and on stock's tempo page, where the keys change the tempo; so bend
+mode takes no other use of them, and Metronome's own job with them needs no case. A
+held key bends the selected track at 600 cents a second, as far as the track's own
+bend range, and letting go returns it the same way. A keyboard key held down does not
+stop a bend. The latch holds no pitch, so a track left mid-bend is cleared at once.
+
+The bend is stock's. The keys call the entry stock's strip dispatch calls,
+`0x8d5974e0(0x860c6adc, track, pressure, 0)`, so the track's own bend range applies and
+the voices of any engine move. Full deflection is 8191: a value goes out on a change, a
+held one every 100 ms, and 0 on release. A settings extension turns it on:
+
+```json
+{"id": "bend_keys", "name": "Bend keys",
+ "description": "A Shift double tap makes -/+ a momentary pitch bend; the next double tap gives back their stock keys.",
+ "claims": [], "actions": [], "capabilities": ["bend_keys"]}
+```
+
+Off, the extension router's two calls resolve to nothing (kit_absent), the unit
+(`bend_latch`) is not linked, and `-` and `+` keep stock's job. OS 1.2.1 only.
 
 ## Master processor
 
