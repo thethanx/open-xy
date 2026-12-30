@@ -45,6 +45,11 @@
 #include "FileDelete.hpp"
 #include "MasterProcessor.hpp"
 #include "PatternCc.hpp"
+#ifdef OPXY_LIMINAL_BARS
+int bar_edit_saved(void*,opxy::u8*,unsigned*,unsigned);
+void bar_edit_loaded(void*,const opxy::u8*,unsigned,unsigned,unsigned);
+extern "C" opxy::u32 sdk_bar_dense_load(opxy::u8*,const char*) __asm__("sdk_bar_dense_load");
+#endif
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 namespace multi_lfo = opxy::platform::multi_lfo;
@@ -242,7 +247,11 @@ u32 save(void* project, const char* path) { return stock<u32(void*, const char*)
 /// @param path Storage path valid for this operation.
 /// @return Status returned by the stock project operation.
 u32 deserialize(void* project, const char* path) {
+#ifdef OPXY_LIMINAL_BARS
+    return sdk_bar_dense_load(static_cast<opxy::u8*>(project), path);
+#else
     return stock<u32(void*, const char*)>(OPXY_STOCK(8d599b10))(project, path);
+#endif
 }
 
 /// Fixed buffer size in bytes, including termination where required.
@@ -408,6 +417,9 @@ class Writer {
 public:
     /// @brief Open a bounded output cursor for companion encoding.
     /// @param file Live file used by project companion serialization.
+#ifdef OPXY_LIMINAL_BARS
+    bool complete = true;
+#endif
     explicit Writer(File* file) : file_(file) {}
     /// @brief Append text to the buffered output.
     /// @param s Character range supplied by the caller.
@@ -424,7 +436,11 @@ public:
     u32 total() const { return total_; }
     /// @brief Drain buffered bytes to storage and propagate failure.
     void flush() {
+#ifdef OPXY_LIMINAL_BARS
+        if (length_ && file_write(text, length_, 1, file_) != 1) complete = false;
+#else
         if (length_) file_write(text, length_, 1, file_);
+#endif
         length_ = 0;
     }
     /// @brief Assignment in the current firmware layout.
@@ -684,6 +700,10 @@ const u32 kNoticeWait = 300;
 // How write_companion writes: its players all in the part; "unwritten" said whatever fits.
 const u32 kToPart = 1, /**< Profile constant for to part in project companion serialization. */
     kSayUnwritten = 2; /**< Profile constant for say unwritten in project companion serialization. */
+#ifdef OPXY_LIMINAL_BARS
+#include "bar_edit_write.inc"
+static BarSave bars;
+#endif
 // Writes the companion, and its players' part when they do not fit in it (or kToPart). 0 when
 // written; else how to write it again: kToPart when a kept copy a build changed since it was
 // measured no longer fit in the companion (the part has room for any of them), kSayUnwritten when
@@ -704,7 +724,14 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     u32 launch[4];
     const bool has_launch = sdk_pattern_cc_project_get(launch);
     const u32 launch_room = has_launch ? kLaunchRoom : 0;
+#ifdef OPXY_LIMINAL_BARS
+    bars.complete = false;
+    const u32 maxBudget = locks_budget(launch_room);
+    if (maxBudget < bars.reserve + kPartsRoom) return 0;
+    const u32 whole = maxBudget - bars.reserve;
+#else
     const u32 whole = locks_budget(launch_room);
+#endif
 #ifdef OPXY_MULTI_LFO
     // Include the LFO section once, before sizing locks, players and control.
     // Match tooling/native/services.py, including the margin for JSON framing.
@@ -738,6 +765,9 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const u32 kept = inline_players ? sdk_project_players_room(in_part ? room - players : all_kept) : 0;
     const bool unwritten = in_part && !parted && ((how & kSayUnwritten) || !(inline_players && kept == all_kept));
     sdk_companion_reserved = launch_room + lfoBytes + locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
+#ifdef OPXY_LIMINAL_BARS
+    sdk_companion_reserved += bars.reserve;
+#endif
     File* file = file_open(companion, "wb");
     if (!file) {
         sdk_companion_reserved = 0;
@@ -746,6 +776,9 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     }
     Writer w(file);
     open_envelope(w, bytes, crc);
+#ifdef OPXY_LIMINAL_BARS
+    write_bar_row(w, bars);
+#endif
     // Track control's section goes here, before open-xy.machines, written to the file directly.
     w.flush();
     sdk_project_kept(file);
@@ -835,7 +868,11 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const u32 written = inline_players ? sdk_project_players_write(file) : 0;
     w.put(kEnvelopeClose);
     w.flush();
+#ifdef OPXY_LIMINAL_BARS
+    bars.complete = stock<int(File*)>(OPXY_STOCK(8fed00ae))(file) == 0 && w.complete;
+#else
     file_close(file);
+#endif
     // A part an earlier save left, which this companion does not name: emptied, unless the name
     // is another project's companion.
     if (!in_part && partable && !exists(part_project) && exists(part)) {
@@ -1930,6 +1967,9 @@ bool players_section(Parser& p, bool& ok) {
     return read;
 }
 
+#ifdef OPXY_LIMINAL_BARS
+#include "bar_edit_read.inc"
+#endif
 /// Other owners' sections whose last value so far is invalid, by name (at most kKeyBytes, so held whole).
 Text invalid_sections[kInvalidSections];
 /// Valid invalid entries in the adjacent storage.
@@ -1969,6 +2009,9 @@ u32 part_bytes, /**< Stored size of the separately encoded section. */
 /// @param applies Borrowed applies for this call.
 /// @return False if `!p.string(text)` or a subsequent check fails.
 bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
+#ifdef OPXY_LIMINAL_BARS
+    reset_track_reads();
+#endif
     Parser p(file, kCompanionLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
     applies=false;master_applies=false;
@@ -1996,6 +2039,9 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         }
         if (key.is("project")) return binding_member(p, bytes, crc, binding);
         if (!key.is("sections")) return p.skip();
+#ifdef OPXY_LIMINAL_BARS
+    reset_track_reads();
+#endif
         // Only the last sections object counts.
         applies = false;
         master_applies=false;
@@ -2021,6 +2067,15 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         if (!sections) return p.skip();
         bool machines_ok = true;
         const bool members = p.object([&](const Text& name) {
+#ifdef OPXY_LIMINAL_BARS
+            const int track = section_track(name);
+            if (track >= 0) {
+                bool ok = false;
+                if (!edit_section(p, ok, edit_tracks[track])) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
+#endif
             if (!section_name(name)) {
                 valid = false;
                 return p.skip();
@@ -2265,6 +2320,9 @@ bool apply_companion(void* project, const char* path, opxy::extensions::ProjectF
     if (!event.measured || event.bytes != bytes || event.crc != crc)
         return false;
     sdk_companion_outcome = machines_apply ? 4 : 3;
+#ifdef OPXY_LIMINAL_BARS
+    if (machines_apply) load_track_reads(project);
+#endif
     if(machines_apply)remap(static_cast<unsigned char*>(project));
     if (launch_valid) {
         sdk_pattern_cc_project_set(launch_root, launch_scale, launch_brain, launch_custom_mask);
@@ -2329,6 +2387,9 @@ const char* sdk_project_saving;
 u32 sdk_project_save(void* project, const char* path) {
     sdk_project_saving = path;
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
+#ifdef OPXY_LIMINAL_BARS
+    bars.capture(project);
+#endif
     const u32 saved = save(project, path);
     u32 bytes = 0, crc = 0;
     const bool measured = saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc);
@@ -2348,6 +2409,12 @@ u32 sdk_project_save(void* project, const char* path) {
         if (takes_part) notice = kOtherPlayersLost;
         if (!companion_whole(companion)) notice = kDiskFull;
     }
+#ifdef OPXY_LIMINAL_BARS
+    if (bars.reserve && !bars.complete) {
+        sdk_project_saving = nullptr;
+        return 0;
+    }
+#endif
     if (saved && path) {
         const opxy::extensions::ProjectFile event{path, true, measured, bytes, crc,
             static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project))};

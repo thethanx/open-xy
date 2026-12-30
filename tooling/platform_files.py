@@ -5,6 +5,8 @@ BASE = 'sdk/platform/opxy-1.2.1'
 PLATFORM = ROOT / BASE
 COMMON = ROOT / 'sdk/platform/common/extension'
 DOMAINS = {
+    'bar': ('BarInput.cpp', 'BarDisplay.cpp', 'BarStorage.cpp', 'bar_gate.s', 'BarService.hpp',
+            'BarDenseView.hpp', 'BarEdit.hpp', 'bar_edit_read.inc', 'bar_edit_write.inc', 'BarNoteDisplay.hpp'),
     'audio': (
         'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'effect_slot.s', 'fx_object.cpp.in',
         'IdleCut.cpp', 'IdleCut.hpp', 'MasterBus.cpp', 'Mixer.cpp', 'mixer_hooks.s', 'SendBus.hpp',

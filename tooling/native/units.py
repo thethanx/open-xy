@@ -91,6 +91,8 @@ def sdk_unit_defines(profile, machines):
     from . import active_services, service_users
     kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
+    if 'liminal_bars' in active_services(profile, service_users(machines)):
+        defines += ('-DOPXY_LIMINAL_BARS=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 
@@ -418,6 +420,7 @@ def sdk_plan(services, headers, linked, shared=False):
 
 # The SDK's shared objects, after every machine's. Sources are TEMPLATES/<unit>.cpp
 # or .s, except the generated units and the Blackfin runtime.
+BAR_UNITS = ('bar_input', 'bar_display', 'bar_storage', 'bar_gate')
 SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_clock', 'voice_clock',
              'hook', 'effect_slot', 'send_fx', 'track_hooks', 'floor_hooks', 'idle_cut', 'sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache', 'sample_cache_stock',
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
@@ -444,7 +447,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'pattern_cc', 'pattern_cc_hooks', 'pattern_notes', 'pattern_notes_hooks',
              rom_float.UNIT, 'loadable', 'tape_host',
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
-             'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
+             'l2_loader', 'l2_loader_hooks', *full_memory.UNITS, *BAR_UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -457,6 +460,7 @@ UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # (tooling/l2_loader.py).
 UNIT_SERVICES.update(dict.fromkeys(('l2_loader', 'l2_loader_hooks'), l2_loader.SERVICE))
 UNIT_SERVICES.update(dict.fromkeys(full_memory.UNITS, full_memory.SERVICE))
+UNIT_SERVICES.update(dict.fromkeys(BAR_UNITS, 'liminal_bars'))
 # The startup loader of synths kept in their own files (tooling/loadable/).
 UNIT_SERVICES['loadable'] = 'loadable'
 # SDK units that patch nothing, each linked only when a machine's own C++ includes

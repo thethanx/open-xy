@@ -104,6 +104,7 @@ def service_users(machines):
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            (['bar_controls'] if any(e.id == 'bar_controls' for e in extensions_of(machines)) else []) +
             (['pattern_cc'] if any('pattern_notes' in extensions.active_capabilities(e)
                                    for e in extensions_of(machines)) else []) +
             [c for e in getattr(machines, 'loaded_extensions', ()) for c in e.capabilities if c in extensions.ROOMS] +
@@ -432,6 +433,8 @@ def check_companion_room(machines, services):
     need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
     if 'multi_lfo' in services:
         need += LFO_SECTION_MOST
+    if 'liminal_bars' in services:
+        need += 8 * (96 + 16 * 120)
     require(need <= COMPANION_LIMIT,
             f'{len(machines)} machines leave a project companion less room than its step locks can take: '
             f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')

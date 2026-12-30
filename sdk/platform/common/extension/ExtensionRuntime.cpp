@@ -1,6 +1,9 @@
 /// @file
 
 #include "ExtensionRuntime.hpp"
+#ifdef OPXY_LIMINAL_BARS
+#include "BarService.hpp"
+#endif
 
 /// This processor's parts, from its active extensions (ExtensionRecord.hpp).
 opxy::platform::ExtensionParts sdk_extension_parts;
@@ -140,7 +143,15 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
 }
 /// @brief Give the hooks what an active extension supplies: conflict() lets a start have one of each.
 /// @param record The extension's record.
+#ifdef OPXY_LIMINAL_BARS
+// The loader owns this record for the life of an activated row. A held or refused row never binds.
+const ExtensionRecord* barOwner;
+#endif
 void supply(const ExtensionRecord& record) {
+#ifdef OPXY_LIMINAL_BARS
+    if (same_text(record.id, "bar_controls") && !record.claims && !record.actions &&
+        record.hooks->queued_control) barOwner = &record;
+#endif
     if (record.live) sdk_extension_parts.live = record.live;
     if (record.page) sdk_extension_parts.page = record.page;
     if (record.editor) {
@@ -517,6 +528,21 @@ void extensions_usb_host_ready(const usb::Registry& registry) {
 
 using namespace opxy;
 using namespace opxy::platform;
+
+#ifdef OPXY_LIMINAL_BARS
+namespace opxy::platform::bars {
+bool available() { return barOwner && !dispatching; }
+void request(extensions::bars::Event& e) {
+    if (!available()) return;
+    dispatching = true;
+    running = barOwner;
+    const extensions::Actions noActions{};
+    barOwner->hooks->queued_control(current, e, noActions);
+    running = nullptr;
+    dispatching = false;
+}
+}
+#endif
 
 u32 sdkExtensionsBuiltIn() { return ready() ? built_in : 0; }
 bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** other) {

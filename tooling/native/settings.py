@@ -162,6 +162,11 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
     # builder's larger-memory option links its units built for it (builder/core.mjs memoryKit).
+    bar_controls = any('extension' in e and extensions.extension_at(e['extension']).id == 'bar_controls'
+                       for e in entries or ())
+    if (loader_base and memory == 'full') or bar_controls:
+        from .bar_service import with_bar_service
+        profile = with_bar_service(profile)
     profile = memory_profile(profile, memory)
     if stage := local_platform.ACTIVE.get():
         profile = stage.profile(profile)
