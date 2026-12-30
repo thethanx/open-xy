@@ -104,6 +104,12 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         load.append('sdk_control_kept_load(path);')
     kept += '\nvoid sdk_project_loaded(const char*' + (' path' if control else '') + ') {'
     kept += (' ' + ' '.join(load) + ' ' if load else '') + '}'
+    declarations.append('u32 sdk_project_observe(const void*) __asm__("sdk_project_observe");')
+    if extensions:
+        declarations += ['u32 sdk_extension_project(const void*) __asm__("sdk_extension_project");',
+                         'u32 sdk_project_observe(const void* event) { return sdk_extension_project(event); }']
+    else:
+        declarations.append('u32 sdk_project_observe(const void*) { return 0; }')
     loader = {'loaded': 'sdk_loader_project(a0);', 'frame': 'sdk_loader_frame();'} if loadable else {}
     if loadable:
         declarations += ['void sdk_loader_project(void*) __asm__("sdk_loader_project");',

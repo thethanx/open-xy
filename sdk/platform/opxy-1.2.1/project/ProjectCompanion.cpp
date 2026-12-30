@@ -36,6 +36,10 @@
 // section's pool into a staged pool, and the locks service then clears every handle the
 // loaded project holds that a valid, matching section did not give values for.
 #include "ProjectCompanion.hpp"
+#include <opxy/extension/Extension.hpp>
+#if !defined(__bfin__)
+#include <cstdio>
+#endif
 #include "MachineRecord.hpp"
 #include "Stock.hpp"
 #include "FileDelete.hpp"
@@ -48,6 +52,13 @@ namespace multi_lfo = opxy::platform::multi_lfo;
 
 namespace master_processor = opxy::platform::master_processor;
 namespace pattern_cc = opxy::platform::pattern_cc;
+
+/// @brief Read the active buffer identity after stock changes projects.
+/// @return Opaque token. Compare it only for equality.
+opxy::u32 opxy::extensions::activeProjectToken() {
+    using namespace opxy::platform;
+    return stock<opxy::u32()>(OPXY_STOCK(8d584210))();
+}
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
@@ -70,6 +81,10 @@ extern "C" u32 sdk_project_kept(void* file) __asm__("sdk_project_kept");
 /// @brief Rebind companion data after stock has loaded the project.
 /// @param path Storage path valid for this operation.
 extern "C" void sdk_project_loaded(const char* path) __asm__("sdk_project_loaded");
+/// @brief Query or notify extension observers through the selected startup adapter.
+/// @param event Borrowed project file information, or null to count subscribers.
+/// @return Number of subscribed extensions.
+extern "C" u32 sdk_project_observe(const void* event) __asm__("sdk_project_observe");
 /// @brief The step locks service's section (LockHandles.hpp), or nothing: generated in startup.cpp.
 /// @param project Current project binding, invalidated on project change.
 /// @param budget Maximum work or storage available to this pass.
@@ -202,7 +217,21 @@ u32 file_write(const void* data, u32 size, u32 count, File* file) {
 }
 /// @brief Release the file handle after the last operation.
 /// @param file Live file used by project companion serialization.
-void file_close(File* file) { stock<int(File*)>(OPXY_STOCK(8fed00ae))(file); }
+/// @return True on successful close.
+bool file_close(File* file) { return stock<int(File*)>(OPXY_STOCK(8fed00ae))(file) == 0; }
+/// @brief Distinguish a complete file from a short transfer caused by a card error.
+/// @param file Open input stream after the final read.
+/// @return True only at EOF with no read error.
+bool completeRead(File* file) {
+#if defined(__bfin__)
+    // The 1.2.1 stream refill sets bit 8 on EOF and bit 9 on a failed read.
+    const auto flags = *static_cast<const volatile opxy::u16*>(file);
+    return (flags & 0x300u) == 0x100u;
+#else
+    auto* stream = static_cast<std::FILE*>(file);
+    return std::feof(stream) && !std::ferror(stream);
+#endif
+}
 /// @brief Save the current record for project companion serialization.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
@@ -278,8 +307,10 @@ bool measure(const char* path, unsigned char* buffer, u32& bytes, u32& crc) {
         crc = crc32(crc, buffer, count);
         bytes += count;
     }
-    file_close(file);
-    return true;
+    const bool complete = completeRead(file);
+    if (file_close(file) && complete) return true;
+    bytes = crc = 0;
+    return false;
 }
 
 // song.xy -> song.oxy; false for any other name.
@@ -2215,21 +2246,23 @@ void remap_players(unsigned char* project) {
 /// @brief Apply validated mappings and saved sections to the active project.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
+/// @param event Reuse the project fingerprint for file observers.
 /// @return Whether project validation and lock restoration succeeded.
-bool apply_companion(void* project, const char* path) {
+bool apply_companion(void* project, const char* path, opxy::extensions::ProjectFile& event) {
     sdk_companion_outcome = 0;
     if (!companion_path(path, read_companion_path)) return false;
     File* file = file_open(read_companion_path, "rb");
     if (!file) return false;  // no companion: the numbers are read as saved
-    u32 bytes = 0, crc = 0, measured_bytes, measured_crc;
+    u32 bytes = 0, crc = 0;
     bool machines_apply=false;
     const bool applies = read_document(file, bytes, crc, machines_apply);
     file_close(file);
     sdk_companion_outcome = 1;
     if (!applies) return false;  // invalid, or nothing in it for this firmware: as saved
     sdk_companion_outcome = 2;
-    // Saved since by stock or another tool: as saved.
-    if (!measure(path, read_chunk, measured_bytes, measured_crc) || measured_bytes != bytes || measured_crc != crc)
+    // Saved since by stock or another tool, for other firmware, or invalid: as saved.
+    event.measured = measure(path, read_chunk, event.bytes, event.crc);
+    if (!event.measured || event.bytes != bytes || event.crc != crc)
         return false;
     sdk_companion_outcome = machines_apply ? 4 : 3;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
@@ -2297,8 +2330,9 @@ u32 sdk_project_save(void* project, const char* path) {
     sdk_project_saving = path;
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
     const u32 saved = save(project, path);
-    u32 bytes, crc;
-    if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
+    u32 bytes = 0, crc = 0;
+    const bool measured = saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc);
+    if (measured) {
         const bool partable = part_path(path, part, part_project);
         // song@players.xy beside song.xy: its companion's name is song's players' part. When song's
         // part is there (binding song.xy as it is), this project's companion still replaces it, and,
@@ -2313,6 +2347,11 @@ u32 sdk_project_save(void* project, const char* path) {
             if (!(how = write_companion(project, bytes, crc, partable, how))) break;
         if (takes_part) notice = kOtherPlayersLost;
         if (!companion_whole(companion)) notice = kDiskFull;
+    }
+    if (saved && path) {
+        const opxy::extensions::ProjectFile event{path, true, measured, bytes, crc,
+            static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project))};
+        sdk_project_observe(&event);
     }
     sdk_project_saving = nullptr;
     return saved;
@@ -2553,8 +2592,14 @@ u32 sdk_project_load(void* project, const char* path) {
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
         sdk_pattern_cc_project_reset();
-        sdk_project_locks_loaded(project, apply_companion(project, path));
+        opxy::extensions::ProjectFile event{path, false, false, 0, 0,
+            static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project))};
+        sdk_project_locks_loaded(project, apply_companion(project, path, event));
         sdk_project_loaded(path);
+        if (sdk_project_observe(nullptr)) {
+            if (!event.measured) event.measured = measure(path, read_chunk, event.bytes, event.crc);
+            sdk_project_observe(&event);
+        }
     }
 #ifdef OPXY_MULTI_LFO
     multi_lfo::loadEnd(lfo_applies ? lfo_version : 0, loaded && project && path, project);

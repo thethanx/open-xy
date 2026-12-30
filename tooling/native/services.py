@@ -285,8 +285,9 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: project companions ask for the current master processor (MasterFilterState.cpp), an extension's.
     # A build with extensions: startup.cpp has the runtime take the built-in ones, which a selection may leave out.
-    fallbacks['extensions'] = dict.fromkeys(('sdk_extensions_master', *(('sdk_extensions_built_in',) if 'extensions' in services
-                                                                        else ())), 'kit_absent')
+    fallbacks['extensions'] = dict.fromkeys(('sdk_extensions_master',
+                                             *(('sdk_extension_project', 'sdk_extensions_built_in') if 'extensions' in services
+                                               else ())), 'kit_absent')
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
