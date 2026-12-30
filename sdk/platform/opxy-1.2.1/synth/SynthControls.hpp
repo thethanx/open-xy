@@ -267,6 +267,12 @@ extern bool (*sdk_aux_owns_page)(opxy::u32) __asm__("sdk_aux_owns_page");
 extern bool (*sdk_control_turn)(opxy::u32 track, opxy::u32 slot, const opxy::i32* event) __asm__("sdk_control_turn");
 /// Optional live input panel. Check the active companion before taking a physical turn.
 extern bool (*sdk_panel_turn)(opxy::u32, opxy::u32, const opxy::i32*) __asm__("sdk_panel_turn");
+#ifdef OPXY_GUARDED_EDITS
+/// @brief Retire a restore right on a manual Shift edit, leaving other fields intact.
+/// @param track Zero-based instrument index.
+/// @param entry Zero-based Shift field in the registered row.
+void sdk_control_shift_edited(opxy::u32 track, opxy::u32 entry);
+#endif
 // An encoder click on the note-player page, encoder 0..3: set when a player's
 // page registers (Players.cpp), null in builds without a player. It switches a
 // paged player's page or counts another player's click.

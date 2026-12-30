@@ -64,6 +64,9 @@ opxy::u32 opxy::extensions::activeProjectToken() {
     using namespace opxy::platform;
     return stock<opxy::u32()>(OPXY_STOCK(8d584210))();
 }
+// GUI only. Opaque identity of the buffer that supplied the next companion.
+// Never serialize it, dereference it or retain the outgoing project.
+namespace opxy::detail { u32 controllerDestination; }
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
@@ -2663,6 +2666,8 @@ u32 sdk_project_load(void* project, const char* path) {
             static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project))};
         sdk_project_locks_loaded(project, apply_companion(project, path, event));
         sdk_project_loaded(path);
+        opxy::detail::controllerDestination =
+            static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project));
         if (sdk_project_observe(nullptr)) {
             if (!event.measured) event.measured = measure(path, read_chunk, event.bytes, event.crc);
             sdk_project_observe(&event);

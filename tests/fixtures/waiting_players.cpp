@@ -48,6 +48,7 @@ using opxy::u8;
 
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
+extern "C" opxy::u32 sdk_project_observe(const void*) { return 0; }
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
 extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}

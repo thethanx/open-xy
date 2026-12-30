@@ -36,6 +36,15 @@ extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) _
 /// The project a save is writing (ProjectCompanion.cpp).
 extern "C" const char* sdk_project_saving;
 
+#ifdef OPXY_PRESET_STORAGE
+namespace opxy::detail {
+extern u32 controllerDestination;
+extern void (*finishProjectRead)(const platform::ControlMachine&);
+extern const platform::ControlMachine* deliveredController;
+extern u32 deliveredGeneration;
+}
+#endif
+
 namespace {
 /// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
 using opxy::u32;
@@ -601,51 +610,64 @@ u32 copy_of(const Reader& r, u32 at, u32 to, const char* path) {
     return name_key(path, from);
 }
 
-/// @brief Read the companion without the long text of its open-xy.lfo-copies section, which this
-///     reader has no use for and may be larger than all the rest: a string there keeps its first
-///     characters.
-/// @param file The open companion.
-/// @return Characters read into project_text, or kReadBytes + 1 for a companion too long.
-u32 read_text(kept_files::File* file) {
-    static const char name[] = "\"open-xy.lfo-copies\"";
-    const u32 name_length = sizeof name - 1, kept_length = 16;
-    char chunk[512];
-    u32 length = 0, matched = 0, string = 0;  // string: 1 + characters since its opening quote
-    bool inside = false;                      // the section, from its name to the end of its object
-    for (u32 count; (count = kept_files::file_read(chunk, 1, sizeof chunk, file)) != 0;)
-        for (u32 i = 0; i < count; ++i) {
-            const char c = chunk[i];
-            if (!inside) {
-                matched = c == name[matched] ? matched + 1 : c == name[0] ? 1 : 0;
-                inside = matched == name_length;
-                if (inside) matched = string = 0;
-            } else if (c == '"') {
-                string = string ? 0 : 1;
-            } else if (string) {
-                if (string++ > kept_length) continue;
-            } else if (c == '}') {
-                inside = false;
-            }
-            if (length > kReadBytes) return length;
-            project_text[length++] = c;
-        }
-    return length;
-}
-
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
+// Only anonymous counts and a stage code are visible to the test page.
+u32 readStage;
+#ifdef OPXY_PRESET_STORAGE
+// The companion text stays in the SDK's own buffer until the next read.
+// Never retain a pointer into the shared decode buffer or the user's file.
+struct DeferredRead {
+    u32 mask, length, begin, end, generation;
+} deferredRead;
+
+void finishRead(const opxy::platform::ControlMachine& m) {
+    const u32 i = static_cast<u32>(&m - sdk_control_machines);
+    if (i >= 32 || !(deferredRead.mask & (1u << i))) return;
+    deferredRead.mask &= ~(1u << i);
+    if (!deferredRead.mask) opxy::detail::finishProjectRead = nullptr;
+    const u32 advances = opxy::platform::word(0x840a0538) - deferredRead.generation;
+    const u32 target = opxy::detail::controllerDestination;
+    const bool current = !advances || (advances == 1 && target && target == opxy::platform::word(0x840a0524));
+    u32 a, b, count = 0;
+    const Reader r = {deferredRead.length};
+    if (current && r.length && r.member(deferredRead.begin, deferredRead.end, m.name, a, b))
+        count = r.base64(a, b, m.saved_bytes);
+    readStage = !current ? 10 : count ? 9 : 7;
+    if (count) {
+        opxy::detail::deliveredController = &m;
+        opxy::detail::deliveredGeneration = deferredRead.generation;
+    }
+    opxy::platform::control_loaded(m);
+    m.load(kept, count);
+}
+#endif
 void load_kept(const char* path) {
     sdk_control_forget();
+    readStage = 1;
     forget_held();
     sdk_control_stopping = hold_running;
     sdk_control_starting = give_held;
     now_current(!same(path, kWorkspace) ? path : stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes) ? opened : nullptr);
     home[0] = 0;
-    u32 length = 0, at = 0, to = 0;
+    bool keeping = false;
+    for (u32 i = 0; i < sdk_control_machine_count; ++i)
+        keeping = keeping || sdk_control_machines[i].load || sdk_control_machines[i].aux;
+    if (!keeping) return;  // nothing to give back: no project I/O
+    u32 bytes, crc, length = 0, at = 0, to = 0;
     bool found = false;
-    if (kept_files::companion_path(path)) {
+    if (kept_files::companion_path(path) && kept_files::measure(path, bytes, crc)) {
+        readStage = 2;
         if (kept_files::File* file = kept_files::file_open(kept_files::companion, "rb")) {
-            length = read_text(file);
+            // Use the same bounded transfer size as the project CRC reader.
+            do {
+                const u32 left = kReadBytes + 1 - length;
+                const u32 ask = left < 4096 ? left : 4096;
+                const u32 n = kept_files::file_read(project_text + length, 1, ask, file);
+                length += n;
+                if (n != ask) break;
+            } while (length <= kReadBytes);
+            readStage = length && length <= kReadBytes ? 4 : 3;
             kept_files::file_close(file);
         }
         const Reader r = {length <= kReadBytes ? length : 0};
@@ -654,6 +676,10 @@ void load_kept(const char* path) {
     const Reader r = {found ? length : 0};
     u32 machines_at, machines_to, aux_at, aux_to;
     const bool machines = found && r.member(at, to, "machines", machines_at, machines_to);
+    if (found) readStage = 5;
+#ifdef OPXY_PRESET_STORAGE
+    deferredRead = {};
+#endif
     const u32 copy = machines ? copy_of(r, at, to, path) : 0;
     // An older version has the data of the project it is of: saved under another name it goes on as a copy of that one.
     if (older_version(path)) now_current(home);
@@ -667,9 +693,34 @@ void load_kept(const char* path) {
     };
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
-        if (!m.load || m.ready() != 1) continue;
+        if (!m.load) continue;
+        if (m.ready() != 1) {
+#ifdef OPXY_PRESET_STORAGE
+            if (m.preset_prefix && m.unique && m.aux && i < 32) {
+                deferredRead.mask |= 1u << i;
+                if (machines) {
+                    deferredRead.length = r.length;
+                    deferredRead.begin = machines_at;
+                    deferredRead.end = machines_to;
+                }
+                deferredRead.generation = opxy::platform::word(0x840a0538);
+                opxy::detail::finishProjectRead = finishRead;
+                readStage = 8;
+            }
+#endif
+            continue;
+        }
         u32 a, b, count = 0;
-        if (machines && r.member(machines_at, machines_to, m.name, a, b)) count = r.base64(a, b, m.saved_bytes);
+        if (machines && r.member(machines_at, machines_to, m.name, a, b)) {
+            count = r.base64(a, b, m.saved_bytes);
+            readStage = count ? 6 : 7;
+#ifdef OPXY_PRESET_STORAGE
+            if (count && m.preset_prefix && m.unique && m.aux) {
+                opxy::detail::deliveredController = &m;
+                opxy::detail::deliveredGeneration = opxy::platform::word(0x840a0538);
+            }
+#endif
+        }
         opxy::platform::control_loaded(m);
         given_copy = count ? copy_for(m.name) : 0;
         m.load(kept, count);
@@ -726,6 +777,7 @@ void forget_kept() {
 #ifdef OPXY_MULTI_LFO
     opxy::platform::multi_lfo::clear();
 #endif
+    readStage = 11;
     sdk_control_forget();
     forget_held();
     now_current(nullptr);
@@ -856,6 +908,7 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 ///     pending.
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
+extern "C" opxy::u32 liminal_read_status() { return readStage; }
 
 /// @brief The open project's name, from stock's own routine for the project screen (8d4e19d8).
 /// @param out Receives the name and a zero.
