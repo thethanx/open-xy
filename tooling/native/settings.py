@@ -105,7 +105,7 @@ def subset(machines, chosen, chosen_extensions=None):
 # Keep the ordinary profile and the general local hook schema unchanged.
 LIMINAL_PROVIDER = 'liminal_notes'
 LIMINAL_SERVICE = 'liminal_final_notes'
-LIMINAL_FILES = 'e36f039e977c606b3335ea1a986e50771b25259d1fef6e6511f33e2d5174ae72'
+LIMINAL_FILES = '57d1ce1cfdcd78a1a3c754f46b03c19af5eab7c1adf1ddc136d08d481a36248a'
 LIMINAL_SITES = (
     ('liminal_final_attack',  0x8d4dc4de, 0x11373a),
     ('liminal_final_release', 0x8d4dc526, 0x113782),
@@ -183,7 +183,7 @@ def liminal_profile(profile, stage, machines):
             'Final notes require the private Morph controller and its clock')
     stage.verify()
     files = ''.join(f'{name} {digest}\n' for name, digest in sorted(item.files.items()))
-    expected = '08bba4722b170472fb6de92798fb147fe17a3d68a71f6e5072b7faf2cc551eff' if any(i.name=='liminal_triggers' for i in stage.items) else LIMINAL_FILES
+    expected = LIMINAL_FILES
     require(sha(files.encode()) == expected, 'Review changed final note provider sources')
     names = {name for name, _, _ in LIMINAL_SITES}
     require(LIMINAL_SERVICE not in profile['services'] and not any(
