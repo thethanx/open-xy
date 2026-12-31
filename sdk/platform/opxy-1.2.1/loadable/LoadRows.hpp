@@ -49,7 +49,7 @@ using opxy::platform::SynthControls;
 using opxy::platform::SynthShift;
 static_assert(sizeof(void*) != 4 ||
                   (sizeof(SynthControls) == 56 && sizeof(LfoMachine) == 20 &&
-                   sizeof(ControlMachine) == 80 && sizeof(CompanionMachine) == 16),
+                   sizeof(ControlMachine) == 84 && sizeof(CompanionMachine) == 16),
               "tooling/loadable/loader_source.py LOADER_ROW_BYTES");
 /// The places in each table the runtime sized for this start; 0 while startup's tables stay.
 u32 runtime_rows;
