@@ -322,6 +322,19 @@ def _translate_patch(patch, ranges, hilo_set, u32_set, split_offset):
     return out
 
 
+def translate_patch(patch, profile):
+    """Move one stock-addressed patch into the profile's layout, or copy it unchanged."""
+    fm = profile.get(SERVICE)
+    if not fm:
+        return copy.deepcopy(patch)
+    full_map = load_map()
+    hilo = fm.get('hilo', full_map['hilo'])
+    u32 = fm.get('u32', full_map['u32'])
+    split = fm['split_offset'] if 'split_offset' in fm else int(fm['split']['offset'], 16)
+    return _translate_patch(patch, parsed_ranges(fm), set(decode_offsets(hilo)),
+                            set(decode_offsets(u32)), split)
+
+
 def full_profile(profile, full_map=None):
     """Derive the full-memory profile from the reviewed stock profile (builder/core.mjs fullProfile)."""
     full_map = load_map() if full_map is None else full_map

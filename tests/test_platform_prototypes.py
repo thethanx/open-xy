@@ -154,6 +154,23 @@ class Prototypes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Overlapping'):
                 stage.profile(dict(profile, patches=[checked]))
 
+    def test_local_hook_translates_for_full_memory(self):
+        from tooling import full_memory
+        stock = header(0x5004, 0, 0, 36) + header(4, 0x4000, 4, 0) + b'test' + header(0x8004, 0, 0, 0)
+        full = dict(stock_sha256=sha(stock), stock_bytes=len(stock),
+                    ranges=[['0x4000', '0x4020', '0x9000']],
+                    hilo=full_memory.encode_offsets([]), u32=full_memory.encode_offsets([]),
+                    split=dict(offset='0x5000'))
+        profile = dict(stock_sha256='0' * 64, stock_bytes=len(stock), module_base=0x8000, reserved_bytes=1024,
+                       full_memory=full)
+        hook = dict(at='0x00004000', kind='call', to='demo', expect=b'test'.hex(), reason='fixture')
+        checked = local.raw_hook(hook, stock, profile)
+        self.assertEqual(checked['address'], '0x9000')
+        self.assertEqual(checked['before'], hook['expect'])
+        self.assertEqual(full_memory.translate_patch(checked, {'full_memory': full}), checked)
+        with self.assertRaisesRegex(ValueError, 'authenticated'):
+            local.raw_hook(hook, stock + b'changed', profile)
+
     def test_named_extension(self):
         self.named_extension()
 

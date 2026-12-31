@@ -88,17 +88,27 @@ def raw_hook(hook, stock, profile):
     start = int(hook['at'], 16)
     require(not start % 2 and not any(start < hi and lo < start + 4 for lo, hi in PROTECTED),
             'Local hook intersects protected code or data')
-    low = profile['module_base']
-    require(start + 4 <= low or start >= low + profile['reserved_bytes'], 'Local hook intersects reserved memory')
-    require(stock and len(stock) == profile['stock_bytes'] and sha(stock) == profile['stock_sha256'],
+    from . import full_memory
+    fm = profile.get(full_memory.SERVICE)
+    if fm:
+        from .pipeline import config as reviewed_config
+        reviewed = reviewed_config()
+        low, reserved = reviewed['module_base'], reviewed['reserved_bytes']
+        stock_bytes, stock_sha256 = fm['stock_bytes'], fm['stock_sha256']
+    else:
+        low, reserved = profile['module_base'], profile['reserved_bytes']
+        stock_bytes, stock_sha256 = profile['stock_bytes'], profile['stock_sha256']
+    require(start + 4 <= low or start >= low + reserved, 'Local hook intersects reserved memory')
+    require(stock and len(stock) == stock_bytes and sha(stock) == stock_sha256,
             'Local address hooks require --stock-os with authenticated stock firmware')
     blocks = ldr(stock)
     offset = mapped_offset(blocks, start, 4)
     require(any(b['offset'] + 16 <= offset and offset + 4 <= b['offset'] + 16 + b['stored']
                 and b['code'] & 0xffff == 4 for b in blocks[1:-1]), 'Local hook outside normal payload')
     require(stock[offset:offset + 4].hex() == hook['expect'], 'Wrong local hook preimage')
-    return dict(kind='hook', address=hook['at'], file_offset=hex(offset), length=4, before=hook['expect'],
-                symbol=hook['to'], call=hook['kind'] == 'call')
+    patch = dict(kind='hook', address=hook['at'], file_offset=hex(offset), length=4, before=hook['expect'],
+                 symbol=hook['to'], call=hook['kind'] == 'call')
+    return full_memory.translate_patch(patch, profile)
 
 
 @dataclass

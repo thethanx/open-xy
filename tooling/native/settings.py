@@ -152,16 +152,22 @@ def spray_profile(profile, item):
     renderer = [p for p in rows if p.get('symbol')=='sdk_idle_render']
     require(len(renderer)==1, 'Expected one SDK voice renderer')
     old = renderer[0]
+    expected = full_memory.translate_patch(dict(kind='hook', address=info[-1][0], file_offset=info[-1][1],
+                                                 before=info[-1][2], length=len(bytes.fromhex(info[-1][2])),
+                                                 call=True, service='idle', symbol='sdk_idle_render'), profile)
     require(old.get('service')=='idle' and old.get('call') is True and not old.get('symbols') and
-            [old['address'],old['file_offset'],old['before'],'sdk_hprobe_render']==info[-1],
+            [old['address'],old['file_offset'],old['before']]==
+            [expected['address'],expected['file_offset'],expected['before']] and
+            info[-1][3]=='sdk_hprobe_render',
             'Review the voice renderer against the Hocket source')
     # This profile exists only during an authenticated liminal_notes session.
     # Hocket delegates to idle when it is linked. Never enable idle as a dependency.
     services[SPRAY_SERVICE]=['extension']
     rows[rows.index(old)]=dict(old, service=SPRAY_SERVICE, symbol=info[-1][-1])
     for address,offset,before,symbol in info[:-1]:
-        rows.append(dict(kind='hook',address=address,file_offset=offset,before=before,
-                         length=len(bytes.fromhex(before)),call=True,service=SPRAY_SERVICE,symbol=symbol))
+        rows.append(full_memory.translate_patch(
+            dict(kind='hook',address=address,file_offset=offset,before=before,
+                 length=len(bytes.fromhex(before)),call=True,service=SPRAY_SERVICE,symbol=symbol), profile))
     return {**profile, 'patches':rows, 'services':services}
 
 
@@ -191,9 +197,10 @@ def liminal_profile(profile, stage, machines):
         for p in profile['patches']), 'Duplicate final note service or symbol')
     # The pinned 1.46 senders each use one absolute CALL.A. All eight bytes
     # participate in normal SDK preimage validation and reconstruction.
-    extra = [dict(kind='hook', address=hex(address), file_offset=hex(offset),
-                  length=8, before='00dea011c00e0000', symbol=symbol,
-                  service=LIMINAL_SERVICE, call=True)
+    extra = [full_memory.translate_patch(
+                 dict(kind='hook', address=hex(address), file_offset=hex(offset),
+                      length=8, before='00dea011c00e0000', symbol=symbol,
+                      service=LIMINAL_SERVICE, call=True), profile)
              for symbol, address, offset in LIMINAL_SITES]
     result = {**profile, 'patches': [*profile['patches'], *extra],
               'services': {**profile['services'], LIMINAL_SERVICE: ['extension']}}
