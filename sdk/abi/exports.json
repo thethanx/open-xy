@@ -305,9 +305,9 @@
     "_opxy_companion_words",
     "_sdk_control_project_copied",
     "__ZN4opxy10extensions18activeProjectTokenEv",
-    "__ZN4opxy10live_input6choiceEj",
-    "__ZN4opxy10live_input8step_rowEji",
-    "__ZN4opxy10live_input10set_bankedEjjj",
+    "__ZN4opxy10live_input6choiceEm",
+    "__ZN4opxy10live_input8step_rowEml",
+    "__ZN4opxy10live_input10set_bankedEmmm",
     "__ZN4opxy10live_input14publishMessageEv"
   ],
   "services": {
@@ -437,9 +437,9 @@
     "sdk_sample_alias": "samples",
     "sdk_sample_machine": "samples",
     "sdk_sample_pad_paste": "samples",
-    "__ZN4opxy10live_input6choiceEj": "live_input",
-    "__ZN4opxy10live_input8step_rowEji": "live_input",
-    "__ZN4opxy10live_input10set_bankedEjjj": "live_input",
+    "__ZN4opxy10live_input6choiceEm": "live_input",
+    "__ZN4opxy10live_input8step_rowEml": "live_input",
+    "__ZN4opxy10live_input10set_bankedEmmm": "live_input",
     "__ZN4opxy10live_input14publishMessageEv": "live_input"
   }
 }

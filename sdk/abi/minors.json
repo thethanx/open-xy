@@ -211,8 +211,8 @@
         "__ZN4opxy10extensions18activeProjectTokenEv"
       ],
       "sdk/include/opxy/extension/LiveInput.hpp Banks": [
-        "__ZN4opxy10live_input10set_bankedEjjj",
-        "__ZN4opxy10live_input8step_rowEji"
+        "__ZN4opxy10live_input10set_bankedEmmm",
+        "__ZN4opxy10live_input8step_rowEml"
       ],
       "sdk/include/opxy/sample_engine/SampleEngine.hpp DrumPanel, longer": [
         "uses sampleRefresh"
