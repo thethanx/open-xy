@@ -327,11 +327,22 @@ def translate_patch(patch, profile):
     fm = profile.get(SERVICE)
     if not fm:
         return copy.deepcopy(patch)
-    full_map = load_map()
-    hilo = fm.get('hilo', full_map['hilo'])
-    u32 = fm.get('u32', full_map['u32'])
-    split = fm['split_offset'] if 'split_offset' in fm else int(fm['split']['offset'], 16)
-    return _translate_patch(patch, parsed_ranges(fm), set(decode_offsets(hilo)),
+    ranges = parsed_ranges(fm)
+    if 'hilo' in fm or 'u32' in fm:
+        require('hilo' in fm and 'u32' in fm and 'split' in fm,
+                'Full-memory map must give hilo, u32 and split offsets')
+        hilo, u32 = fm['hilo'], fm['u32']
+        split = int(fm['split']['offset'], 16)
+    else:
+        full_map = load_map()
+        split = fm.get('split_offset')
+        require(ranges == parsed_ranges(full_map)
+                and split == int(full_map['split']['offset'], 16)
+                and fm.get('stock_sha256') == full_map['stock_sha256']
+                and fm.get('base_sha256') == full_map['base_sha256'],
+                'Full-memory profile does not match the reviewed map')
+        hilo, u32 = full_map['hilo'], full_map['u32']
+    return _translate_patch(patch, ranges, set(decode_offsets(hilo)),
                             set(decode_offsets(u32)), split)
 
 

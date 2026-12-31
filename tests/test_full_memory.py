@@ -1,10 +1,12 @@
 """Full-memory layout option (tooling/full_memory.py, builder/core.mjs): Python and JS produce
 identical translated profiles, base images and linker symbols, while standard and expanded
 layouts stay unchanged."""
+import copy
 import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -143,6 +145,34 @@ class FullMemory(unittest.TestCase):
         addresses = lambda p: [{k: v for k, v in r.items() if k != 'stock_sha256'} for r in p['regions']]
         self.assertEqual(addresses(out[1]), addresses(moved))
         self.assertTrue(out[2], 'a plan for other stock bytes was accepted')
+
+    def test_translate_patch_uses_reviewed_codecs_and_rejects_other_profiles(self):
+        full = memory.memory_profile(pipeline.config(), memory.FULL)
+        full_map = full_memory.load_map()
+        ranges = full_memory.parsed_ranges(full_map)
+        old_lo, _, new_lo = ranges[0]
+        split = int(full_map['split']['offset'], 16)
+        hilo_addr = full_memory.decode_offsets(full_map['hilo'])[0]
+        u32_addr = full_memory.decode_offsets(full_map['u32'])[0]
+
+        hilo_patch = dict(kind='hook', address=hex(hilo_addr), file_offset=hex(split - 4),
+                          before=struct.pack('<2H', old_lo >> 16, old_lo & 0xffff).hex(), length=4)
+        moved = full_memory.translate_patch(hilo_patch, full)
+        self.assertEqual(moved['address'], hex(full_memory.translate_address(ranges, hilo_addr)))
+        self.assertEqual(moved['file_offset'], hex(split - 4))
+        self.assertEqual(moved['before'], struct.pack('<2H', new_lo >> 16, new_lo & 0xffff).hex())
+
+        u32_patch = dict(kind='hook', address=hex(u32_addr), file_offset=hex(split + 4),
+                         before=struct.pack('<I', old_lo).hex(), length=4)
+        moved = full_memory.translate_patch(u32_patch, full)
+        self.assertEqual(moved['address'], hex(full_memory.translate_address(ranges, u32_addr)))
+        self.assertEqual(moved['file_offset'], hex(split + 20))
+        self.assertEqual(moved['before'], struct.pack('<I', new_lo).hex())
+
+        bad = copy.deepcopy(full)
+        bad['full_memory']['ranges'] = [[hex(old_lo), hex(old_lo + 2), hex(new_lo)]]
+        with self.assertRaisesRegex(ValueError, 'reviewed map'):
+            full_memory.translate_patch(u32_patch, bad)
 
     def test_standard_and_expanded_do_not_activate_full_memory_service(self):
         from tooling.firmware import active_services
