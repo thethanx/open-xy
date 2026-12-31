@@ -243,13 +243,15 @@ A minor version only adds, so what was built for an older one keeps working:
   only while that comment is there (`tooling/loadable_abi.py` `WRITTEN_ENUMS`, `HANDED_ENUMS`);
 - a field at the end of a mod's record (`MachineRecord`, `ExtensionRecord`) or of a table the record points to that the
   base reads (a machine's rows, its `ControlMachine`, a player's `Player`, `PlayerShift` and `PlayerGlobal`, an
-  extension's `Hooks`, `MotionHooks`, `LiveInput`, master processor `Registration`, `DrumlinePage` and Sample Studio
-  tables). The base reads a copy of each as long as its own, the fields the package's minor version did not have yet zero,
+  extension's `Hooks`, `MotionHooks`, `LiveInput`, its `Controls`, master processor `Registration`, `DrumlinePage`
+  and Sample Studio tables). The base reads a copy of each as long as its own, the fields the package's minor version
+  did not have yet zero,
   so a new field's zero must mean what a package without it did (`LoadFile.hpp` `placedTable` and its lists of sizes,
   `tooling/loadable_abi.py` `SIZES`). A longer one keeps its old size in its list as a number, `{<first minor>,
   <bytes>}`, and adds `{<new minor>, sizeof(...)}` after it;
 - a field at the end of what the base fills and hands to a mod: a page's `Input`, track control's `Input` and `Overlay`
-  (whose outputs the base clears before each call), an extension's `Context` (`BASE_FILLED`). A package may hold an
+  (whose outputs the base clears before each call), an extension's `Context`, a sampler's `DrumPanel` (`BASE_FILLED`).
+  A package may hold an
   older, shorter one itself and pass it to the base: a routine that was there before the new field neither reads nor
   writes it.
 
@@ -272,8 +274,8 @@ values of `uses` that a file can have since it (`package`). The packer reads fro
 | An export, or the service behind an older one | imports it, in any part or from its on-chip code |
 | A section, or a new version of one | has it |
 | A manifest field that a base reads | has it |
-| A service that the base calls the mod for, with nothing else in the file to show it | names it in `uses`, a manifest field for the packer alone: `patternLoop` and `shiftButtons`, for a player that declares them |
-| A field at the end of a mod's record or table | is a whole file (`MACH`), whether or not it sets the field: a machine's for a machine's tables, an extension's for an extension's. Only sample engines carry the sample table. A synth in parts has none |
+| A service that the base calls the mod for, with nothing else in the file to show it | names it in `uses`, a manifest field for the packer alone: `patternLoop` and `shiftButtons`, for a player that declares them; `sampleRefresh`, for a sample engine that declares it |
+| A field at the end of a mod's record or table | is a whole file (`MACH`), whether or not it sets the field: a machine's for a machine's tables, an extension's for an extension's. Only sample engines carry the sample table, and only synths the control table. A synth in parts has none |
 | An enumerator, a field at the end of what the base fills, an entry of a part, a descriptor's record or display flag, or anything else | is packed with that version or a later one |
 | A kind or a capability | never by itself: a base that lacks it refuses the file whatever version it states (`kind`, `needs`) |
 

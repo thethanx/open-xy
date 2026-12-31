@@ -112,7 +112,7 @@ static u32 holdExtension(u32 row, const char* id, const ExtensionRecord* record,
            !inside(record->motion->monitor_text, sizeof *record->motion->monitor_text)))) ||
         (record->live && (!copied(record->live, sizeof *record->live) ||
                           (record->live->controls &&
-                           !inside(record->live->controls, sizeof *record->live->controls)))) ||
+                           !copied(record->live->controls, sizeof *record->live->controls)))) ||
         (record->master && !placedMaster(record->master)) ||
         (record->page && !placedPage(record->page)) ||
         ((record->editor || record->player) && !placedStudio(record->editor, record->player)) ||

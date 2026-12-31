@@ -72,8 +72,10 @@ def sample_row(m):
         for suffix, result, arguments in entries:
             if declared:
                 declarations.append(f'{result} {p}{suffix}({arguments}) __asm__("{p}{suffix}");')
-            values.append(p + suffix if declared else 'nullptr')
+            if flag != 'sampleRefresh':
+                values.append(p + suffix if declared else 'nullptr')
     values.extend([str(resources.get('extraShiftPresses', 0)), str(resources.get('padReleaseMask', 0))])
+    values.append(p + '_refresh' if resources.get('sampleRefresh', 0) else 'nullptr')
     return Row(tuple(declarations), '{' + ', '.join(values) + '}')
 
 

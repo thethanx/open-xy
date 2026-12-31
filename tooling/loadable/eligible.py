@@ -109,7 +109,9 @@ def unseen_services(m):
     from ..extensions import ROOMS
     if m.kind == 'extension':
         return [name for name in ROOMS if name in m.capabilities]
-    return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
+    return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m)),
+                                    ('sampleRefresh', m.kind == 'sample' and bool(m.definition['resources'].get('sampleRefresh'))))
+            if used]
 
 
 def room_block_bytes(room):

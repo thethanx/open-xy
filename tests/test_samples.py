@@ -123,14 +123,15 @@ class Generation(unittest.TestCase):
         definition = copy.deepcopy(first.definition)
         definition['resources']['extraShiftPresses'] = 1
         definition['resources']['padReleaseMask'] = 10
+        definition['resources']['sampleRefresh'] = 1
         first = replace(first, definition=definition)
         with tempfile.TemporaryDirectory() as directory:
             others = [fixture('probesynth'), fixture('probefx')]
             text = adapters.generate_sample_callbacks(directory, [first, second, *others]).read_text()
         # Engine IDs are symbols the linker supplies; each machine keeps its stock page.
         self.assertIn('{probesample_engine_id, 7, probesample_ready, probesample_sample_defaults, ', text)
-        self.assertRegex(text, r'probesample_engine_id, 7, [^}]+, 1, 10}')
-        self.assertRegex(text, r'slicer_engine_id, 2, slicer_ready, [^}]+, 0, 0}')
+        self.assertRegex(text, r'probesample_engine_id, 7, [^}]+, 1, 10, probesample_refresh}')
+        self.assertRegex(text, r'slicer_engine_id, 2, slicer_ready, [^}]+, 0, 0, nullptr}')
         self.assertNotIn('probesynth', text)
         self.assertNotIn('probefx', text)
 

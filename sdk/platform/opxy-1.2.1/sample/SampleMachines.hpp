@@ -41,8 +41,6 @@ struct SampleMachine {
     u32 (*prepared)(SampleAnalysis*);
     /// SliceTiming: source-frame clock for a frozen machine audition.
     void (*slice_clock)(const SampleSlice*, SampleSliceRate*);
-    /// One bounded update of the mutable end of a prepared analysis.
-    u32 (*refresh)(const SampleAnalysis*, const SampleRefresh*, bool);
     /// @brief Firmware machine number in the current selection.
     /// @return Engine in the representation used by sample voice playback.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(engine_id)); }
@@ -50,6 +48,8 @@ struct SampleMachine {
     u8 extra_shift_presses;
     /// Mask of unshifted clicks to deliver on release instead of press.
     u8 release_mask;
+    /// One bounded update of the mutable end of a prepared analysis.
+    u32 (*refresh)(const SampleAnalysis*, const SampleRefresh*, bool);
 };
 }}
 

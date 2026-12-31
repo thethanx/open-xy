@@ -207,6 +207,8 @@ using OnProjectFile = void (*)(const ProjectFile&);
 // Controller callbacks are synchronous on the controller path, in collection order.
 // Arguments are borrowed for the callback. No allocation, blocking or I/O.
 // Observers cannot transform live input or consume stock controls.
+/// A Hooks copy that keeps its project file observer through further subscriptions.
+struct HooksWithProjectFile;
 /// Start with the supplied subscriptions and no implicit observers.
 struct Hooks {
     // Selected-track recording context and play state; before every other event.
@@ -240,8 +242,6 @@ struct Hooks {
     // drivers' probe and remove run on the host stack's task.
     /// Register class drivers before enumeration begins.
     OnUsbHostReady usb_host_ready;
-    /// Observe file operations on the non-audio project path, including early boot.
-    OnProjectFile projectFile;
 
     /// @brief Start with the supplied subscriptions and no implicit observers.
     constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)
@@ -257,12 +257,11 @@ struct Hooks {
     /// @param f Observer to bind for queued control.
     /// @param g Observer to bind for usb host ready.
     /// @param h Observer to bind for input activity details.
-    /// @param file Observer for project file operations.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
                     OnInputActivity e, OnQueuedControl f, OnUsbHostReady g,
-                    OnInputActivityDetails h = nullptr, OnProjectFile file = nullptr)
+                    OnInputActivityDetails h = nullptr)
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g), projectFile(file)
+          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g)
     {
     }
 
@@ -272,7 +271,7 @@ struct Hooks {
     constexpr Hooks with_context(OnContext f) const
     {
         return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, input_activity_details, projectFile);
+                     queued_control, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the recordable note on event.
     /// @param f Observer to bind for recordable note on.
@@ -280,7 +279,7 @@ struct Hooks {
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const
     {
         return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control,
-                     usb_host_ready, input_activity_details, projectFile);
+                     usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the selected note off event.
     /// @param f Observer to bind for selected note off.
@@ -288,7 +287,7 @@ struct Hooks {
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const
     {
         return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control,
-                     usb_host_ready, input_activity_details, projectFile);
+                     usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the recording tick event.
     /// @param f Observer to bind for recording tick.
@@ -296,7 +295,7 @@ struct Hooks {
     constexpr Hooks with_recording_tick(OnRecordingTick f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, f, input_activity,
-                     queued_control, usb_host_ready, input_activity_details, projectFile);
+                     queued_control, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the input activity event.
     /// @param f Observer to bind for input activity.
@@ -304,7 +303,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivity f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f,
-                     queued_control, usb_host_ready, input_activity_details, projectFile);
+                     queued_control, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the input activity event.
     /// @param f Observer to bind for input activity details.
@@ -312,7 +311,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivityDetails f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, f, projectFile);
+                     queued_control, usb_host_ready, f);
     }
     // Preserve clearing this event without choosing a callback signature.
     /// @brief Return a copy subscribed to the input activity event.
@@ -320,7 +319,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(decltype(nullptr)) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr,
-                     queued_control, usb_host_ready, nullptr, projectFile);
+                     queued_control, usb_host_ready, nullptr);
     }
     /// @brief Return a copy subscribed to the queued control event.
     /// @param f Observer to bind for queued control.
@@ -328,7 +327,7 @@ struct Hooks {
     constexpr Hooks with_queued_control(OnQueuedControl f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     f, usb_host_ready, input_activity_details, projectFile);
+                     f, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the usb host ready event.
     /// @param f Observer to bind for usb host ready.
@@ -336,17 +335,104 @@ struct Hooks {
     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, f, input_activity_details, projectFile);
+                     queued_control, f, input_activity_details);
     }
-    /// @brief Subscribe to project file operations without altering the other events.
-    /// @param observer Callback on the stock project I/O path, or null to unsubscribe.
+    /// Observe file operations on the non-audio project path, including early boot.
+    OnProjectFile projectFile = nullptr;
+    /// @brief Return a copy subscribed to project file operations, without altering the other events.
+    /// @param observer Observer for project file operations, or null to unsubscribe.
     /// @return Updated subscription table.
-    constexpr Hooks withProjectFile(OnProjectFile observer) const
+    constexpr HooksWithProjectFile withProjectFile(OnProjectFile observer) const;
+};
+
+/// A Hooks copy that keeps its project file observer through further subscriptions.
+struct HooksWithProjectFile : Hooks {
+    constexpr HooksWithProjectFile(const Hooks& hooks) : Hooks(hooks)
     {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, input_activity_details, observer);
+    }
+    /// @brief Return a copy subscribed to the project file event.
+    /// @param observer Observer for project file operations, or null to unsubscribe.
+    /// @return Updated subscription table with the observer kept.
+    constexpr HooksWithProjectFile withProjectFile(OnProjectFile observer) const
+    {
+        HooksWithProjectFile next(*this);
+        next.projectFile = observer;
+        return next;
+    }
+    /// @brief Return a copy subscribed to the context event.
+    /// @param f Observer to bind for context.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_context(OnContext f) const { return keep(Hooks::with_context(f)); }
+    /// @brief Return a copy subscribed to the recordable note on event.
+    /// @param f Observer to bind for recordable note on.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_recordable_note_on(OnRecordableNoteOn f) const
+    {
+        return keep(Hooks::with_recordable_note_on(f));
+    }
+    /// @brief Return a copy subscribed to the selected note off event.
+    /// @param f Observer to bind for selected note off.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_selected_note_off(OnSelectedNoteOff f) const
+    {
+        return keep(Hooks::with_selected_note_off(f));
+    }
+    /// @brief Return a copy subscribed to the recording tick event.
+    /// @param f Observer to bind for recording tick.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_recording_tick(OnRecordingTick f) const
+    {
+        return keep(Hooks::with_recording_tick(f));
+    }
+    /// @brief Return a copy subscribed to the input activity event.
+    /// @param f Observer to bind for input activity.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_input_activity(OnInputActivity f) const
+    {
+        return keep(Hooks::with_input_activity(f));
+    }
+    /// @brief Return a copy subscribed to the input activity event.
+    /// @param f Observer to bind for input activity details.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_input_activity(OnInputActivityDetails f) const
+    {
+        return keep(Hooks::with_input_activity(f));
+    }
+    /// @brief Return a copy with the input activity event cleared.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_input_activity(decltype(nullptr)) const
+    {
+        return keep(Hooks::with_input_activity(nullptr));
+    }
+    /// @brief Return a copy subscribed to the queued control event.
+    /// @param f Observer to bind for queued control.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_queued_control(OnQueuedControl f) const
+    {
+        return keep(Hooks::with_queued_control(f));
+    }
+    /// @brief Return a copy subscribed to the usb host ready event.
+    /// @param f Observer to bind for usb host ready.
+    /// @return Updated subscription table.
+    constexpr HooksWithProjectFile with_usb_host_ready(OnUsbHostReady f) const
+    {
+        return keep(Hooks::with_usb_host_ready(f));
+    }
+
+private:
+    constexpr HooksWithProjectFile keep(const Hooks& hooks) const
+    {
+        HooksWithProjectFile next(hooks);
+        next.projectFile = projectFile;
+        return next;
     }
 };
+constexpr HooksWithProjectFile Hooks::withProjectFile(OnProjectFile observer) const
+{
+    HooksWithProjectFile next(*this);
+    next.projectFile = observer;
+    return next;
+}
 
 // A motion subscription is independent of the controller and USB callback table.
 // Motion uses signed stock channels before LFO smoothing; units are device-specific.

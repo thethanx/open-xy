@@ -44,8 +44,9 @@ def table_lists(kind):
 def tables_minor(kind):
     """The last minor version that made one of those tables longer. Its file has the longer ones, used or not."""
     text = tables_source()
+    kind_table = {'kSampleMachineSizes': 'sample', 'kControlMachineSizes': 'synth'}
     return max(int(minor) for name in table_lists(kind)
-               if (kind == 'sample' or name != 'kSampleMachineSizes') and  # only samples have a SampleMachine row
+               if kind_table.get(name, kind) == kind and  # only samples have a SampleMachine row, only synths a ControlMachine
                name != 'kExtensionSizes'  # what is new in it is null, and `uses` names it when it is not (extensions.ROOMS)
                for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1]))
 

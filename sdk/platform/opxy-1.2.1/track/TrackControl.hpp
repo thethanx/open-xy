@@ -41,14 +41,14 @@ struct ControlMachine {
     bool shared_lfo;
     /// This machine subscribes to live input on its selected aux track.
     bool input_notes;
-    /// Length of the machine ID prefix reserved for preset pairs. Zero disables access.
-    u8 preset_prefix = 0;
     /// @brief Firmware machine number in the current selection.
     /// @return Engine in the representation used by auxiliary controller overlays and note routing.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(id)); }
     /// @brief Resolve page ID for auxiliary controller overlays and note routing.
     /// @return Layout identifier for this selection.
     u32 page_id() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(page)); }
+    /// Length of the machine ID prefix reserved for preset pairs. Zero disables access.
+    u32 preset_prefix = 0;
 };
 // The engine whose machine runs on a track: stock's engine on an instrument
 // track, the machine holding an aux track, else 0. GUI only (TrackControl.cpp).

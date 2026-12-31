@@ -299,9 +299,9 @@ const opxy::platform::TapeClient* offered_tape;
 // base reads a copy as long as its own, the fields the file is too old for zero (placedTable). When
 // one of them grows, give what it was the offset of the first new field, and add a line to its
 // list: {the new minor, sizeof it} (tooling/loadable_abi.py SIZES checks it). A table reached
-// through one of these tables is not copied and never grows: new data for it goes behind a new
-// pointer at the end of the table that points to it. PlayerSaved never grows either: it leads
-// PlayerSavedMore.
+// through one of these tables is copied only when placedTable names it; others never grow: new data
+// for them goes behind a new pointer at the end of the table that points to them. PlayerSaved never
+// grows either: it leads PlayerSavedMore.
 /// A record's size from one minor version of the interface on.
 struct RecordSize {
     /// The first minor version with this size.
@@ -319,7 +319,7 @@ constexpr RecordSize kSynthControlsSizes[] = {{0, sizeof(op::SynthControls)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kLfoMachineSizes[] = {{0, sizeof(op::LfoMachine)}};
 /// The sizes this table a MachineRecord points to has had.
-constexpr RecordSize kSampleMachineSizes[] = {{0, 52}, {5, sizeof(op::SampleMachine)}};
+constexpr RecordSize kSampleMachineSizes[] = {{0, 52}, {5, 56}, {9, sizeof(op::SampleMachine)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumMachineSizes[] = {{0, sizeof(op::DrumMachine)}};
 /// The sizes this table a MachineRecord points to has had.
@@ -333,7 +333,7 @@ constexpr RecordSize kStageSizes[] = {{0, sizeof(op::track_stage::Stage)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kOwnerSizes[] = {{0, sizeof(op::telemetry::Owner)}};
 /// The sizes this table a MachineRecord points to has had.
-constexpr RecordSize kControlMachineSizes[] = {{0, sizeof(op::ControlMachine)}};
+constexpr RecordSize kControlMachineSizes[] = {{0, 80}, {9, sizeof(op::ControlMachine)}};
 /// The sizes a player's Player (which its record's PlayerEntry gives) and its tables have had.
 constexpr RecordSize kPlayerSizes[] = {{0, sizeof(op::Player)}};
 /// The sizes this table of a player has had.
@@ -341,11 +341,13 @@ constexpr RecordSize kPlayerShiftSizes[] = {{0, sizeof(op::PlayerShift)}};
 /// The sizes this table of a player has had.
 constexpr RecordSize kPlayerGlobalSizes[] = {{0, sizeof(op::PlayerGlobal)}};
 /// The sizes each table an ExtensionRecord points to has had.
-constexpr RecordSize kHooksSizes[] = {{0, sizeof(opxy::extensions::Hooks)}};
+constexpr RecordSize kHooksSizes[] = {{0, 32}, {9, sizeof(opxy::extensions::Hooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionHooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kLiveInputSizes[] = {{0, sizeof(op::LiveInput)}};
+/// The sizes the controls table a LiveInput points to has had.
+constexpr RecordSize kControlsSizes[] = {{0, 124}, {9, sizeof(opxy::live_input::Controls)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kRegistrationSizes[] = {{0, sizeof(op::master_processor::Registration)}};
 /// The sizes this table an ExtensionRecord points to has had.
@@ -388,6 +390,7 @@ static_assert(sizesKept<op::PlayerGlobal>(kPlayerGlobalSizes), "kPlayerGlobalSiz
 static_assert(sizesKept<opxy::extensions::Hooks>(kHooksSizes), "kHooksSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<opxy::extensions::MotionHooks>(kMotionHooksSizes), "kMotionHooksSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<op::LiveInput>(kLiveInputSizes), "kLiveInputSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<opxy::live_input::Controls>(kControlsSizes), "kControlsSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<op::master_processor::Registration>(kRegistrationSizes), "kRegistrationSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<op::DrumlinePage>(kDrumlinePageSizes), "kDrumlinePageSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<opxy::studio::Editor>(kEditorSizes), "kEditorSizes: rising, in words, ending at this base's size");
@@ -401,7 +404,8 @@ constexpr u32 kMachineRoom =
 /// The room the copies of an extension's record and tables take, at most.
 constexpr u32 kExtensionRoom =
     sizeof(op::ExtensionRecord) + sizeof(opxy::extensions::Hooks) + sizeof(opxy::extensions::MotionHooks) +
-    sizeof(op::LiveInput) + sizeof(op::master_processor::Registration) + sizeof(op::DrumlinePage) +
+    sizeof(op::LiveInput) + sizeof(opxy::live_input::Controls) + sizeof(op::master_processor::Registration) +
+    sizeof(op::DrumlinePage) +
     sizeof(opxy::studio::Editor) + sizeof(opxy::studio::Player) + 8 * 3;
 // BEGIN placed record
 /// Where a placed part's record and tables are copied: the block after the part.
@@ -523,6 +527,10 @@ const op::ExtensionRecord* placedExtension(TableRoom& r, u32 entry)
         e->hooks = placedTable(r, kHooksSizes, e->hooks);
         e->motion = placedTable(r, kMotionHooksSizes, e->motion);
         e->live = placedTable(r, kLiveInputSizes, e->live);
+        if (e->live) {
+            auto* live = const_cast<op::LiveInput*>(e->live);
+            live->controls = placedTable(r, kControlsSizes, live->controls);
+        }
         e->master = placedTable(r, kRegistrationSizes, e->master);
         e->page = placedTable(r, kDrumlinePageSizes, e->page);
         e->editor = placedTable(r, kEditorSizes, e->editor);

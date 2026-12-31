@@ -80,6 +80,7 @@ SIZES = {
     PUBLIC + 'extension/Extension.hpp Hooks': 'kHooksSizes',
     PUBLIC + 'extension/Extension.hpp MotionHooks': 'kMotionHooksSizes',
     'sdk/platform/common/extension/ExtensionRecord.hpp LiveInput': 'kLiveInputSizes',
+    PUBLIC + 'extension/LiveInput.hpp Controls': 'kControlsSizes',
     'sdk/platform/common/extension/ExtensionRecord.hpp Registration': 'kRegistrationSizes',
     PLATFORM + 'drum/DrumlinePage.hpp DrumlinePage': 'kDrumlinePageSizes',
     PUBLIC + 'extension/SampleStudio.hpp Editor': 'kEditorSizes',
@@ -93,6 +94,7 @@ BASE_FILLED = {
     'track_control/TrackControl.hpp Input': 'track/TrackControl.cpp input, filled before each call',
     'track_control/TrackControl.hpp Overlay': 'track/TrackControl.cpp overlay, whose outputs it clears before each call',
     PUBLIC + 'extension/Extension.hpp Context': 'common/extension/ExtensionRuntime.cpp current',
+    PUBLIC + 'sample_engine/SampleEngine.hpp DrumPanel': 'sample/SampleCallbacks.cpp current_panel, zeroed before each call',
 }
 ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
 # The enumerations that may get enumerators at their end. A mod writes these and the base reads them, so an older mod

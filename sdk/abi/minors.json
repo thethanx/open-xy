@@ -196,5 +196,30 @@
   {
     "exports": 288,
     "detectable": true
+  },
+  {
+    "exports": 293,
+    "detectable": true,
+    "package": [
+      "uses sampleRefresh"
+    ],
+    "shown": {
+      "sdk/include/opxy/extension/Extension.hpp ProjectFile": [
+        "__ZN4opxy10extensions18activeProjectTokenEv"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp using OnProjectFile": [
+        "__ZN4opxy10extensions18activeProjectTokenEv"
+      ],
+      "sdk/include/opxy/extension/LiveInput.hpp Banks": [
+        "__ZN4opxy10live_input10set_bankedEjjj",
+        "__ZN4opxy10live_input8step_rowEji"
+      ],
+      "sdk/include/opxy/sample_engine/SampleEngine.hpp DrumPanel, longer": [
+        "uses sampleRefresh"
+      ],
+      "sdk/include/opxy/sampling/Analysis.hpp SampleRefresh": [
+        "uses sampleRefresh"
+      ]
+    }
   }
 ]
